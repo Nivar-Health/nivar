@@ -616,7 +616,7 @@
       translate: 0 calc(100% + 1px);
       pointer-events: none;
     }
-    .nv-tabbar:has(:focus-visible) {
+    html .nv-tabbar:has(:focus-visible) {
       visibility: visible;
       opacity: 1;
       translate: none;
@@ -995,8 +995,13 @@ html[data-nv-chrome] .nv-nav-cta:active {
       visibility 0s linear 160ms !important;
   }
 }
-html[data-motion="paused"] .nv-nav-ind {
+html[data-motion="paused"] .nv-nav-ind,
+html[data-motion="paused"] .nv-nav-sheet,
+html[data-motion="paused"] .nv-nav-dim {
   transition: none;
+}
+html[data-motion="paused"] .nv-nav-sheet[data-open] .nv-nav-stagger {
+  animation: none;
 }
 html[data-motion="paused"] :is(.nv-nav-logo, .nv-nav-link, .nv-nav-menu, .nv-nav-row, .nv-nav-pause):active {
   transform: none;
@@ -1005,7 +1010,7 @@ html[data-motion="paused"] :is(.nv-nav-logo, .nv-nav-link, .nv-nav-menu, .nv-nav
 html[data-motion="paused"] :is(.nv-tabbar, .nv-nav) {
   translate: none !important;
 }
-html[data-motion="paused"] :is(.nv-tabbar-cell:active > :is(.nv-tabbar-glyph, .nv-tabbar-label, .nv-tabbar-key), .nv-nav-close:active) {
+html[data-motion="paused"] :is(.nv-tabbar-cell:active > :is(.nv-tabbar-glyph, .nv-tabbar-label, .nv-tabbar-key), .nv-nav-close:active, .nv-nav-acct:active) {
   scale: none;
 }
 

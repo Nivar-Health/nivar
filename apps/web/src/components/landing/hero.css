@@ -48,14 +48,8 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .nv-hero-cta-btn:active {
-    transform: none;
-  }
-}
-
-html[data-motion="paused"] .nv-hero-cta-btn:active {
-  transform: none;
+html[data-motion="paused"] :is(.nv-hero-cta-btn, .nv-hero-rx):active {
+  scale: none;
 }
 
 @media (forced-colors: active) {

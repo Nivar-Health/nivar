@@ -18,14 +18,24 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
+} from "react";
 import { SITE } from "@/lib/site-facts";
 import type { Catalog, ServiceCode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { modified } from "./bottom-bar";
 import { focusLanding, hopTowards, motionOff, replaceHash } from "./page-history";
 import { CALLBACK_HREF, buttonClass, inr } from "./primitives";
-import { WhatsAppIcon, whatsappHref } from "./whatsapp";
+import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./quick-book.css";
 
 export type QuickCategory = {
@@ -59,6 +69,20 @@ type SearchItem = {
   need?: string;
   needLabel?: string;
 };
+
+type QuickBookContextValue = {
+  catalog: Pick<Catalog, "packages" | "services">;
+  categories: QuickCategory[];
+  openCategory: (cat: QuickCategory, opts?: { fromSearch?: boolean }) => void;
+};
+
+const QuickBookContext = createContext<QuickBookContextValue | null>(null);
+
+function useQuickBook(): QuickBookContextValue {
+  const ctx = useContext(QuickBookContext);
+  if (!ctx) throw new Error("useQuickBook must be used inside QuickBookProvider");
+  return ctx;
+}
 
 const QUICK_SUGGESTIONS = ["ECG", "Injection", "IV drip", "Blood test", "Wound care", "Check-up"] as const;
 
@@ -169,43 +193,252 @@ function scrollToTarget(hash: `#${string}`) {
 }
 
 /**
- * Interactive mobile-first service search bar (Immidit reference) + minimalist essential category grid
- * (Tez Health reference) backed by a single shared Quick-Book bottom sheet.
+ * Shared client provider + native-app Quick Book bottom sheet. Wraps a single `children` node
+ * from Server Component `Hero` so server-rendered slots stay static JSX siblings with no RSC list-key warnings.
  */
-export function HeroInteractiveShell({
+export function QuickBookProvider({
   catalog,
-  heroCard,
-  middleStrip,
+  children,
 }: {
   catalog: Pick<Catalog, "packages" | "services">;
-  heroCard: React.ReactNode;
-  middleStrip: React.ReactNode;
+  children: ReactNode;
 }) {
   const categories = useMemo(() => buildQuickCategories(catalog), [catalog]);
   const [selected, setSelected] = useState<QuickCategory | null>(null);
   // Kept populated across the sheet's exit animation so content slides out smoothly instead of vanishing.
   const [shown, setShown] = useState<QuickCategory | null>(null);
-  const [query, setQuery] = useState("");
-  const [focused, setFocused] = useState(false);
-  const shellRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const landingRef = useRef<HTMLElement | null>(null);
-  const searchBoxRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const sheetPopupRef = useRef<HTMLDivElement>(null);
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const pendingScrollRef = useRef<`#${string}` | null>(null);
+  const openedFromSearchRef = useRef(false);
+  const scrollRafRef = useRef<number | null>(null);
   const dragStartY = useRef<number | null>(null);
   const [dragY, setDragY] = useState(0);
 
   useEffect(() => {
-    landingRef.current = shellRef.current?.closest<HTMLElement>("[data-landing]") ?? null;
+    landingRef.current = rootRef.current?.closest<HTMLElement>("[data-landing]") ?? null;
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
   }, []);
 
-  const openCategory = (cat: QuickCategory) => {
+  const openCategory = useCallback((cat: QuickCategory, opts?: { fromSearch?: boolean }) => {
+    pendingScrollRef.current = null;
+    openedFromSearchRef.current = Boolean(opts?.fromSearch);
     setDragY(0);
     setShown(cat);
     setSelected(cat);
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({ catalog, categories, openCategory }),
+    [catalog, categories, openCategory],
+  );
+
+  const onSheetComplete = (open: boolean) => {
+    if (open) return;
+    setDragY(0);
+    const target = pendingScrollRef.current;
+    if (!target) return;
+    pendingScrollRef.current = null;
+    // Scroll lock releases in the same tick as close completes; jump on the next frame.
+    if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      scrollToTarget(target);
+    });
   };
+
+  const onSheetTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    // Only bottom-docked phone sheets swipe down; >= 640px renders a centered modal with translate(-50%, -50%).
+    if (window.matchMedia("(min-width: 40rem)").matches) return;
+    const popup = sheetPopupRef.current;
+    if (!popup || popup.scrollTop > 0) return;
+    dragStartY.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const onSheetTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (dragStartY.current === null) return;
+    const y = e.touches[0]?.clientY ?? dragStartY.current;
+    const delta = y - dragStartY.current;
+    if (delta > 0) setDragY(Math.min(delta, 220));
+    else {
+      dragStartY.current = null;
+      setDragY(0);
+    }
+  };
+
+  const onSheetTouchEnd = () => {
+    if (dragStartY.current === null) return;
+    dragStartY.current = null;
+    if (dragY > 72) {
+      setDragY(0);
+      setSelected(null);
+    } else {
+      setDragY(0);
+    }
+  };
+
+  const active = shown;
+  const activeWa = active
+    ? whatsappHref(
+        active.price === null
+          ? `Hi Nivar, what's the price for ${active.ask} at home?`
+          : `Hi Nivar, I'd like to book ${active.ask} at home.`,
+      )
+    : null;
+  const activeNeed = active
+    ? active.price !== null
+      ? `I'd like to book ${active.ask} at home (${active.exact ? inr(active.price) : `from ${inr(active.price)}`}).`
+      : `Please tell me the price for ${active.ask} at home.`
+    : "";
+
+  return (
+    <QuickBookContext.Provider value={contextValue}>
+      <div ref={rootRef}>
+        {children}
+
+        {/* Native-app Quick Book Bottom Sheet */}
+        <Dialog.Root
+          open={selected !== null}
+          onOpenChange={(open) => {
+            if (!open) setSelected(null);
+          }}
+          onOpenChangeComplete={onSheetComplete}
+        >
+          <Dialog.Portal container={landingRef}>
+            <Dialog.Backdrop className="nv-qb-dim" />
+            <Dialog.Popup
+              ref={sheetPopupRef}
+              data-landing=""
+              data-dragging={dragY > 0 ? "" : undefined}
+              style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+              onTouchStart={onSheetTouchStart}
+              onTouchMove={onSheetTouchMove}
+              onTouchEnd={onSheetTouchEnd}
+              onTouchCancel={onSheetTouchEnd}
+              initialFocus={(type) => (type === "touch" ? sheetPopupRef.current : sheetCloseRef.current)}
+              finalFocus={() => pendingScrollRef.current === null && !openedFromSearchRef.current}
+              className="nv-qb-sheet"
+            >
+              {active && (
+                <>
+                  <div className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center px-4 pt-2.5 pb-1.5 sm:px-5">
+                    <span aria-hidden />
+                    <span
+                      aria-hidden
+                      className="mx-auto h-1 w-10 rounded-full bg-border-strong sm:hidden"
+                    />
+                    <Dialog.Close
+                      ref={sheetCloseRef}
+                      aria-label="Close service details"
+                      className="nv-qb-press inline-flex size-11 items-center justify-center justify-self-end rounded-full bg-wash text-ink-2 transition-[background-color,scale] duration-180 hover:bg-aqua active:scale-95 motion-reduce:active:scale-100 focus-ring"
+                    >
+                      <X aria-hidden className="size-4.5" />
+                    </Dialog.Close>
+                  </div>
+
+                  <div className="px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+                    <div className="flex items-center gap-3.5">
+                      <div className="relative size-18 shrink-0 overflow-hidden rounded-2xl bg-aqua ring-1 ring-border/80">
+                        <Image
+                          src={active.photo}
+                          alt={active.photoAlt}
+                          fill
+                          sizes="72px"
+                          className="object-cover"
+                          style={active.photoPos ? { objectPosition: active.photoPos } : undefined}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <Dialog.Title className="text-[1.25rem] leading-tight font-semibold tracking-[-0.02em] text-ink">
+                          {active.name}
+                        </Dialog.Title>
+                        <p className="mt-1 text-small font-semibold text-primary tabular-nums">
+                          {active.price !== null
+                            ? active.exact
+                              ? `${inr(active.price)} · Home visit included`
+                              : `From ${inr(active.price)} · Home visit included`
+                            : "Price shared upfront before confirming"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <Dialog.Description className="mt-3.5 text-small leading-relaxed text-ink-2">
+                      {active.summary}
+                    </Dialog.Description>
+
+                    <ul role="list" className="mt-3.5 space-y-2 rounded-2xl bg-mist p-3.5">
+                      {active.highlights.map((point) => (
+                        <li key={point} className="flex items-center gap-2.5 text-small font-medium text-ink">
+                          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-aqua text-primary">
+                            <Check aria-hidden className="size-3" strokeWidth={2.5} />
+                          </span>
+                          {point}
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="mt-4 flex flex-col gap-2">
+                      {activeWa ? (
+                        <WhatsAppLink
+                          href={activeWa}
+                          className={buttonClass("whatsapp", "h-12 w-full rounded-2xl text-base", "lg")}
+                        >
+                          <WhatsAppIcon className="size-5!" />
+                          Book on WhatsApp
+                        </WhatsAppLink>
+                      ) : (
+                        <a
+                          href={CALLBACK_HREF}
+                          data-need={activeNeed}
+                          data-need-label={active.name}
+                          onClick={(e) => {
+                            if (modified(e)) return;
+                            e.preventDefault();
+                            pendingScrollRef.current = "#callback";
+                            setSelected(null);
+                          }}
+                          className={buttonClass("accent", "h-12 w-full rounded-2xl text-base", "lg")}
+                        >
+                          <Zap aria-hidden className="size-4.5 fill-current" />
+                          Book {active.shortName}
+                        </a>
+                      )}
+                      <a
+                        href={active.detailHref}
+                        onClick={(e) => {
+                          if (modified(e)) return;
+                          e.preventDefault();
+                          pendingScrollRef.current = active.detailHref;
+                          setSelected(null);
+                        }}
+                        className={buttonClass("ghost", "h-11 w-full rounded-xl text-small text-primary", "md")}
+                      >
+                        View full details
+                        <ArrowRight aria-hidden className="size-4" />
+                      </a>
+                    </div>
+                  </div>
+                </>
+              )}
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+    </QuickBookContext.Provider>
+  );
+}
+
+/** App-style interactive service search bar (Immidit reference). */
+export function ServiceSearch() {
+  const { catalog, categories, openCategory } = useQuickBook();
+  const [query, setQuery] = useState("");
+  const [focused, setFocused] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const searchItems = useMemo<SearchItem[]>(() => {
     const consultPrice = catalog.services.find((s) => s.code === "CONSULT")?.price ?? null;
@@ -274,169 +507,90 @@ export function HeroInteractiveShell({
     };
   }, [focused]);
 
-  const onSheetComplete = (open: boolean) => {
-    if (open) return;
-    setDragY(0);
-    const target = pendingScrollRef.current;
-    if (!target) return;
-    pendingScrollRef.current = null;
-    // Scroll lock releases in the same tick as close completes; jump on the next frame.
-    requestAnimationFrame(() => scrollToTarget(target));
-  };
-
-  const onSheetTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
-    const popup = sheetPopupRef.current;
-    if (!popup || popup.scrollTop > 0) return;
-    dragStartY.current = e.touches[0]?.clientY ?? null;
-  };
-
-  const onSheetTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
-    if (dragStartY.current === null) return;
-    const y = e.touches[0]?.clientY ?? dragStartY.current;
-    const delta = y - dragStartY.current;
-    if (delta > 0) setDragY(Math.min(delta, 220));
-    else {
-      dragStartY.current = null;
-      setDragY(0);
-    }
-  };
-
-  const onSheetTouchEnd = () => {
-    if (dragStartY.current === null) return;
-    dragStartY.current = null;
-    if (dragY > 72) {
-      setDragY(0);
-      setSelected(null);
-    } else {
-      setDragY(0);
-    }
-  };
-
-  const active = shown;
-  const activeWa = active
-    ? whatsappHref(
-        active.price === null
-          ? `Hi Nivar, what's the price for ${active.ask} at home?`
-          : `Hi Nivar, I'd like to book ${active.ask} at home.`,
-      )
-    : null;
-  const activeNeed = active
-    ? active.price !== null
-      ? `I'd like to book ${active.ask} at home (${active.exact ? inr(active.price) : `from ${inr(active.price)}`}).`
-      : `Please tell me the price for ${active.ask} at home.`
-    : "";
-
   return (
-    <div ref={shellRef} className="flex flex-col gap-3.5 sm:gap-4">
-      {/* 1. App-style service search pill (Immidit reference) */}
-      <div ref={searchBoxRef} className="relative z-30">
-        <div
-          className={cn(
-            "nv-app-search flex h-12 items-center gap-2.5 rounded-full border bg-white px-4 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.16)] transition-[border-color,box-shadow] duration-180",
-            focused ? "border-primary ring-2 ring-primary/15" : "border-border",
-          )}
-        >
-          <Search aria-hidden className="size-[1.125rem] shrink-0 text-ink-3" strokeWidth={2} />
-          <input
-            ref={inputRef}
-            type="search"
-            value={query}
-            onFocus={() => setFocused(true)}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setFocused(false);
-                inputRef.current?.blur();
-              }
+    <div ref={searchBoxRef} className="relative z-30">
+      <div
+        className={cn(
+          "nv-app-search flex h-12 items-center gap-2.5 rounded-full border bg-white px-4 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.16)] transition-[border-color,box-shadow] duration-180",
+          focused ? "border-primary ring-2 ring-primary/15" : "border-border",
+        )}
+      >
+        <Search aria-hidden className="size-[1.125rem] shrink-0 text-ink-3" strokeWidth={2} />
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="search"
+          role="searchbox"
+          autoComplete="off"
+          value={query}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setFocused(false);
+              inputRef.current?.blur();
+            }
+          }}
+          placeholder="Search ECG, IV drip, blood test…"
+          aria-label="Search for a home healthcare service"
+          className="h-full min-w-0 flex-1 bg-transparent text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-2 focus-visible:outline-transparent"
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              setQuery("");
+              setFocused(false);
+              inputRef.current?.blur();
             }}
-            placeholder="Search ECG, IV drip, blood test…"
-            aria-label="Search for a home healthcare service"
-            className="h-full min-w-0 flex-1 bg-transparent text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setQuery("");
-                inputRef.current?.focus();
-              }}
-              className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-wash text-ink-2 transition-transform active:scale-95 motion-reduce:active:scale-100 focus-ring before:absolute before:-inset-2"
-            >
-              <X aria-hidden className="size-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Live search results popover */}
-        {focused && (
-          <div
-            role="region"
-            aria-label="Matching services"
-            className="absolute inset-x-0 top-full mt-2 max-h-[min(22rem,55dvh)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-white shadow-[0_20px_48px_-16px_rgb(1_43_54/0.26)]"
+            className="nv-qb-press relative inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-wash text-ink-2 transition-transform active:scale-95 motion-reduce:active:scale-100 focus-ring before:absolute before:-inset-2"
           >
-            {!query.trim() && (
-              <div className="flex flex-wrap gap-1.5 border-b border-border/80 bg-mist/70 px-3.5 py-2.5">
-                {QUICK_SUGGESTIONS.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setQuery(chip)}
-                    className="min-h-9 rounded-full border border-border bg-white px-3 py-1 text-[0.8125rem] font-medium text-ink transition-colors hover:border-primary/40 hover:bg-aqua/60 active:scale-95 motion-reduce:active:scale-100 focus-ring"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-            )}
+            <X aria-hidden className="size-3.5" />
+          </button>
+        )}
+      </div>
 
-            {matches.length > 0 ? (
-              <ul role="list" className="divide-y divide-border/70">
-                {matches.map((item) => {
-                  const Icon = item.icon;
-                  if (item.category) {
-                    const cat = item.category;
-                    return (
-                      <li key={item.key}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFocused(false);
-                            setQuery("");
-                            inputRef.current?.blur();
-                            openCategory(cat);
-                          }}
-                          className="flex min-h-[3.5rem] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-mist active:bg-aqua/60 focus-visible:bg-mist focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
-                        >
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
-                            <Icon aria-hidden className="size-4.5" strokeWidth={2} />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[0.9375rem] font-semibold text-ink">{item.title}</span>
-                            <span className="block truncate text-[0.8125rem] text-ink-3">{item.subtitle}</span>
-                          </span>
-                          {item.priceLabel && (
-                            <span className="shrink-0 text-[0.8125rem] font-semibold text-primary tabular-nums">
-                              {item.priceLabel}
-                            </span>
-                          )}
-                          <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-3" />
-                        </button>
-                      </li>
-                    );
-                  }
+      {/* Live search results popover */}
+      {focused && (
+        <div
+          role="region"
+          aria-label="Matching services"
+          className="absolute inset-x-0 top-full mt-2 max-h-[min(22rem,55dvh)] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-white shadow-[0_20px_48px_-16px_rgb(1_43_54/0.26)]"
+        >
+          {!query.trim() && (
+            <div className="flex flex-wrap gap-1.5 border-b border-border/80 bg-mist/70 px-3.5 py-2.5">
+              {QUICK_SUGGESTIONS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setQuery(chip)}
+                  className="nv-qb-press relative min-h-10 rounded-full border border-border bg-white px-3 py-1.5 text-[0.8125rem] font-medium text-ink transition-[background-color,border-color,scale] duration-180 hover:border-primary/40 hover:bg-aqua/60 active:scale-95 motion-reduce:active:scale-100 focus-ring before:absolute before:inset-x-0 before:-inset-y-0.5"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {matches.length > 0 ? (
+            <ul role="list" className="divide-y divide-border/70">
+              {matches.map((item) => {
+                const Icon = item.icon;
+                if (item.category) {
+                  const cat = item.category;
                   return (
                     <li key={item.key}>
-                      <a
-                        href={item.href ?? "#services"}
-                        data-need={item.need}
-                        data-need-label={item.needLabel}
+                      <button
+                        type="button"
                         onClick={() => {
                           setFocused(false);
                           setQuery("");
-                          inputRef.current?.blur();
+                          openCategory(cat, { fromSearch: true });
                         }}
-                        className="flex min-h-[3.5rem] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-mist active:bg-aqua/60 focus-visible:bg-mist focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                        className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-mist active:bg-aqua/60 focus-ring focus-visible:-outline-offset-2"
                       >
                         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
                           <Icon aria-hidden className="size-4.5" strokeWidth={2} />
@@ -451,229 +605,125 @@ export function HeroInteractiveShell({
                           </span>
                         )}
                         <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-3" />
-                      </a>
+                      </button>
                     </li>
                   );
-                })}
-              </ul>
-            ) : (
-              <div className="px-4 py-4 text-center">
-                <p className="text-small text-ink-2">Not listed? Tell our care coordinator what you need.</p>
-                <a
-                  href={CALLBACK_HREF}
-                  data-need={`I'm looking for ${query.trim()} at home.`}
-                  data-need-label={query.trim()}
-                  onClick={() => {
-                    setFocused(false);
-                    inputRef.current?.blur();
-                  }}
-                  className="relative mt-2 inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-small font-semibold text-primary underline underline-offset-2 focus-ring"
-                >
-                  Request a callback for &ldquo;{query.trim()}&rdquo;
-                  <ArrowRight aria-hidden className="size-3.5" />
-                </a>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 2. Immidit-inspired Hero Banner Card */}
-      {heroCard}
-
-      {/* 3. Trust Metrics + Got a prescription? strip */}
-      {middleStrip}
-
-      {/* 4. Minimalist Essential Categories — Tez Health & Immidit Quick Book */}
-      <div className="mt-1">
-        <div className="flex items-baseline justify-between gap-3 px-0.5">
-          <h2 className="text-[0.75rem] font-semibold tracking-[0.09em] text-ink-3 uppercase">Quick book</h2>
-          <a
-            href="#services"
-            className="relative inline-flex items-center gap-0.5 rounded-md py-1 text-[0.875rem] font-semibold text-primary transition-colors hover:text-jade-hover focus-ring before:absolute before:-inset-x-2 before:-inset-y-2"
-          >
-            All services
-            <ChevronRight aria-hidden className="size-4" strokeWidth={2.25} />
-          </a>
-        </div>
-
-        <ul
-          role="list"
-          aria-label="Essential home care categories"
-          className="mt-2 grid grid-cols-3 gap-2.5 sm:mt-2.5 sm:grid-cols-6 sm:gap-3.5"
-        >
-          {categories.map((cat) => (
-            <li key={cat.id}>
-              <button
-                type="button"
-                aria-label={
-                  cat.price !== null
-                    ? `${cat.name}, ${cat.exact ? inr(cat.price) : `from ${inr(cat.price)}`}`
-                    : cat.name
                 }
-                onClick={() => openCategory(cat)}
-                className="nv-qb-tile group flex h-full w-full flex-col items-center rounded-2xl border border-border/80 bg-white p-1.5 pb-2.5 text-center shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,transform,box-shadow] duration-180 hover:border-border-strong hover:shadow-[0_10px_24px_-14px_rgb(1_43_54/0.22)] active:scale-[0.97] motion-reduce:active:scale-100 focus-ring"
-              >
-                <div className="relative aspect-square w-full overflow-hidden rounded-[0.875rem] bg-aqua">
-                  <Image
-                    src={cat.photo}
-                    alt=""
-                    fill
-                    sizes="(min-width: 640px) 180px, 30vw"
-                    className="object-cover transition-transform duration-500 ease-calm group-hover:scale-[1.04] motion-reduce:group-hover:scale-100"
-                    style={cat.photoPos ? { objectPosition: cat.photoPos } : undefined}
-                  />
-                  {cat.price !== null && (
-                    <span
-                      aria-hidden
-                      className="absolute right-1.5 bottom-1.5 rounded-full bg-pond/92 px-2 py-0.5 text-[0.6875rem] leading-tight font-semibold text-white tabular-nums"
+                return (
+                  <li key={item.key}>
+                    <a
+                      href={item.href ?? "#services"}
+                      data-need={item.need}
+                      data-need-label={item.needLabel}
+                      onClick={() => {
+                        setFocused(false);
+                        setQuery("");
+                      }}
+                      className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-mist active:bg-aqua/60 focus-ring focus-visible:-outline-offset-2"
                     >
-                      {cat.exact ? inr(cat.price) : `${inr(cat.price)}+`}
-                    </span>
-                  )}
-                </div>
-                <span
-                  aria-hidden
-                  className="mt-2 block text-[0.8125rem] leading-tight font-semibold tracking-[-0.01em] whitespace-nowrap text-ink sm:text-[0.875rem]"
-                >
-                  {cat.shortName}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
+                        <Icon aria-hidden className="size-4.5" strokeWidth={2} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[0.9375rem] font-semibold text-ink">{item.title}</span>
+                        <span className="block truncate text-[0.8125rem] text-ink-3">{item.subtitle}</span>
+                      </span>
+                      {item.priceLabel && (
+                        <span className="shrink-0 text-[0.8125rem] font-semibold text-primary tabular-nums">
+                          {item.priceLabel}
+                        </span>
+                      )}
+                      <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-3" />
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="px-4 py-4 text-center">
+              <p className="text-small text-ink-2">Not listed? Tell our care coordinator what you need.</p>
+              <a
+                href={CALLBACK_HREF}
+                data-need={`I'm looking for ${query.trim()} at home.`}
+                data-need-label={query.trim()}
+                onClick={() => {
+                  setFocused(false);
+                  inputRef.current?.blur();
+                }}
+                className="relative mt-2 inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-small font-semibold text-primary underline underline-offset-2 focus-ring"
+              >
+                Request a callback for &ldquo;{query.trim()}&rdquo;
+                <ArrowRight aria-hidden className="size-3.5" />
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Minimalist 6-category essential grid (Tez Health & Immidit Quick Book reference). */
+export function QuickBookGrid() {
+  const { categories, openCategory } = useQuickBook();
+  return (
+    <div className="mt-1">
+      <div className="flex items-baseline justify-between gap-3 px-0.5">
+        <h2 className="text-[0.75rem] font-semibold tracking-[0.09em] text-ink-3 uppercase">Quick book</h2>
+        <a
+          href="#services"
+          className="relative inline-flex items-center gap-0.5 rounded-md py-1 text-[0.875rem] font-semibold text-primary transition-colors hover:text-jade-hover focus-ring before:absolute before:-inset-x-2 before:-inset-y-2"
+        >
+          All services
+          <ChevronRight aria-hidden className="size-4" strokeWidth={2.25} />
+        </a>
       </div>
 
-      {/* 5. Native-app Quick Book Bottom Sheet */}
-      <Dialog.Root
-        open={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null);
-        }}
-        onOpenChangeComplete={onSheetComplete}
+      <ul
+        role="list"
+        aria-label="Essential home care categories"
+        className="mt-2 grid grid-cols-3 gap-2.5 sm:mt-2.5 sm:grid-cols-6 sm:gap-3.5"
       >
-        <Dialog.Portal container={landingRef}>
-          <Dialog.Backdrop className="nv-qb-dim" />
-          <Dialog.Popup
-            ref={sheetPopupRef}
-            data-landing=""
-            data-dragging={dragY > 0 ? "" : undefined}
-            style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
-            onTouchStart={onSheetTouchStart}
-            onTouchMove={onSheetTouchMove}
-            onTouchEnd={onSheetTouchEnd}
-            onTouchCancel={onSheetTouchEnd}
-            initialFocus={(type) => (type === "touch" ? sheetPopupRef.current : sheetCloseRef.current)}
-            finalFocus={() => pendingScrollRef.current === null}
-            className="nv-qb-sheet"
-          >
-            {active && (
-              <>
-                <div className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center px-4 pt-2.5 pb-1.5 sm:px-5">
-                  <span aria-hidden />
+        {categories.map((cat) => (
+          <li key={cat.id}>
+            <button
+              type="button"
+              aria-label={
+                cat.price !== null
+                  ? `${cat.name}, ${cat.exact ? inr(cat.price) : `from ${inr(cat.price)}`}`
+                  : cat.name
+              }
+              onClick={() => openCategory(cat)}
+              className="nv-qb-tile group flex h-full w-full flex-col items-center rounded-2xl border border-border/80 bg-white p-1.5 pb-2.5 text-center shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,scale,box-shadow] duration-180 hover:border-border-strong hover:shadow-[0_10px_24px_-14px_rgb(1_43_54/0.22)] active:scale-[0.97] motion-reduce:active:scale-100 focus-ring"
+            >
+              <span className="relative block aspect-square w-full overflow-hidden rounded-[0.875rem] bg-aqua">
+                <Image
+                  src={cat.photo}
+                  alt=""
+                  fill
+                  sizes="(min-width: 640px) 180px, 30vw"
+                  className="object-cover transition-[scale] duration-500 ease-calm group-hover:scale-[1.04] motion-reduce:group-hover:scale-100"
+                  style={cat.photoPos ? { objectPosition: cat.photoPos } : undefined}
+                />
+                {cat.price !== null && (
                   <span
                     aria-hidden
-                    className="mx-auto h-1 w-10 rounded-full bg-border-strong sm:hidden"
-                  />
-                  <Dialog.Close
-                    ref={sheetCloseRef}
-                    aria-label="Close service details"
-                    className="inline-flex size-11 items-center justify-center justify-self-end rounded-full bg-wash text-ink-2 transition-colors hover:bg-aqua active:scale-95 motion-reduce:active:scale-100 focus-ring"
+                    className="absolute right-1.5 bottom-1.5 rounded-full bg-pond/92 px-2 py-0.5 text-[0.6875rem] leading-tight font-semibold text-white tabular-nums"
                   >
-                    <X aria-hidden className="size-4.5" />
-                  </Dialog.Close>
-                </div>
-
-                <div className="px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-                  <div className="flex items-center gap-3.5">
-                    <div className="relative size-18 shrink-0 overflow-hidden rounded-2xl bg-aqua ring-1 ring-border/80">
-                      <Image
-                        src={active.photo}
-                        alt={active.photoAlt}
-                        fill
-                        sizes="72px"
-                        className="object-cover"
-                        style={active.photoPos ? { objectPosition: active.photoPos } : undefined}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <Dialog.Title className="text-[1.25rem] leading-tight font-semibold tracking-[-0.02em] text-ink">
-                        {active.name}
-                      </Dialog.Title>
-                      <p className="mt-1 text-small font-semibold text-primary tabular-nums">
-                        {active.price !== null
-                          ? active.exact
-                            ? `${inr(active.price)} · Home visit included`
-                            : `From ${inr(active.price)} · Home visit included`
-                          : "Price shared upfront before confirming"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <Dialog.Description className="mt-3.5 text-small leading-relaxed text-ink-2">
-                    {active.summary}
-                  </Dialog.Description>
-
-                  <ul role="list" className="mt-3.5 space-y-2 rounded-2xl bg-mist p-3.5">
-                    {active.highlights.map((point) => (
-                      <li key={point} className="flex items-center gap-2.5 text-small font-medium text-ink">
-                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-aqua text-primary">
-                          <Check aria-hidden className="size-3" strokeWidth={2.5} />
-                        </span>
-                        {point}
-                      </li>
-                    ))}
-                  </ul>
-
-                  <div className="mt-4 flex flex-col gap-2">
-                    {activeWa ? (
-                      <a
-                        href={activeWa}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => setSelected(null)}
-                        className={buttonClass("whatsapp", "h-12 w-full rounded-2xl text-base", "lg")}
-                      >
-                        <WhatsAppIcon className="size-5!" />
-                        Book on WhatsApp
-                      </a>
-                    ) : (
-                      <a
-                        href={CALLBACK_HREF}
-                        data-need={activeNeed}
-                        data-need-label={active.name}
-                        onClick={(e) => {
-                          if (modified(e)) return;
-                          e.preventDefault();
-                          pendingScrollRef.current = "#callback";
-                          setSelected(null);
-                        }}
-                        className={buttonClass("accent", "h-12 w-full rounded-2xl text-base", "lg")}
-                      >
-                        <Zap aria-hidden className="size-4.5 fill-current" />
-                        Book {active.shortName}
-                      </a>
-                    )}
-                    <a
-                      href={active.detailHref}
-                      onClick={(e) => {
-                        if (modified(e)) return;
-                        e.preventDefault();
-                        pendingScrollRef.current = active.detailHref;
-                        setSelected(null);
-                      }}
-                      className={buttonClass("ghost", "h-11 w-full rounded-xl text-small text-primary", "md")}
-                    >
-                      View full details
-                      <ArrowRight aria-hidden className="size-4" />
-                    </a>
-                  </div>
-                </div>
-              </>
-            )}
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
+                    {cat.exact ? inr(cat.price) : `${inr(cat.price)}+`}
+                  </span>
+                )}
+              </span>
+              <span
+                aria-hidden
+                className="mt-2 block text-[0.75rem] leading-tight font-semibold tracking-[-0.01em] whitespace-nowrap text-ink min-[360px]:text-[0.8125rem] sm:text-[0.875rem]"
+              >
+                {cat.shortName}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

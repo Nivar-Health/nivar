@@ -501,13 +501,19 @@ export function SiteNav() {
       }
     };
     const onScroll = () => setLocOpen(false);
+    const wide = window.matchMedia("(min-width: 40rem)");
+    const onWide = () => {
+      if (wide.matches) setLocOpen(false);
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onScroll, { passive: true });
+    wide.addEventListener("change", onWide);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onScroll);
+      wide.removeEventListener("change", onWide);
     };
   }, [locOpen]);
 
@@ -531,7 +537,7 @@ export function SiteNav() {
             <a
               href="#top"
               aria-label="Nivar home"
-              className="nv-nav-logo -mx-1 inline-flex h-8 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 focus-ring sm:-my-2 sm:h-11 sm:py-2"
+              className="nv-nav-logo relative -mx-1 inline-flex h-8 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 focus-ring before:absolute before:inset-x-0 before:-top-1.5 before:bottom-0 sm:-my-2 sm:h-11 sm:py-2 sm:before:hidden"
             >
               <Logo size="sm" />
             </a>
@@ -543,7 +549,7 @@ export function SiteNav() {
                 aria-expanded={locOpen}
                 aria-controls="nv-loc-popover"
                 onClick={() => setLocOpen((v) => !v)}
-                className="relative inline-flex max-w-full items-center gap-1 rounded-md py-0.5 text-[0.75rem] leading-tight font-medium text-ink-2 transition-colors active:text-ink focus-ring before:absolute before:-inset-x-2 before:top-0 before:-bottom-2"
+                className="relative inline-flex max-w-full items-center gap-1 rounded-md py-1 text-[0.75rem] leading-tight font-medium text-ink-2 transition-colors active:text-ink focus-ring before:absolute before:-inset-x-2 before:-top-1 before:-bottom-2.5"
               >
                 <MapPin aria-hidden className="size-3 shrink-0 text-marigold-ink" strokeWidth={2.5} />
                 <span className="truncate">HSR Layout, {SITE.city}</span>
@@ -594,7 +600,7 @@ export function SiteNav() {
               <Link
                 href="/login"
                 aria-label="Log in or open patient account"
-                className="inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
+                className="nv-nav-acct inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
               >
                 <UserRound aria-hidden className="size-5" strokeWidth={2} />
               </Link>
@@ -602,7 +608,7 @@ export function SiteNav() {
               <a
                 href="#callback"
                 aria-label="Request a callback"
-                className="inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
+                className="nv-nav-acct inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
               >
                 <PhoneIncoming aria-hidden className="size-5" strokeWidth={2} />
               </a>

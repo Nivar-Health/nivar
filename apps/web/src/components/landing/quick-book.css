@@ -90,10 +90,10 @@ html[data-motion="paused"] .nv-qb-dim,
 html[data-motion="paused"] .nv-qb-sheet {
   transition: none;
 }
-html[data-motion="paused"] .nv-qb-tile:active {
-  transform: none;
+html[data-motion="paused"] :is(.nv-qb-tile, .nv-qb-press):active {
+  scale: none;
 }
 html[data-motion="paused"] .nv-qb-tile img {
   transition: none;
-  transform: none;
+  scale: none;
 }
