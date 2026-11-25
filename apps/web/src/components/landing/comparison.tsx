@@ -109,7 +109,7 @@ export function Comparison() {
           lede="A Nivar visit next to the two usual options. We've kept it honest, including where a hospital is the better choice."
         />
 
-        <div className="nv-cmp mt-7 sm:mt-10 lg:mt-14">
+        <div className="nv-cmp mt-5 sm:mt-10 lg:mt-14">
           <fieldset className="nv-cmp-switch">
             <legend className="nv-cmp-legend">Compare Nivar with</legend>
             <div className="nv-cmp-seg">

@@ -165,7 +165,7 @@ export async function HealthTips() {
             className="nv-habits-title"
           />
 
-          <TakeAMinuteTile className="nv-habits-tile-cell mt-7 sm:mt-10 lg:mt-0" />
+          <TakeAMinuteTile className="nv-habits-tile-cell mt-5 sm:mt-10 lg:mt-0" />
 
           <TipDeck
             tips={HEALTH_TIPS}
@@ -178,7 +178,7 @@ export async function HealthTips() {
           <section
             id="health-facts"
             aria-labelledby="health-facts-title"
-            className="nv-habits-facts mt-10 scroll-mt-24 sm:mt-14 lg:mt-16"
+            className="nv-habits-facts mt-7 scroll-mt-24 sm:mt-14 lg:mt-16"
           >
             <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
               <h3 id="health-facts-title" className="text-h3 text-balance text-ink">
@@ -189,12 +189,12 @@ export async function HealthTips() {
             <FactsRow className="mt-4 sm:mt-6 lg:mt-8" />
           </section>
 
-          <div className="nv-habits-check-cell mt-8 flex flex-col gap-3 sm:mt-10 md:mt-12 lg:mt-16">
+          <div className="nv-habits-check-cell mt-6 flex flex-col gap-3 sm:mt-10 md:mt-12 lg:mt-16">
             <VisitChecklist items={VISIT_CHECKLIST} />
             <FastingWarning />
           </div>
 
-          <EmergencyNote className="mt-5 lg:mt-16" />
+          <EmergencyNote className="mt-4 lg:mt-16" />
           <HealthDisclaimer className="nv-habits-small mt-5 px-0.5 md:mt-6 lg:mt-8" />
           <AllSources className="nv-habits-sources mt-4 md:mt-6 lg:mt-8" />
         </div>

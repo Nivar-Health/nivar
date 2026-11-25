@@ -1,0 +1,99 @@
+/* Quick Book minimalist tiles, search bar & native-app bottom sheet (quick-book.tsx) */
+@layer components {
+  /* Suppress native WebKit search clear icon: quick-book.tsx renders its own accessible Clear button. */
+  .nv-app-search input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+
+  .nv-qb-dim {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-sheet, 60);
+    background: rgb(1 43 54 / 0.42);
+    transition: opacity 220ms var(--curve-calm);
+  }
+  .nv-qb-dim[data-starting-style],
+  .nv-qb-dim[data-ending-style] {
+    opacity: 0;
+  }
+  .nv-qb-dim[data-ending-style] {
+    transition-duration: 180ms;
+    transition-timing-function: var(--curve-exit);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .nv-qb-dim {
+      -webkit-backdrop-filter: blur(4px);
+      backdrop-filter: blur(4px);
+    }
+  }
+
+  .nv-qb-sheet {
+    position: fixed;
+    inset: auto 0 0 0;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-sheet, 60);
+    max-height: 88dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 1.75rem 1.75rem 0 0;
+    background: #ffffff;
+    color: var(--foreground);
+    box-shadow: 0 -20px 56px -20px rgb(1 43 54 / 0.35);
+    outline: none;
+    transform: none;
+    transition:
+      transform 260ms var(--curve-calm),
+      opacity 200ms var(--curve-calm);
+  }
+  .nv-qb-sheet[data-dragging] {
+    transition: none;
+  }
+  .nv-qb-sheet[data-starting-style],
+  .nv-qb-sheet[data-ending-style] {
+    transform: translateY(100%);
+  }
+  .nv-qb-sheet[data-ending-style] {
+    transition-duration: 190ms;
+    transition-timing-function: var(--curve-exit);
+  }
+
+  @media (min-width: 40rem) {
+    .nv-qb-sheet {
+      inset: auto;
+      top: 50%;
+      left: 50%;
+      width: min(27rem, calc(100vw - 2rem));
+      border-radius: 1.75rem;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 32px 72px -24px rgb(1 43 54 / 0.45);
+    }
+    .nv-qb-sheet[data-starting-style],
+    .nv-qb-sheet[data-ending-style] {
+      opacity: 0;
+      transform: translate(-50%, calc(-50% + 12px)) scale(0.97);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .nv-qb-sheet {
+      border: 1px solid CanvasText;
+    }
+  }
+}
+
+html[data-motion="paused"] .nv-qb-dim,
+html[data-motion="paused"] .nv-qb-sheet {
+  transition: none;
+}
+html[data-motion="paused"] .nv-qb-tile:active {
+  transform: none;
+}
+html[data-motion="paused"] .nv-qb-tile img {
+  transition: none;
+  transform: none;
+}

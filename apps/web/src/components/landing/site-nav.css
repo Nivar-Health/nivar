@@ -1,8 +1,8 @@
-/* Site nav (site-nav.tsx, bottom-bar.tsx): the floating pill, its scroll-spy bar, the menu sheet on phones and
-   tablets, and the phone bar. Which of them shows is CSS on <html>'s chrome signals (chrome-signals.ts):
-   data-nv-zone (hero · mid · form; absent reads as hero), data-nv-cta, data-nv-typing, data-nv-dir (a
-   phone held sideways only), and data-nv-chrome, which turns the transitions on two frames after the
-   first report.
+/* Site nav (site-nav.tsx, bottom-bar.tsx): persistent native app top bar + always-visible bottom tab
+   bar on phones (< 640px), floating pill with scroll-spy underline from 640px, and the slide-over menu
+   sheet below 1024px. Chrome signals on <html> (chrome-signals.ts): data-nv-zone (hero · mid · form),
+   data-nv-cta, data-nv-typing (hides bottom tab bar while keyboard is open), data-nv-dir (short
+   landscape phones), and data-nv-chrome (arms transitions two frames after first report).
    In a layer, so Tailwind classes on the same elements (buttonClass, focus-ring) still win. */
 @layer components {
   /* ---- The bar ---- */
@@ -232,19 +232,21 @@
     }
   }
 
-  /* The head mirrors the bar, so Close lands exactly where the menu button was. It stays put while a
+  /* The head mirrors the bar, so Close lands cleanly at the top edge. It stays put while a
      short screen scrolls the sheet. */
   .nv-nav-sheet-head {
     position: sticky;
     top: 0;
     z-index: 1;
     flex: none;
-    padding: calc(0.75rem + env(safe-area-inset-top)) var(--nv-nav-gr) 0.25rem var(--nv-nav-gl);
+    padding: env(safe-area-inset-top) 0 0;
+    border-bottom: 1px solid var(--border);
     background: var(--background);
   }
   @media (min-width: 40rem) {
     .nv-nav-sheet-head {
-      padding-top: calc(1rem + env(safe-area-inset-top));
+      padding: calc(1rem + env(safe-area-inset-top)) var(--nv-nav-gr) 0.25rem var(--nv-nav-gl);
+      border-bottom: none;
     }
   }
 
@@ -507,58 +509,31 @@
     animation-delay: calc(60ms + var(--i, 0) * 20ms);
   }
 
-  /* ---- Phones: the pill rises away mid-page and while a keyboard is up; the bar takes over ---- */
+  /* ---- Phones (< 640px): persistent native app top bar (edge-to-edge white, never hides on scroll) ---- */
   @media (width < 40rem) {
-    /* The pill's own action keeps its box when hidden (nothing in the pill moves), which leaves no room
-       beside it for the word "Menu". So the menu button lies over that box, right-aligned: the whole
-       word and glyph while the action is hidden, its 48px glyph alone, clear of it, while it shows. */
-    .nv-nav-end {
-      display: grid;
-      grid-template-columns: auto 3rem;
-    }
-    .nv-nav-end > .nv-nav-cta {
-      grid-area: 1 / 1;
-    }
-    .nv-nav-end > .nv-nav-menu {
-      grid-area: 1 / 1 / auto / -1;
-      justify-self: end;
-    }
-    html:is([data-nv-zone="mid"], [data-nv-typing]) .nv-nav {
-      visibility: hidden;
-      opacity: 0;
-      translate: 0 calc(-100% - 0.75rem - env(safe-area-inset-top, 0px));
-    }
-    /* The pill sets its own pointer-events, so it lets go of taps at once too. */
-    html:is([data-nv-zone="mid"], [data-nv-typing]) .nv-nav .nv-nav-bar {
-      pointer-events: none;
-    }
-    /* Never while a keyboard user is in it. Same specificity, later: a browser without :has() drops only these. */
-    html .nv-nav:has(:focus-visible) {
-      visibility: visible;
-      opacity: 1;
-      translate: none;
-    }
-    html .nv-nav:has(:focus-visible) .nv-nav-bar {
+    .nv-nav {
+      padding: env(safe-area-inset-top) 0 0;
+      background: rgb(255 255 255 / 0.97);
+      border-bottom: 1px solid transparent;
       pointer-events: auto;
-    }
-    /* The hand-off reads as one movement: the pill leaves and the bar arrives 60ms later, and back. */
-    html[data-nv-chrome] .nv-nav {
       transition:
-        translate 280ms var(--curve-calm) 40ms,
-        opacity 280ms var(--curve-calm) 40ms,
-        visibility 0s;
+        border-color 180ms var(--curve-standard),
+        box-shadow 180ms var(--curve-standard);
     }
-    html[data-nv-chrome]:is([data-nv-zone="mid"], [data-nv-typing]) .nv-nav {
-      transition:
-        translate 240ms var(--curve-exit),
-        opacity 200ms var(--curve-exit),
-        visibility 0s linear 240ms;
+    .nv-nav[data-scrolled] {
+      border-bottom-color: var(--border);
+      box-shadow: 0 4px 16px -12px rgb(1 43 54 / 0.14);
     }
-    html[data-nv-chrome] .nv-nav:has(:focus-visible) {
-      transition:
-        translate 280ms var(--curve-calm) 40ms,
-        opacity 280ms var(--curve-calm) 40ms,
-        visibility 0s;
+    .nv-nav-bar {
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .nv-nav-bar::before,
+    .nv-nav-bar::after {
+      display: none;
     }
   }
 
@@ -623,25 +598,23 @@
       bottom: calc(env(safe-area-inset-bottom, 0px) - var(--nv-safe-max));
       z-index: var(--z-tabbar, 45);
       padding: 0 env(safe-area-inset-right, 0px) var(--nv-safe-max) env(safe-area-inset-left, 0px);
-      background: #ffffff;
-      /* Static: a shadow never animates. No blur. */
+      background: rgb(255 255 255 / 0.98);
+      /* Static: a shadow never animates. Crisp native app hairline + gentle lift. */
       box-shadow:
         inset 0 1px 0 var(--border),
-        0 -10px 24px -22px rgb(1 43 54 / 0.35);
-      /* Hidden until the hero's own button has scrolled away. Taps stop at once, so a leaving bar takes none. */
-      visibility: hidden;
-      opacity: 0;
-      translate: 0 calc(100% + 1px);
-      pointer-events: none;
-    }
-    /* Shown mid-page while no keyboard is up, and while a keyboard user is in it (focus-visible, so an
-       Android tap that focused a tab never pins it over the form). Two rules: a browser without :has()
-       drops only the second. */
-    html[data-nv-zone="mid"]:not([data-nv-typing]) .nv-tabbar {
+        0 -8px 24px -18px rgb(1 43 54 / 0.22);
+      /* Always visible from first paint like a native app; hides only while the virtual keyboard is open. */
       visibility: visible;
       opacity: 1;
       translate: none;
       pointer-events: auto;
+    }
+    /* Step aside politely when an on-screen keyboard is open, never blocking form inputs. */
+    html[data-nv-typing] .nv-tabbar {
+      visibility: hidden;
+      opacity: 0;
+      translate: 0 calc(100% + 1px);
+      pointer-events: none;
     }
     .nv-tabbar:has(:focus-visible) {
       visibility: visible;
@@ -651,21 +624,15 @@
     }
     html[data-nv-chrome] .nv-tabbar {
       transition:
-        translate 200ms var(--curve-exit),
-        opacity 200ms var(--curve-exit),
-        visibility 0s linear 200ms;
-    }
-    html[data-nv-chrome][data-nv-zone="mid"]:not([data-nv-typing]) .nv-tabbar {
-      transition:
-        translate 280ms var(--curve-calm) 60ms,
-        opacity 160ms var(--curve-calm) 60ms,
+        translate 220ms var(--curve-calm),
+        opacity 180ms var(--curve-calm),
         visibility 0s;
     }
-    html[data-nv-chrome] .nv-tabbar:has(:focus-visible) {
+    html[data-nv-chrome][data-nv-typing] .nv-tabbar {
       transition:
-        translate 280ms var(--curve-calm) 60ms,
-        opacity 160ms var(--curve-calm) 60ms,
-        visibility 0s;
+        translate 180ms var(--curve-exit),
+        opacity 160ms var(--curve-exit),
+        visibility 0s linear 180ms;
     }
 
     .nv-tabbar-list {
@@ -689,7 +656,7 @@
       align-items: center;
       inline-size: 100%;
       min-block-size: 4rem;
-      padding: 0 0 0.6875rem;
+      padding: 0 0 0.75rem;
       color: var(--ink-3);
       overflow-wrap: anywhere;
       -webkit-tap-highlight-color: transparent;
@@ -709,12 +676,12 @@
     }
     /* 2px past each side of the cell: at 360 the current tab's 600 weight makes "Check-ups" 72.5px in a
        72px cell, and a wrap there would make the whole bar 18px taller as the mark arrives. */
-    .nv-tabbar-label {
+  .nv-tabbar-label {
       max-inline-size: calc(100% + 0.25rem);
       margin-inline: -0.125rem;
       margin-top: 0.25rem;
-      font-size: 0.875rem;
-      line-height: 1.125rem;
+      font-size: 0.75rem;
+      line-height: 1rem;
       font-weight: 500;
       text-align: center;
       text-wrap: balance;
@@ -731,7 +698,7 @@
     }
     .nv-tabbar-probe > .nv-tabbar-label {
       display: block;
-      margin: 0 4px;
+      margin: 0 1px;
       font-weight: 600;
       overflow-wrap: normal;
     }
@@ -779,7 +746,7 @@
     /* The mark crossfades between tabs; it never slides (its path would cross the key). */
     .nv-tabbar-ind {
       position: absolute;
-      bottom: 4px;
+      bottom: 5px;
       left: 50%;
       inline-size: 20px;
       block-size: 3px;
@@ -881,12 +848,6 @@
       outline-offset: 2px;
     }
   }
-  /* Under 360px the cells are 64–71px wide: 12px labels. */
-  @media (width < 22.5rem) {
-    .nv-tabbar-label {
-      font-size: 0.75rem;
-    }
-  }
 
   /* Forced colours: a rule above the bar, the mark in Highlight, a framed key; the current tab keeps its
      line glyph (a fill's white marks would vanish) and is told by its label and mark. */
@@ -920,6 +881,11 @@
   align-self: flex-start;
   min-width: 0;
 }
+@media (width < 40rem) {
+  .nv-nav-logo [role="img"] {
+    align-self: center;
+  }
+}
 
 /* A section the menu just moved focus to: no ring, as after a native anchor jump. */
 [data-nv-nav-target]:focus {
@@ -935,56 +901,14 @@ html[data-nv-chrome] .nv-nav-cta {
     background-color 180ms var(--curve-standard),
     border-color 180ms var(--curve-standard),
     color 180ms var(--curve-standard),
+    box-shadow 180ms var(--curve-standard),
     translate 180ms var(--curve-standard),
-    scale 180ms var(--curve-standard),
-    opacity 160ms var(--curve-exit),
-    visibility 0s linear var(--nv-cta-hold, 0s);
+    scale 180ms var(--curve-standard);
 }
 html[data-nv-chrome] .nv-nav-cta:active {
-  transition-duration: 90ms, 90ms, 90ms, 90ms, 90ms, 160ms, 0s;
+  transition-duration: 90ms;
 }
-/* Phones: only while the hero's own button is below the fold (a hidden child would show through a
-   hidden pill, so not while typing either), or while a keyboard user is on it. The menu button is
-   then its glyph alone: the word and the action cannot share the pill. */
-@media (width < 40rem) {
-  /* 14px sides, so the wordmark keeps its place beside the box down to 360px. */
-  .nv-nav-cta {
-    --nv-cta-hold: 160ms;
-    visibility: hidden;
-    opacity: 0;
-    padding-inline: 0.875rem;
-  }
-  html[data-nv-zone="hero"][data-nv-cta="below"]:not([data-nv-typing]) .nv-nav-cta,
-  .nv-nav-cta:focus-visible {
-    --nv-cta-hold: 0s;
-    visibility: visible;
-    opacity: 1;
-  }
-  html[data-nv-zone="hero"][data-nv-cta="below"]:not([data-nv-typing]) .nv-nav-end > .nv-nav-menu > span,
-  .nv-nav-cta:focus-visible + .nv-nav-menu > span {
-    display: none;
-  }
-  /* The word comes back once the action has faded from under it. */
-  html[data-nv-chrome] .nv-nav-end > .nv-nav-menu > span {
-    transition: opacity 160ms var(--curve-calm) 120ms;
-  }
-  @starting-style {
-    html[data-nv-chrome] .nv-nav-end > .nv-nav-menu > span {
-      opacity: 0;
-    }
-  }
-}
-/* Before the first report (no JS yet, or none): a short screen starts with the hero's button below the
-   fold, so the pill carries it (375×548); taller screens show the hero's own. */
-@media (width < 40rem) and (max-height: 600px) {
-  html:not([data-nv-cta]) .nv-nav-cta {
-    visibility: visible;
-    opacity: 1;
-  }
-  html:not([data-nv-cta]) .nv-nav-end > .nv-nav-menu > span {
-    display: none;
-  }
-}
+/* Phones: the pill CTA is hidden on < 640px (the Hero card and bottom bar carry Book). */
 /* From 640px, at the form and the footer: the form's submit is the page's one marigold there, so the
    pill's action turns into a quiet outline. It stays, so the pill keeps its balance and its way back
    to the form. */
@@ -1032,17 +956,16 @@ html[data-nv-chrome] .nv-nav-cta:active {
   .nv-nav-pause:active {
     transform: none;
   }
-  html[data-nv-chrome] :is(.nv-tabbar, .nv-nav) {
+  html[data-nv-chrome] .nv-tabbar {
     translate: none !important;
     transition:
       opacity 160ms linear,
-      visibility 0s linear 160ms !important;
+      visibility 0s !important;
   }
-  html[data-nv-chrome][data-nv-zone="mid"]:not([data-nv-typing]) .nv-tabbar,
-  html[data-nv-chrome]:not([data-nv-zone="mid"], [data-nv-typing]) .nv-nav {
+  html[data-nv-chrome][data-nv-typing] .nv-tabbar {
     transition:
       opacity 160ms linear,
-      visibility 0s !important;
+      visibility 0s linear 160ms !important;
   }
   html[data-nv-chrome] .nv-tabbar:has(:focus-visible) {
     transition:
@@ -1053,11 +976,6 @@ html[data-nv-chrome] .nv-nav-cta:active {
     transition:
       opacity 160ms linear,
       visibility 0s !important;
-  }
-  html[data-nv-chrome] .nv-nav-cta {
-    transition:
-      opacity 160ms var(--curve-exit),
-      visibility 0s linear var(--nv-cta-hold, 0s) !important;
   }
   .nv-tabbar-cell:active > :is(.nv-tabbar-glyph, .nv-tabbar-label, .nv-tabbar-key),
   .nv-nav-close:active {

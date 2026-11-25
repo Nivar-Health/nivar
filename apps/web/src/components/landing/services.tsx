@@ -2,7 +2,6 @@ import {
   Activity,
   ArrowDown,
   Bandage,
-  ChevronRight,
   Droplets,
   FileText,
   HeartPulse,
@@ -65,12 +64,30 @@ export function careCategories({ packages, services }: Pick<Catalog, "packages" 
   const servicePrice = (code: ServiceCode) => services.find((s) => s.code === code)?.price ?? null;
   const all: CareCategory[] = [
     {
+      id: "ecg",
+      tier: "nursing",
+      name: "ECG at home",
+      ask: "an ECG",
+      line: "Smart ECG recorded at home and reviewed live by a Nivar doctor.",
+      tileLine: "Smart ECG, reviewed by a doctor.",
+      icon: Activity,
+      photo: {
+        src: "/img/nurse-ecg-home.jpg",
+        square: "/img/nurse-ecg-home.jpg",
+        alt: "A Nivar nurse records a smart ECG for an older man on his sofa at home",
+        position: "50% 30%",
+        thumbPosition: "50% 30%",
+      },
+      from: servicePrice("ECG"),
+      exact: true,
+    },
+    {
       id: "injections",
       tier: "nursing",
       name: "Injections and vaccines",
       ask: "an injection or vaccine",
       line: "B12, tetanus, vaccines and other injections, as your doctor prescribed.",
-      tileLine: "B12, tetanus, vaccines and other injections.",
+      tileLine: "B12, tetanus, vaccines & more.",
       icon: Syringe,
       photo: {
         src: "/img/nurse-injection-swab.jpg",
@@ -100,7 +117,7 @@ export function careCategories({ packages, services }: Pick<Catalog, "packages" 
       name: "Wound care",
       ask: "wound care",
       line: "Dressings and care after an injury or surgery.",
-      tileLine: "Dressings after an injury or surgery.",
+      tileLine: "Dressings after injury or surgery.",
       icon: Bandage,
       photo: {
         src: "/img/nurse-wound-care.jpg",
@@ -115,7 +132,7 @@ export function careCategories({ packages, services }: Pick<Catalog, "packages" 
       name: "Blood tests at home",
       ask: "a blood test",
       line: "Your nurse collects the sample at home for our partner lab. Tell us the tests on your prescription.",
-      tileLine: "Sample collected for our partner lab.",
+      tileLine: "Home sample for partner lab.",
       icon: TestTubeDiagonal,
       photo: {
         src: "/img/nurse-blood-sample.jpg",
@@ -127,23 +144,21 @@ export function careCategories({ packages, services }: Pick<Catalog, "packages" 
     },
     {
       id: "check-ups",
-      tier: "also",
+      tier: "nursing",
       name: "Health check-ups",
       ask: "a health check-up",
       line: "From a quick vitals check to a complete check-up, reviewed by a Nivar doctor.",
+      tileLine: "Vitals & doctor-reviewed report.",
       icon: HeartPulse,
+      photo: {
+        src: "/img/nurse-bp-home-3x2.jpg",
+        square: "/img/nurse-bp-home-3x2.jpg",
+        alt: "A Nivar nurse checks blood pressure for an older woman at home",
+        position: "50% 28%",
+        thumbPosition: "45% 28%",
+      },
       from: packagePrices.length ? Math.min(...packagePrices) : null,
       link: { href: "#check-ups", label: "Compare check-ups" },
-    },
-    {
-      id: "ecg",
-      tier: "also",
-      name: "ECG at home",
-      ask: "an ECG",
-      line: "Smart ECG, reviewed by a Nivar doctor.",
-      icon: Activity,
-      from: servicePrice("ECG"),
-      exact: true,
     },
     {
       id: "doctor-consult",
@@ -246,35 +261,10 @@ export function PrescriptionStrip({ className }: { className?: string }) {
   );
 }
 
-/** The same ask on phones: the first row of the prescription card, the whole row the link. */
-function PrescriptionRow({ className }: { className?: string }) {
-  const wa = whatsappHref(RX_MESSAGE);
-  const body = (meta: string) => (
-    <>
-      <FileText aria-hidden className="nv-care-rxrow-icon" strokeWidth={2} />
-      <span className="nv-care-rxrow-text">
-        <span className="nv-care-rxrow-title">Have a prescription?</span>
-        <span className="nv-care-rxrow-meta">{meta}</span>
-      </span>
-      <ChevronRight aria-hidden className="nv-care-rxrow-chev" strokeWidth={2.25} />
-    </>
-  );
-  return wa ? (
-    <WhatsAppLink href={wa} className={cn("nv-care-rxrow", className)}>
-      {body("Send a photo of it on WhatsApp")}
-    </WhatsAppLink>
-  ) : (
-    <a href={CALLBACK_HREF} className={cn("nv-care-rxrow", className)} {...RX_NEED}>
-      {body("Ask us to call you about it")}
-    </a>
-  );
-}
-
 /**
- * Under the nursing services, at every width: why they show no price, then the prescription rule with the
- * path for anyone without one. On phones the rule sits in one aqua card under the "Have a prescription?"
- * row; from 640px that ask is the strip by the heading, and the two notes are plain lines side by side.
- * The reason for the missing price shows only while every nursing service lacks one.
+ * Under the nursing services, at every width: why they show no price, then the concise prescription rule
+ * with the path for anyone without one. Phones already carry the "Got a prescription?" action card in
+ * the hero above, so this stays a clean, non-redundant info card on mobile and two quiet lines from 640px.
  */
 function CareNotes({ onRequest }: { onRequest: boolean }) {
   return (
@@ -286,16 +276,13 @@ function CareNotes({ onRequest }: { onRequest: boolean }) {
           We tell you the full price before we confirm.
         </span>
       </p>
-      <div className="nv-care-rxcard">
-        <PrescriptionRow className="sm:hidden" />
-        <p className="nv-care-note nv-care-rule">
-          <ShieldCheck aria-hidden className="nv-care-note-icon" strokeWidth={2} />
-          <span>
-            Injections and drips are given only as your doctor prescribed. No prescription? Our doctor can explain
-            the options on the call.
-          </span>
-        </p>
-      </div>
+      <p className="nv-care-note nv-care-rule">
+        <ShieldCheck aria-hidden className="nv-care-note-icon" strokeWidth={2} />
+        <span>
+          Injections and drips require a doctor&apos;s prescription. No prescription? Our doctor can explain options on
+          the call.
+        </span>
+      </p>
     </div>
   );
 }
@@ -360,7 +347,12 @@ function CareMedia({ c }: { c: CareCategory }) {
 function NursingCard({ c }: { c: CareCategory }) {
   const titleId = `service-${c.id}-title`;
   return (
-    <article id={`service-${c.id}`} aria-labelledby={titleId} className="nv-care-card">
+    <article
+      id={`service-${c.id}`}
+      aria-labelledby={titleId}
+      data-featured={c.id === "ecg" ? "" : undefined}
+      className="nv-care-card"
+    >
       <CareMedia c={c} />
       <div className="nv-care-text">
         <h4 id={titleId} className="nv-care-name">
@@ -371,25 +363,39 @@ function NursingCard({ c }: { c: CareCategory }) {
       </div>
       <div className="nv-care-foot max-sm:hidden">
         <PriceTag from={c.from} exact={c.exact} />
-        <CareCta name={c.name} ask={c.ask} from={c.from} priceLabel={noteLabel(c)} className="nv-care-cta" />
+        {c.link ? (
+          <a href={c.link.href} className={buttonClass("secondary", "nv-care-cta")}>
+            {c.link.label}
+            <ArrowDown aria-hidden strokeWidth={2.25} />
+          </a>
+        ) : (
+          <CareCta name={c.name} ask={c.ask} from={c.from} priceLabel={noteLabel(c)} className="nv-care-cta" />
+        )}
       </div>
       <div className="nv-care-act sm:hidden">
-        {/* Only once a nursing price reaches `from` (spec Q10): the price over "Request this visit". */}
+        {/* Crisp price pill when a catalogue price exists (e.g. ECG ₹799, Check-ups from ₹449). */}
         {c.from !== null && (
-          <p className="nv-care-act-price">
-            {!c.exact && <span className="text-small font-medium text-ink-2">from </span>}
+          <p className="nv-care-act-price" data-exact={c.exact ? "" : undefined}>
+            {!c.exact && <span>from</span>}
             {inr(c.from)}
           </p>
         )}
-        <CareCta
-          name={c.name}
-          ask={c.ask}
-          from={c.from}
-          priceLabel={noteLabel(c)}
-          appearance="link"
-          compactLabel
-          className="nv-care-go"
-        />
+        {c.link ? (
+          <a href={c.link.href} className="nv-care-go">
+            {c.link.label}
+            <ArrowDown aria-hidden className="size-4 shrink-0" strokeWidth={2.25} />
+          </a>
+        ) : (
+          <CareCta
+            name={c.name}
+            ask={c.ask}
+            from={c.from}
+            priceLabel={noteLabel(c)}
+            appearance="link"
+            compactLabel
+            className="nv-care-go"
+          />
+        )}
       </div>
     </article>
   );
@@ -458,8 +464,8 @@ export function Services({ catalog }: { catalog: Pick<Catalog, "packages" | "ser
           <PrescriptionStrip className="max-sm:hidden lg:col-span-5" />
         </div>
 
-        <h3 id="services-nursing" className="nv-care-tier mt-7 sm:mt-12 lg:mt-16">
-          Nursing at home
+        <h3 id="services-nursing" className="nv-care-tier mt-6 sm:mt-12 lg:mt-16">
+          Core care at home
         </h3>
         <ul role="list" aria-labelledby="services-nursing" {...revealProps(0)} className="nv-care-grid">
           {nursing.map((c) => (
@@ -468,14 +474,14 @@ export function Services({ catalog }: { catalog: Pick<Catalog, "packages" | "ser
             </li>
           ))}
         </ul>
-        <CareNotes onRequest={nursing.every((c) => c.from === null)} />
+        <CareNotes onRequest={nursing.some((c) => c.from === null)} />
 
         {also.length > 0 && (
           <>
-            <h3 id="services-also" className="nv-care-tier mt-8 sm:mt-12 lg:mt-16">
+            <h3 id="services-also" className="nv-care-tier mt-6 sm:mt-12 lg:mt-16">
               Also at home
             </h3>
-            <ul role="list" aria-labelledby="services-also" {...revealProps(0)} className="nv-care-also mt-3 sm:mt-4">
+            <ul role="list" aria-labelledby="services-also" {...revealProps(0)} className="nv-care-also mt-2.5 sm:mt-4">
               {also.map((c) => (
                 <AlsoRow key={c.id} c={c} />
               ))}
@@ -483,10 +489,10 @@ export function Services({ catalog }: { catalog: Pick<Catalog, "packages" | "ser
           </>
         )}
 
-        <h3 id="services-promises" className="nv-care-tier mt-8 sm:mt-12 lg:mt-16">
+        <h3 id="services-promises" className="nv-care-tier mt-6 sm:mt-12 lg:mt-16">
           With every visit
         </h3>
-        <PromiseList className="mt-3 sm:mt-4" />
+        <PromiseList className="mt-2.5 sm:mt-4" />
       </Container>
     </Section>
   );

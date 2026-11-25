@@ -27,14 +27,14 @@ export function CheckUps({ packages, services }: { packages: Package[]; services
               </>
             }
           />
-          <p className="mt-5 max-w-[46ch] text-small text-pretty text-ink-2 lg:col-span-5 lg:mt-0 lg:justify-self-end lg:pb-[3px] lg:text-right">
+          <p className="mt-3 max-w-[46ch] text-small text-pretty text-ink-2 sm:mt-5 lg:col-span-5 lg:mt-0 lg:justify-self-end lg:pb-[3px] lg:text-right">
             <span className="font-semibold text-ink lg:block">Prices include the home visit and the report.</span> No surge
             pricing, no hidden doctor&apos;s fee.
           </p>
         </div>
 
         <Programmes packages={packages} after={<SingleChecks services={services} />} />
-        <LivePanel className="mt-7 sm:mt-14 lg:mt-16" />
+        <LivePanel className="mt-6 sm:mt-14 lg:mt-16" />
       </Container>
     </Section>
   );

@@ -57,11 +57,11 @@ export function HowItWorks() {
           lede="Nothing to download, nowhere to travel. Here is what happens after you ask."
         />
 
-        <div className="mt-8 md:mt-10 lg:mt-16">
+        <div className="mt-6 md:mt-10 lg:mt-16">
           <VisitJourney steps={journeySteps()} />
         </div>
 
-        <div className="mt-10 flex flex-col gap-4 rounded-[1.5rem] bg-white p-5 shadow-[0_18px_40px_-32px_rgb(1_43_54/0.45)] sm:p-6 md:flex-row md:items-center md:justify-between md:gap-8 md:pl-8 lg:mt-16">
+        <div className="mt-7 flex flex-col gap-4 rounded-[1.25rem] border border-border/70 bg-white p-4 shadow-[0_12px_30px_-24px_rgb(1_43_54/0.35)] sm:rounded-[1.5rem] sm:border-0 sm:p-6 md:flex-row md:items-center md:justify-between md:gap-8 md:pl-8 lg:mt-16">
           <p className="text-body text-balance text-ink">
             Ready when you are. We visit {SITE.area},{" "}
             <span className="whitespace-nowrap">{SITE.hours.short}</span>.

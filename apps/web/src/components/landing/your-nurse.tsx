@@ -131,7 +131,7 @@ export function YourNurse() {
             className="lg:col-span-7 lg:col-start-6 lg:row-start-1"
           />
 
-          <div className="mt-7 sm:mt-10 lg:col-span-5 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0">
+          <div className="mt-5 sm:mt-10 lg:col-span-5 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0">
             {/* The cell spans the copy's full height, so the photo stays in view beside it on large screens.
                 Its height is capped by the viewport there, so the pinned frame never runs off a short laptop screen.
                 On tablets it is a 2:1 band, so the facts under it start on the same screen. */}
@@ -149,15 +149,15 @@ export function YourNurse() {
           </div>
 
           <div className="lg:col-span-7 lg:col-start-6 lg:row-start-2">
-            <NurseCredentials lead={SITE.medicalLead} className="mt-5 sm:mt-10 lg:mt-12" />
+            <NurseCredentials lead={SITE.medicalLead} className="mt-4 sm:mt-10 lg:mt-12" />
 
-            <div className="mt-6 sm:mt-10 lg:mt-14">
+            <div className="mt-5 sm:mt-10 lg:mt-14">
               <h3 id="nurses-bag" className="text-h4 text-ink">
                 In the nurse&apos;s bag
               </h3>
               <div className="nv-nurse-kit mt-3 sm:mt-4">
-                {/* Below lg only: beside the copy on a desktop the door photo is the picture. */}
-                <div className="relative aspect-[16/10] overflow-hidden rounded-[1.5rem] bg-aqua md:max-lg:aspect-auto lg:hidden">
+                {/* Tablet only (sm..lg): phones keep nurse-arrival.jpg above without stacking another full-width photo, and desktops pin nurse-arrival beside the copy. */}
+                <div className="relative hidden aspect-[16/10] overflow-hidden rounded-[1.5rem] bg-aqua sm:block md:max-lg:aspect-auto lg:hidden">
                   <Image
                     src="/img/kit-flatlay.jpg"
                     alt={KIT_ALT}
@@ -170,7 +170,7 @@ export function YourNurse() {
                   role="list"
                   aria-labelledby="nurses-bag"
                   {...revealProps(0)}
-                  className="nv-nurse-bag mt-3.5 grid grid-cols-2 gap-x-3 gap-y-2.5 sm:mt-4 sm:gap-3 md:mt-0 md:max-lg:grid-cols-1 md:max-lg:content-between md:max-lg:gap-4 xl:grid-cols-3 xl:gap-2.5"
+                  className="nv-nurse-bag mt-3 grid grid-cols-2 gap-2 sm:mt-4 sm:gap-3 md:mt-0 md:max-lg:grid-cols-1 md:max-lg:content-between md:max-lg:gap-4 xl:grid-cols-3 xl:gap-2.5"
                 >
                   {BAG.map(({ icon: Icon, name, caption, tint }) => (
                     <li key={name} className="nv-nurse-tool">
@@ -178,7 +178,9 @@ export function YourNurse() {
                         <Icon strokeWidth={1.9} />
                       </span>
                       <span className="min-w-0">
-                        <span className="nv-nurse-tool-name block text-small leading-snug font-semibold text-ink">{name}</span>
+                        <span className="nv-nurse-tool-name block text-[0.8125rem] leading-snug font-semibold text-ink sm:text-small">
+                          {name}
+                        </span>
                         {/* From 640px only: on phones the single checks, two sections on, say the same. */}
                         <span className="mt-0.5 block text-[0.875rem] leading-[1.4] text-pretty text-ink-3 max-sm:hidden">
                           {caption}
@@ -190,12 +192,12 @@ export function YourNurse() {
               </div>
             </div>
 
-            <HealthWords className="mt-7 sm:mt-10 sm:border-t sm:border-border sm:pt-8 lg:mt-14" />
+            <HealthWords className="mt-5 sm:mt-10 sm:border-t sm:border-border sm:pt-8 lg:mt-14" />
           </div>
         </div>
 
         {/* The footer links here (/#for-parents): the margin above is part of the landing position. */}
-        <div id="for-parents" className="nv-nurse-parents mt-9 sm:mt-16 lg:mt-24">
+        <div id="for-parents" className="nv-nurse-parents mt-7 sm:mt-16 lg:mt-24">
           <span id="who-its-for" aria-hidden className="block scroll-mt-24" />
           <ParentsPanel />
         </div>

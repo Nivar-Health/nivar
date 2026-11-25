@@ -111,10 +111,11 @@ export function FaqSection({ fromPrice, completePrice }: { fromPrice: number | n
       a: (
         <>
           <ul className="list-disc space-y-1.5 pl-5 marker:text-primary/50">
+            <li>Smart ECG at home, reviewed live by a Nivar doctor</li>
             <li>Injections (into a muscle or a vein) and vaccines, such as B12 or tetanus</li>
             <li>IV drips, as prescribed</li>
             <li>Wound dressings and care after surgery</li>
-            <li>Health check-ups, with a heart tracing (ECG) and a digital stethoscope</li>
+            <li>Health check-ups with vitals, blood sugar, oxygen and a digital stethoscope</li>
             <li>Blood samples, collected for our partner lab</li>
           </ul>
           <p className="mt-3">A Nivar doctor joins on video when you need one.</p>
@@ -253,7 +254,7 @@ export function FaqSection({ fromPrice, completePrice }: { fromPrice: number | n
         {/* 5/7: the title column lines up with the Callback card's title column below. From lg the title
             and the close card stay in view beside the questions. Below lg the form follows the last
             question, so the close card shows only with WhatsApp to offer. */}
-        <div className="grid gap-7 sm:gap-10 lg:grid-cols-12 lg:gap-x-12">
+        <div className="grid gap-5 sm:gap-10 lg:grid-cols-12 lg:gap-x-12">
           <div className="lg:col-span-5">
             <div className="lg:sticky lg:top-28">
               <SectionTitle

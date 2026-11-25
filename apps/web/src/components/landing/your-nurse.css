@@ -10,7 +10,16 @@
     border-block: 1px solid var(--border);
   }
   .nv-nurse-cred {
-    padding-block: 0.875rem 1.125rem;
+    padding-block: 0.75rem 0.875rem;
+  }
+  @media (width < 40rem) {
+    .nv-nurse-creds {
+      padding-inline: 1rem;
+      border: 1px solid var(--border);
+      border-radius: 1.25rem;
+      background: var(--card);
+      box-shadow: 0 4px 16px -10px rgb(1 43 54 / 0.12);
+    }
   }
   .nv-nurse-cred + .nv-nurse-cred {
     border-top: 1px solid var(--border);
@@ -64,8 +73,7 @@
     }
   }
 
-  /* ---- In the nurse's bag. Phones: the six names in two columns, a plain icon beside each (so
-     "Digital stethoscope" keeps one line at 390). From 640px one tile per tool, with its caption. ---- */
+  /* ---- In the nurse's bag. Phones: crisp minimalist badges in two columns. From 640px one tile per tool, with its caption. ---- */
   .nv-nurse-bag {
     margin-bottom: 0;
     padding: 0;
@@ -73,9 +81,13 @@
   }
   .nv-nurse-tool {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.4375rem;
     min-width: 0;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+    border-radius: 0.75rem;
+    background: var(--mist);
   }
   /* Names stay on one line in the three-column grid (220px tiles). */
   .nv-nurse-tool-name {
@@ -130,14 +142,13 @@
     }
   }
 
-  /* ---- The parents panel's wrapper (#for-parents, the footer's link): it lands like the page's other
-     anchors, below the pill from 640px and near the top on phones, where the pill hides mid-page. ---- */
+  /* ---- The parents panel's wrapper (#for-parents, the footer's link): clears the persistent app top bar on phones and the pill from 640px. ---- */
   .nv-nurse-parents {
     scroll-margin-top: calc(6rem + env(safe-area-inset-top, 0px));
   }
   @media (width < 40rem) {
     .nv-nurse-parents {
-      scroll-margin-top: calc(1rem + env(safe-area-inset-top, 0px));
+      scroll-margin-top: calc(5rem + env(safe-area-inset-top, 0px));
     }
   }
 

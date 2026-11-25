@@ -1,37 +1,39 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { PhoneIncoming } from "lucide-react";
+import { Zap } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from "react";
 import { TabGlyph, type GlyphKind } from "./bar-icons";
 import { WhatsAppIcon, whatsappHref } from "./whatsapp";
 
-export type TabId = "services" | "nurses" | "check-ups";
+export type TabId = "home" | "services" | "check-ups";
 type Slot = TabId | "key" | "menu";
 
 const TABS: Readonly<Record<TabId, { href: `#${string}`; label: string; glyph: GlyphKind }>> = {
+  home: { href: "#top", label: "Home", glyph: "home" },
   services: { href: "#services", label: "Services", glyph: "services" },
-  nurses: { href: "#nurses", label: "Your nurse", glyph: "nurse" },
   "check-ups": { href: "#check-ups", label: "Check-ups", glyph: "check-ups" },
 };
 
-/** Left to right in the page's own order, so the mark walks along the bar as the page scrolls. */
-export const BAR_SLOTS: readonly Slot[] = ["services", "nurses", "key", "check-ups", "menu"];
+/** App-style bottom navigation: Home, Services, centre Book/Chat action, Check-ups, and Menu. */
+export const BAR_SLOTS: readonly Slot[] = ["home", "services", "key", "check-ups", "menu"];
 
-/** The tab each section marks. Questions and Small habits have no tab: they are in the menu. */
+/** The tab each section marks. At the hero/top (null or "top"), Home is active. */
 const SECTION_TAB: Readonly<Record<string, TabId | "menu">> = {
+  top: "home",
   services: "services",
   "how-it-works": "services",
-  nurses: "nurses",
-  compare: "nurses",
+  nurses: "menu",
+  compare: "menu",
   "check-ups": "check-ups",
   faq: "menu",
   "health-tips": "menu",
 };
 
-/** The slot that carries the mark: the section's own tab when the bar has it, else Menu; null at the hero and the form. */
+/** The slot that carries the mark: Home at top/hero, the section's own tab elsewhere, null at callback/footer. */
 export function barMark(section: string | null): TabId | "menu" | null {
-  const tab = section ? SECTION_TAB[section] : undefined;
+  if (!section || section === "callback") return null;
+  const tab = SECTION_TAB[section];
   if (!tab) return null;
   return tab !== "menu" && BAR_SLOTS.includes(tab) ? tab : "menu";
 }
@@ -39,7 +41,7 @@ export function barMark(section: string | null): TabId | "menu" | null {
 /** The visible words of the five slots, for the fit check (useCompact). */
 function slotLabels(wa: boolean): string[] {
   return BAR_SLOTS.map((slot) =>
-    slot === "menu" ? "Menu" : slot === "key" ? (wa ? "Chat" : "Callback") : TABS[slot].label,
+    slot === "menu" ? "Menu" : slot === "key" ? (wa ? "Chat" : "Book") : TABS[slot].label,
   );
 }
 
@@ -76,10 +78,9 @@ export const modified = (e: MouseEvent | ReactMouseEvent) =>
   e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
 /**
- * The phone bar (below 640px): four tabs around the one action, rendered by SiteNav inside the sheet's
- * Dialog.Root, so Menu is a second trigger of the same sheet. Where it shows is CSS on the chrome
- * signals (site-nav.css); this only renders, marks and jumps. Tabs replace the URL's hash rather than
- * pushing one, so Back still leaves the page.
+ * Persistent mobile app bottom navigation bar (below 640px): always visible from initial load
+ * (only stepping aside while the virtual keyboard is open via data-nv-typing), rendered inside
+ * SiteNav's Dialog.Root so Menu triggers the same slide-over sheet.
  */
 export function BottomBar({
   current,
@@ -96,12 +97,12 @@ export function BottomBar({
 
   const onJump = (e: ReactMouseEvent<HTMLAnchorElement>) => {
     if (modified(e)) return;
-    if (jumpTo(e.currentTarget.hash as `#${string}`)) e.preventDefault();
+    const hash = e.currentTarget.hash as `#${string}`;
+    if (jumpTo(hash)) e.preventDefault();
   };
 
   const cell = (slot: Slot) => {
     if (slot === "menu") {
-      // Base UI gives whichever trigger opened the sheet aria-expanded, and focus returns to it.
       return (
         <Dialog.Trigger id="nv-menu-bar" className="nv-tabbar-cell" data-on={mark === "menu" ? "" : undefined}>
           <TabGlyph kind="menu" />
@@ -111,7 +112,6 @@ export function BottomBar({
       );
     }
     if (slot === "key") {
-      // No data-need: a prefill would focus a field, and a keyboard would open mid-scroll.
       return wa ? (
         <a href={wa} target="_blank" rel="noopener noreferrer" data-wa="" className="nv-tabbar-cell nv-tabbar-keycell">
           <span className="nv-tabbar-key">
@@ -124,9 +124,9 @@ export function BottomBar({
       ) : (
         <a href="#callback" onClick={onJump} className="nv-tabbar-cell nv-tabbar-keycell">
           <span className="nv-tabbar-key">
-            <PhoneIncoming aria-hidden strokeWidth={2} />
+            <Zap aria-hidden strokeWidth={2.2} className="fill-current" />
             <span className="nv-tabbar-label">
-              <span className="sr-only">Request a </span>Callback
+              Book<span className="sr-only"> a nurse visit</span>
             </span>
           </span>
         </a>

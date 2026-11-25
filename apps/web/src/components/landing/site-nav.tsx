@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { X } from "lucide-react";
+import { ChevronDown, Clock, MapPin, PhoneIncoming, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -92,7 +92,7 @@ type Hold = (id: string, onSettled?: () => void, arrived?: () => boolean) => voi
  * (hopTowards, page-history.ts).
  */
 function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${string}`) => boolean } {
-  const [current, setCurrent] = useState<string | null>(null);
+  const [current, setCurrent] = useState<string | null>("top");
   const holdRef = useRef<Hold>(() => {});
 
   useEffect(() => {
@@ -101,10 +101,14 @@ function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${strin
     if (!main || typeof IntersectionObserver === "undefined") return;
     let sections: HTMLElement[] = [];
     const inBand = new Set<Element>();
-    const pick = () => sections.find((s) => inBand.has(s))?.id ?? null;
+    const pick = () => {
+      if (window.scrollY < 40) return "top";
+      return sections.find((s) => inBand.has(s))?.id ?? null;
+    };
     // The same band, measured now: when a hold ends right after an instant jump, the observer has not
     // reported the new place yet.
     const pickNow = () => {
+      if (window.scrollY < 40) return "top";
       const top = window.innerHeight * 0.4;
       const bottom = window.innerHeight * 0.45;
       return (
@@ -211,16 +215,28 @@ function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${strin
     const target = document.getElementById(hash.slice(1));
     if (!target) return false;
     const section = target.closest<HTMLElement>("main > section[id]");
+    const isTop = hash === "#top";
     const settled = () => {
       // Next's router writes the URL of the entry the sheet stepped back to once its own update commits,
       // which can land after the jump began; the address should name where the visitor arrived.
       if (location.hash !== hash) replaceHash(hash);
       focusLanding(target);
     };
-    if (section) holdRef.current(section.id, settled, () => arrivedAt(target));
+    if (section) holdRef.current(section.id, settled, () => (isTop ? window.scrollY <= 2 : arrivedAt(target)));
     replaceHash(hash);
-    // A short trip glides by CSS scroll-behavior; reduced motion and the visitor's pause jump at once.
-    if (!hopTowards(target)) target.scrollIntoView({ block: "start", behavior: motionOff() ? "instant" : "auto" });
+    if (isTop) {
+      if (motionOff()) {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      } else if (window.scrollY > window.innerHeight * 1.5) {
+        window.scrollTo({ top: 120, behavior: "instant" });
+        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    } else if (!hopTowards(target)) {
+      // A short trip glides by CSS scroll-behavior; reduced motion and the visitor's pause jump at once.
+      target.scrollIntoView({ block: "start", behavior: motionOff() ? "instant" : "auto" });
+    }
     if (!section) requestAnimationFrame(settled);
     return true;
   }, []);
@@ -467,12 +483,40 @@ export function SiteNav() {
 
   const desktopActive = current ? (LINK_FOR[current] ?? null) : null;
   const wa = whatsappHref();
+  const [locOpen, setLocOpen] = useState(false);
+  const locWrapRef = useRef<HTMLDivElement>(null);
+  const locBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!locOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (locWrapRef.current && !locWrapRef.current.contains(e.target as Node)) {
+        setLocOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLocOpen(false);
+        locBtnRef.current?.focus();
+      }
+    };
+    const onScroll = () => setLocOpen(false);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [locOpen]);
 
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(next, d) => {
         if (next) {
+          setLocOpen(false);
           openerRef.current = d.trigger instanceof HTMLElement ? d.trigger : triggerRef.current;
           setOpen(true);
         } else close();
@@ -480,33 +524,101 @@ export function SiteNav() {
       onOpenChangeComplete={afterClose}
     >
       <header ref={headerRef} className="nv-nav" data-scrolled={scrolled ? "" : undefined}>
-        {/* The links sit at the pill's true centre from xl; at lg the three groups simply spread out. */}
-        <div className="nv-nav-bar mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-2 pr-2 pl-5 xl:grid xl:grid-cols-[1fr_auto_1fr]">
-          <a
-            href="#top"
-            aria-label="Nivar home"
-            className="nv-nav-logo -mx-1 -my-2 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
-          >
-            <Logo size="sm" />
-          </a>
+        {/* Mobile (< 640px): clean native app top bar with brand + location on the left, circular account button on the right.
+            Desktop (>= 640px): refined floating pill bar with inline links and primary CTA. */}
+        <div className="nv-nav-bar mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-2 pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-2 sm:pl-5 xl:grid xl:grid-cols-[1fr_auto_1fr]">
+          <div className="flex min-w-0 flex-col items-start justify-center sm:flex-row sm:items-center sm:justify-start">
+            <a
+              href="#top"
+              aria-label="Nivar home"
+              className="nv-nav-logo -mx-1 inline-flex h-8 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 focus-ring sm:-my-2 sm:h-11 sm:py-2"
+            >
+              <Logo size="sm" />
+            </a>
+            {/* Mobile app location row (Immidit-inspired): compact pin + service area directly beneath logo. */}
+            <div ref={locWrapRef} className="relative sm:hidden">
+              <button
+                ref={locBtnRef}
+                type="button"
+                aria-expanded={locOpen}
+                aria-controls="nv-loc-popover"
+                onClick={() => setLocOpen((v) => !v)}
+                className="relative inline-flex max-w-full items-center gap-1 rounded-md py-0.5 text-[0.75rem] leading-tight font-medium text-ink-2 transition-colors active:text-ink focus-ring before:absolute before:-inset-x-2 before:top-0 before:-bottom-2"
+              >
+                <MapPin aria-hidden className="size-3 shrink-0 text-marigold-ink" strokeWidth={2.5} />
+                <span className="truncate">HSR Layout, {SITE.city}</span>
+                <ChevronDown
+                  aria-hidden
+                  className={cn("size-3 shrink-0 text-ink-3 transition-transform duration-180", locOpen && "rotate-180")}
+                />
+              </button>
+              {locOpen && (
+                <div
+                  id="nv-loc-popover"
+                  role="region"
+                  aria-label="Service area and hours"
+                  className="absolute top-full left-0 z-50 mt-2.5 w-[min(18.5rem,calc(100vw-2rem))] rounded-2xl border border-border bg-white p-3.5 shadow-[0_18px_44px_-14px_rgb(1_43_54/0.28)]"
+                >
+                  <p className="flex items-center gap-2 text-small font-semibold text-ink">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-aqua text-primary">
+                      <MapPin aria-hidden className="size-3.5" strokeWidth={2.25} />
+                    </span>
+                    {SITE.area}
+                  </p>
+                  <p className="mt-1.5 flex items-center gap-2 text-note text-ink-2">
+                    <Clock aria-hidden className="size-3.5 shrink-0 text-primary" />
+                    Visits daily, {SITE.hours.short} · No travel charge
+                  </p>
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                    <span className="text-caption text-ink-3">Outside HSR Layout?</span>
+                    <a
+                      href="#callback"
+                      data-need="I'm outside HSR Layout and want to check availability."
+                      data-need-label="Area availability"
+                      onClick={() => setLocOpen(false)}
+                      className="relative rounded-sm py-1 text-note font-semibold text-primary underline underline-offset-2 focus-ring before:absolute before:-inset-x-2 before:-inset-y-2"
+                    >
+                      Check availability
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
 
           <DesktopLinks active={desktopActive} />
 
           <div className="nv-nav-end">
+            {/* Mobile (< 640px): clean 44px circular profile/account icon button (Immidit-inspired) — Menu lives in the persistent bottom bar. */}
+            {bookingEnabled ? (
+              <Link
+                href="/login"
+                aria-label="Log in or open patient account"
+                className="inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
+              >
+                <UserRound aria-hidden className="size-5" strokeWidth={2} />
+              </Link>
+            ) : (
+              <a
+                href="#callback"
+                aria-label="Request a callback"
+                className="inline-flex size-11 items-center justify-center rounded-full bg-pond text-white shadow-xs transition-[background-color,scale] duration-180 hover:bg-pond-2 active:scale-95 motion-reduce:active:scale-100 focus-ring sm:hidden"
+              >
+                <PhoneIncoming aria-hidden className="size-5" strokeWidth={2} />
+              </a>
+            )}
+
             {bookingEnabled && (
               <Link href="/login" className={buttonClass("ghost", "hidden hover:bg-aqua/70 sm:inline-flex", "sm")}>
                 Log in
               </Link>
             )}
-            {/* On phones it shows only while the hero's own button is below the fold, and the menu button
-                beside it is then its glyph alone; from 640px it turns quiet at the form and the footer
-                (site-nav.css). Its box always stays. */}
-            <a href="#callback" className={buttonClass("accent", "nv-nav-cta", "sm")}>
+            <a href="#callback" className={buttonClass("accent", "nv-nav-cta max-sm:hidden", "sm")}>
               Request a callback
             </a>
 
-            {/* The word and the bar's own glyph: this and the bar's Menu tab are one control in two places. */}
-            <Dialog.Trigger ref={triggerRef} aria-label="Open menu" className="nv-nav-menu focus-ring lg:hidden">
+            {/* Tablet (sm..lg) menu button; on phones Menu is always under the thumb in the bottom bar. */}
+            <Dialog.Trigger ref={triggerRef} aria-label="Open menu" className="nv-nav-menu focus-ring max-sm:hidden lg:hidden">
               <span>Menu</span>
               <MenuGlyph />
             </Dialog.Trigger>
@@ -527,7 +639,7 @@ export function SiteNav() {
           finalFocus={() => pending.current?.kind !== "section"}
         >
           <div className="nv-nav-sheet-head">
-            <div className="flex h-16 items-center justify-between pr-2 pl-5">
+            <div className="flex h-16 items-center justify-between pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-2 sm:pl-5">
               <a
                 href="#top"
                 aria-label="Nivar home"

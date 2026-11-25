@@ -28,7 +28,9 @@ const DEFAULT_LOOK = { icon: Activity, tone: "bg-aqua text-primary" };
  * semantics from a table whose display changes.
  */
 export function SingleChecks({ services }: { services: Service[] }) {
-  const checks = services.filter((s) => s.code !== "CONSULT");
+  const checks = services
+    .filter((s) => s.code !== "CONSULT")
+    .sort((a, b) => (a.code === "ECG" ? -1 : b.code === "ECG" ? 1 : 0));
   if (checks.length === 0) return null;
   const n = checks.length;
   const from = Math.min(...checks.map((s) => s.price));

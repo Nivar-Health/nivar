@@ -53,11 +53,11 @@ export function Callback() {
     <section
       id="callback"
       aria-labelledby="callback-title"
-      className="scroll-mt-8 py-14 sm:scroll-mt-4 sm:py-20 lg:scroll-mt-0 lg:py-28"
+      className="scroll-mt-[calc(2.5rem+env(safe-area-inset-top,0px))] py-10 sm:scroll-mt-4 sm:py-20 lg:scroll-mt-0 lg:py-28"
     >
       <Container>
         {/* overflow-clip, not hidden: it clips the glows without becoming a scroll container. */}
-        <div className="theme-pine relative isolate overflow-clip rounded-[2rem] bg-[linear-gradient(150deg,var(--jade)_0%,var(--pond-2)_50%,var(--pond)_100%)] px-3 pt-9 pb-6 sm:p-10 lg:p-14">
+        <div className="theme-pine relative isolate overflow-clip rounded-[1.5rem] bg-[linear-gradient(150deg,var(--jade)_0%,var(--pond-2)_50%,var(--pond)_100%)] px-3.5 pt-7 pb-6 sm:rounded-[2rem] sm:p-10 lg:p-14">
           <div
             aria-hidden
             className="absolute -top-40 -left-40 -z-10 size-[520px] rounded-full bg-[radial-gradient(closest-side,rgb(142_211_224/0.22),transparent)]"
@@ -70,7 +70,7 @@ export function Callback() {
               promise; from sm the reassurances follow the form. From lg the left column is the heading, the
               coordinator's photo and the reassurances, beside the form: the photo's row takes what the form
               leaves, so the photo never makes the section taller than the form. */}
-          <div className="grid gap-7 sm:gap-8 lg:grid-cols-12 lg:grid-rows-[auto_1fr_auto] lg:gap-x-12 lg:gap-y-8">
+          <div className="grid gap-5 sm:gap-8 lg:grid-cols-12 lg:grid-rows-[auto_1fr_auto] lg:gap-x-12 lg:gap-y-8">
             <div className="px-1 sm:px-0 lg:col-span-5 lg:pt-4">
               {/* Once a request is sent the form sets data-sent on the section, and the heading answers its
                   own question (closing.css). */}
@@ -79,7 +79,7 @@ export function Callback() {
                 <span className="nv-cb-sent">We will call you.</span>
               </h2>
               {/* on-pine, not on-pine-2: over the top-left glow on-pine-2 falls under 4.5:1 on phones. */}
-              <p className="mt-5 max-w-[46ch] text-lede text-pretty text-on-pine">
+              <p className="mt-3 max-w-[46ch] text-lede text-pretty text-on-pine sm:mt-5">
                 Leave your number. {SITE.firstCall.whoCapital} calls you back and tells you the price before anything
                 is booked.
               </p>
@@ -103,8 +103,8 @@ export function Callback() {
             </div>
             {/* No reveal here: a form that fades in can be typed into while it is still faint. The emergency
                 line sits under the card, away from its button. */}
-            <div className="flex flex-col gap-5 lg:col-span-7 lg:col-start-6 lg:row-span-3 lg:row-start-1">
-              <div className="theme-light rounded-3xl bg-white p-5 text-ink shadow-[0_40px_80px_-40px_rgb(0_0_0/0.55)] max-sm:px-4 sm:p-8">
+            <div className="flex flex-col gap-4 sm:gap-5 lg:col-span-7 lg:col-start-6 lg:row-span-3 lg:row-start-1">
+              <div className="theme-light rounded-[1.25rem] bg-white p-4 text-ink shadow-[0_40px_80px_-40px_rgb(0_0_0/0.55)] sm:rounded-3xl sm:p-8">
                 <CallbackForm />
               </div>
               <p className="nv-cb-emergency px-1 text-small text-pretty text-on-pine sm:px-0">
@@ -190,6 +190,7 @@ const FOOTER_COLUMNS: { id: `foot-${string}`; heading: string; items: FooterItem
     id: "foot-care",
     heading: "Care at home",
     items: [
+      { label: "ECG at home", href: "#service-ecg" },
       { label: "Injections and vaccines", href: "#service-injections" },
       { label: "IV drips", href: "#service-iv-drips" },
       { label: "Wound care", href: "#service-wound-care" },
@@ -245,16 +246,16 @@ function FooterLink({ item }: { item: FooterItem }) {
 
 export function SiteFooter() {
   return (
-    <footer className="theme-pine band-pond relative isolate overflow-hidden">
+    <footer className="theme-pine band-pond relative isolate overflow-hidden max-sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))]">
       <h2 className="sr-only">Site footer</h2>
-      <Container className="pt-14 pb-8 sm:pt-20 lg:pt-28">
-        <div className="grid gap-12 lg:grid-cols-12 lg:gap-x-12">
+      <Container className="pt-10 pb-6 sm:pt-20 sm:pb-8 lg:pt-28">
+        <div className="grid gap-8 sm:gap-12 lg:grid-cols-12 lg:gap-x-12">
           <div className="lg:col-span-5">
             <p className="text-cta max-w-[15ch] text-balance text-white">Nursing care at home.</p>
-            <p className="mt-4 max-w-[34ch] text-lede text-pretty text-on-pine-2 sm:mt-5">
+            <p className="mt-3 max-w-[34ch] text-lede text-pretty text-on-pine-2 sm:mt-5">
               A registered nurse comes to your home in {keepPlaceName(SITE.area)}, {nowrap(SITE.hours.short)}.
             </p>
-            <p className="nv-foot-hello mt-4 text-body font-medium text-mint-glow sm:mt-5">
+            <p className="nv-foot-hello mt-3.5 text-body font-medium text-mint-glow sm:mt-5">
               {STAY_HEALTHY.map((p) => (
                 <span key={p.lang} lang={p.lang}>
                   {p.text}
@@ -290,12 +291,12 @@ export function SiteFooter() {
         </div>
 
         {/* The trace draws once as the footer arrives (landing.css .ecg-draw); at rest it is simply drawn. */}
-        <div {...revealProps(0)} className="mt-12 sm:mt-16">
-          <EcgLine draw beats={3} thin className="h-10 sm:hidden" strokeClassName="stroke-mint-glow/50" />
+        <div {...revealProps(0)} className="mt-8 sm:mt-16">
+          <EcgLine draw beats={3} thin className="h-9 sm:hidden" strokeClassName="stroke-mint-glow/50" />
           <EcgLine draw beats={6} thin className="hidden h-12 sm:block" strokeClassName="stroke-mint-glow/50" />
         </div>
 
-        <div className="mt-8 flex flex-col gap-5 sm:mt-10">
+        <div className="mt-6 flex flex-col gap-4 sm:mt-10 sm:gap-5">
           <p className="flex w-fit items-start gap-2.5 rounded-2xl bg-white/8 px-4 py-3 text-small text-pretty text-white ring-1 ring-white/12">
             <Phone aria-hidden className="mt-0.5 size-4 shrink-0 text-mint-glow" />
             <span>

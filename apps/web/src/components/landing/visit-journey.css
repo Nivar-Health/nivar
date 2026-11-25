@@ -6,17 +6,21 @@
   /* ---- The steps. Phones: four rows on a rail, nothing to press. --jn-pad is the row card's padding
      (none on phones), --jn-col the space between a node and its words. ---- */
   .nv-jn-steps {
-    --jn-node: 2.5rem;
+    --jn-node: 2.25rem;
     --jn-pad: 0rem;
-    --jn-col: 0.875rem;
-    --jn-gap: 1.375rem;
+    --jn-col: 0.75rem;
+    --jn-gap: 1rem;
     position: relative;
     isolation: isolate;
     display: flex;
     flex-direction: column;
     gap: var(--jn-gap);
     margin: 0;
-    padding: 0;
+    padding: 1rem;
+    border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+    border-radius: 1.25rem;
+    background: #ffffff;
+    box-shadow: 0 4px 16px -10px rgb(1 43 54 / 0.14);
     list-style: none;
   }
   .nv-jn-step {
@@ -40,7 +44,7 @@
   .nv-jn-rail > span {
     display: none;
   }
-  /* The aqua ring is the section's own colour, so the rail stops short of each node. */
+  /* The ring matches the card/section colour, so the rail stops short of each node. */
   .nv-jn-node {
     position: relative;
     z-index: 1;
@@ -49,9 +53,9 @@
     width: var(--jn-node);
     height: var(--jn-node);
     border-radius: 9999px;
-    background: #ffffff;
+    background: var(--aqua);
     color: var(--jade);
-    box-shadow: 0 0 0 4px var(--aqua);
+    box-shadow: 0 0 0 4px #ffffff;
   }
   .nv-jn-node svg {
     width: 1.125rem;
@@ -88,8 +92,15 @@
      nodes. Every row keeps room for the progress bar, so nothing moves when the story advances. */
   @media (width >= 48rem) {
     .nv-jn-steps {
+      --jn-node: 2.5rem;
       --jn-pad: 0.75rem;
+      --jn-col: 0.875rem;
       --jn-gap: 0.5rem;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
     }
     .nv-jn-step {
       padding-bottom: 1.125rem;
@@ -133,6 +144,8 @@
       transform: none;
     }
     .nv-jn-node {
+      background: #ffffff;
+      box-shadow: 0 0 0 4px var(--aqua);
       transition:
         background-color 500ms var(--curve-standard),
         color 500ms var(--curve-standard);

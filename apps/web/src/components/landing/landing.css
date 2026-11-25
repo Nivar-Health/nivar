@@ -36,15 +36,6 @@
   from { opacity: 0; transform: translateY(10px) scale(0.94); }
   to { opacity: 1; transform: none; }
 }
-@keyframes settle {
-  from { transform: scale(0.965); }
-  to { transform: none; }
-}
-@keyframes drift {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(4%, 6%, 0) scale(1.08); }
-  100% { transform: translate3d(-3%, 2%, 0) scale(0.96); }
-}
 @keyframes lubdub {
   0% { transform: scale(1); }
   10% { transform: scale(1.16); }
@@ -114,35 +105,7 @@
   [data-nv-reveal] { opacity: 1 !important; transform: none !important; }
 }
 
-/* ---- 3. Hero: morning light behind the photo, and the page-load sequence ---- */
-.hero-sky {
-  background:
-    radial-gradient(760px 520px at 82% 18%, rgb(142 211 224 / 0.3), transparent 62%),
-    radial-gradient(640px 460px at 6% 4%, var(--aqua), transparent 64%),
-    linear-gradient(180deg, #eef5f7 0%, #f6fafb 55%, #ffffff 100%);
-}
-/* One slow drift out and back, then it rests where it started: nothing on the first screen loops for ever. */
-.hero-orb {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(60px);
-  pointer-events: none;
-  animation: drift 28s var(--curve-breath) 2 alternate;
-}
-/* Page-load sequence (once). The H1, lede, CTAs and photo never fade, so LCP is never delayed. */
-.hero-in {
-  animation: rise 800ms var(--curve-calm) backwards;
-  animation-delay: var(--d, 0ms);
-}
-.hero-pop {
-  animation: pop 700ms var(--curve-calm) backwards;
-  animation-delay: var(--d, 0ms);
-}
-.hero-settle {
-  animation: settle 1200ms var(--curve-calm) backwards;
-}
-
-/* ---- 4. Programme glyphs (programme-glyphs.tsx): once on reveal, unless the visitor paused animations;
+/* ---- 3. Programme glyphs (programme-glyphs.tsx): once on reveal, unless the visitor paused animations;
    check-ups.css replays them on hover ---- */
 .pg-glyph .pg-heart,
 .pg-glyph .pg-heart-h,
@@ -262,9 +225,8 @@ html:not([data-motion="paused"]) [data-nv-revealed] .ecg-draw { animation: draw 
   }
 }
 
-/* ---- 11. Scroll and safe areas. Anchor targets: below the pill on desktop; near the top on phones,
-   where the pill hides mid-page. Targets inside #callback and the footer keep the pill's clearance on
-   phones too (the pill shows there). #top and #callback keep their own margins (scroll-mt-*). ---- */
+/* ---- 10. Scroll and safe areas. Anchor targets clear the floating pill on desktop and the persistent
+   64px app top bar on phones. #top and #callback keep their own margins (scroll-mt-*). ---- */
 [data-landing] :is(main, footer) :is(section, article, details, li)[id]:not(#top, #callback),
 [data-landing] main :is(#services-nursing, #team, #who-its-for) {
   scroll-margin-top: calc(6rem + env(safe-area-inset-top, 0px));
@@ -272,21 +234,19 @@ html:not([data-motion="paused"]) [data-nv-revealed] .ecg-draw { animation: draw 
 @media (width < 40rem) {
   [data-landing] main :is(section, article, details, li)[id]:not(#top, #callback, #callback *),
   [data-landing] main :is(#services-nursing, #team, #who-its-for) {
-    scroll-margin-top: calc(1rem + env(safe-area-inset-top, 0px));
+    scroll-margin-top: calc(5rem + env(safe-area-inset-top, 0px));
   }
 }
 /* Keyboard focus clears the fixed chrome (WCAG 2.4.11): a control the browser scrolls into view stops
-   below the pill (and the notch), and above the corner from 640px. Phones have no corner: the bar is
-   cleared by the scroll padding while it shows. Page content only: the menu sheet and Take a minute
-   keep their own scroll padding. */
+   below the top bar (and the notch), and above the bottom tab bar on phones / corner from 640px. */
 [data-landing] :is(main, footer) :is(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])) {
   scroll-margin-block: calc(6.5rem + env(safe-area-inset-top, 0px)) 6rem;
 }
 @media (width < 40rem) {
   [data-landing] :is(main, footer) :is(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])) {
-    scroll-margin-block-end: 1rem;
+    scroll-margin-block: calc(5rem + env(safe-area-inset-top, 0px)) calc(5.5rem + env(safe-area-inset-bottom, 0px));
   }
-  html[data-nv-zone="mid"]:not([data-nv-typing]) {
+  html:not([data-nv-typing]) {
     scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
   }
   /* The corner's buttons only: its island stays mounted, as it hosts Take a minute and every launcher. */
