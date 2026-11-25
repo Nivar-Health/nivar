@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: "security",
+  },
   images: {
     formats: ["image/avif", "image/webp"],
     // The defaults plus 1440: a 680px photo on a 2x screen needs ~1,360 device px, and the next default is 1920.
