@@ -1,28 +1,27 @@
+import { connection } from "next/server";
+import { unstable_rethrow } from "next/navigation";
 import { API_ORIGIN } from "@/lib/api";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
 import type { Catalog } from "@/lib/types";
-import { hasSupabasePublic } from "@/server/supabase";
-import { unstable_rethrow } from "next/navigation";
+import { loadCatalog } from "@/server/catalog";
 
 export type LandingCatalog = Catalog & { live: boolean };
 
 /**
- * Live catalogue from the API (so admin price edits show up immediately),
- * with a short timeout and a static fallback if the API is down. The fallback is logged on the
- * server, because the page then shows the snapshot's prices with nothing on it to say so.
+ * Live catalogue for the landing page (so admin price edits show up immediately),
+ * calling the server loader directly when the API is co-located (no self-HTTP loopback
+ * or cold-start timeout), or fetching `NEXT_PUBLIC_API_URL` when hosted separately.
+ * Always falls back to the static snapshot if unreachable so the page never renders empty.
  */
 export async function getCatalog(): Promise<LandingCatalog> {
-  if (!process.env.NEXT_PUBLIC_API_URL && !hasSupabasePublic()) {
-    return { services: FALLBACK_SERVICES, packages: FALLBACK_PACKAGES, live: false };
-  }
+  // Opt into per-request dynamic rendering so price edits and live catalog state stay fresh.
+  await connection();
+
   try {
-    const res = await fetch(`${API_ORIGIN}/api/catalog`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(2500),
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) throw new Error(`catalog ${res.status}`);
-    const data = (await res.json()) as Partial<Catalog> & { fallback?: boolean };
+    const data: Partial<Catalog> & { fallback?: boolean } = process.env.NEXT_PUBLIC_API_URL
+      ? await fetchRemoteCatalog()
+      : await loadCatalog();
+
     const services = Array.isArray(data.services) ? data.services : [];
     const packages = Array.isArray(data.packages) ? data.packages.filter((p) => p.isActive !== false) : [];
     if (packages.length === 0 && services.length === 0) throw new Error("empty catalog");
@@ -32,10 +31,19 @@ export async function getCatalog(): Promise<LandingCatalog> {
       live: data.fallback !== true,
     };
   } catch (err) {
-    // The build's static-render probe stops an uncached fetch by throwing: that one is the
-    // framework's to handle (the page is rendered per request), not an API failure to fall back from.
+    // Let Next.js handle dynamic-rendering / prerender bailout signals rather than catching them.
     unstable_rethrow(err);
-    console.warn("[catalog] API unreachable, showing the fallback snapshot:", err instanceof Error ? err.message : err);
+    console.warn("[catalog] Live catalog unavailable, showing the fallback snapshot:", err instanceof Error ? err.message : err);
     return { services: FALLBACK_SERVICES, packages: FALLBACK_PACKAGES, live: false };
   }
+}
+
+async function fetchRemoteCatalog(): Promise<Partial<Catalog> & { fallback?: boolean }> {
+  const res = await fetch(`${API_ORIGIN}/api/catalog`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(2500),
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`catalog ${res.status}`);
+  return (await res.json()) as Partial<Catalog> & { fallback?: boolean };
 }
