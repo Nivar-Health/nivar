@@ -1,13 +1,12 @@
 import { BadgeCheck, ChevronRight, Clock, FileText, ShieldCheck, Zap } from "lucide-react";
+import Image from "next/image";
 import { SITE } from "@/lib/site-facts";
 import type { Catalog } from "@/lib/types";
-import { ArtPicture } from "./art-picture";
 import { CALLBACK_HREF, Container, inr } from "./primitives";
 import { QuickBookGrid, QuickBookProvider, ServiceSearch } from "./quick-book";
 import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./hero.css";
 
-const HERO_PHONE = [{ media: "(width < 40rem)", src: "/img/nurse-bp-home-3x2.jpg", sizes: "calc(100vw - 32px)" }] as const;
 const RX_MESSAGE = "Hi Nivar, I have a prescription. Can you help?";
 const RX_NEED = { "data-need": "I have a prescription. Please call me about it.", "data-need-label": "A prescription" };
 
@@ -60,12 +59,14 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
             <div className="nv-hero-banner relative isolate overflow-hidden rounded-[1.5rem] bg-pond text-white shadow-[0_20px_44px_-24px_rgb(1_43_54/0.55)] [--ring:var(--mint-glow)] sm:rounded-[1.75rem]">
               {/* Real home-care photo as atmospheric card background (LCP eager) */}
               <div aria-hidden className="absolute inset-0 -z-20">
-                <ArtPicture
+                <Image
+                  src="/img/nurse-bp-home-3x2.jpg"
                   alt=""
-                  sources={HERO_PHONE}
-                  fallback={{ src: "/img/nurse-bp-home-3x2.jpg", sizes: "(min-width: 1024px) 1200px, 100vw" }}
-                  eager
-                  imgClassName="object-cover object-[76%_24%] sm:object-[72%_28%]"
+                  fill
+                  loading="eager"
+                  fetchPriority="high"
+                  sizes="(min-width: 1024px) 1200px, calc(100vw - 32px)"
+                  className="object-cover object-[76%_24%] sm:object-[72%_28%]"
                 />
               </div>
               {/* Rich directional pine-teal gradient scrim: razor-sharp white copy on left, warm human scene visible on right */}

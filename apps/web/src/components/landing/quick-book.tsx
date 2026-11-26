@@ -701,6 +701,7 @@ export function QuickBookGrid() {
                   src={cat.photo}
                   alt=""
                   fill
+                  loading="eager"
                   sizes="(min-width: 640px) 180px, 30vw"
                   className="object-cover transition-[scale] duration-500 ease-calm group-hover:scale-[1.04] motion-reduce:group-hover:scale-100"
                   style={cat.photoPos ? { objectPosition: cat.photoPos } : undefined}

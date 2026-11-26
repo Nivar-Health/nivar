@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { badRequest, errorResponse, json } from "@/server/errors";
-import { supabaseAdmin } from "@/server/supabase";
+import { supabasePublic } from "@/server/supabase";
 import { parseBody, phoneSchema } from "@/server/validate";
 
 const leadSchema = z.object({
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   try {
     const { name, phone, city, message, website } = await parseBody(req, leadSchema);
     if (website?.trim()) throw badRequest("We could not send this request.", "validation_error");
-    const { error } = await supabaseAdmin().from("leads").insert({ name, phone, city, message: message ?? "" });
+    const { error } = await supabasePublic().from("leads").insert({ name, phone, city, message: message ?? "" });
     if (error) throw error;
     return json({ ok: true }, 201);
   } catch (err) {

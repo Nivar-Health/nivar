@@ -11,6 +11,10 @@ export const SUPABASE_URL = () => required("NEXT_PUBLIC_SUPABASE_URL");
 export const SUPABASE_ANON_KEY = () => required("NEXT_PUBLIC_SUPABASE_ANON_KEY");
 export const SUPABASE_SERVICE_ROLE_KEY = () => required("SUPABASE_SERVICE_ROLE_KEY");
 
+export const hasSupabaseAdmin = () => Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+export const hasSupabasePublic = () =>
+  Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY));
+
 let db: SupabaseClient | null = null;
 let authAdmin: SupabaseClient | null = null;
 
@@ -41,4 +45,12 @@ export function supabaseAnon(): SupabaseClient {
   return createClient(SUPABASE_URL(), SUPABASE_ANON_KEY(), {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
+}
+
+/**
+ * Client for public-RLS endpoints (catalogue reads, lead submissions). Uses the service-role
+ * client when configured, falling back to the anon client (which RLS explicitly permits).
+ */
+export function supabasePublic(): SupabaseClient {
+  return hasSupabaseAdmin() ? supabaseAdmin() : supabaseAnon();
 }
