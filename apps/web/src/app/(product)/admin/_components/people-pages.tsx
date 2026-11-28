@@ -1,58 +1,68 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Contact, MapPin } from "lucide-react";
+import { useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ChevronLeft, ChevronRight, Contact, MapPin } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { UserAvatar } from "@/components/user-menu";
+import { qs } from "@/lib/api";
 import { formatDate, formatDateTime, formatINR, formatPhone, relative } from "@/lib/format";
-import { refId, type CustomerRow } from "@/lib/types";
+import type { CustomerRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, PageHeader, SearchInput, TableSkeleton } from "./admin-ui";
-import { useAdminBookings, useAdminResource, useNow } from "./use-admin-data";
+import { CustomerDrawer } from "./customer-drawer";
+import { useAdminResource, useNow } from "./use-admin-data";
 
-type Customer = CustomerRow & { lastBookingAt?: string | null };
-
+const PAGE_SIZE = 25;
 const headCls = "text-xs font-medium text-muted-foreground";
 
-function TableShell({ children }: { children: React.ReactNode }) {
-  return <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-soft">{children}</div>;
+interface CustomersResponse {
+  customers: CustomerRow[];
+  total: number;
+  page: number;
+  limit: number;
 }
 
-function Footer({ shown, total, noun }: { shown: number; total: number; noun: string }) {
-  return (
-    <div className="border-t border-border/70 px-5 py-3 text-xs text-muted-foreground tabular">
-      {shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`}
-    </div>
-  );
-}
-
+/**
+ * Server-paginated Customer Directory (`GET /api/admin/customers?search=&page=&limit=25`).
+ * Uses SQL-aggregated `bookingCount`, `lifetimeSpend`, and `lastBookingAt` (zero full-table bookings fetch!)
+ * and opens a rich clickable Customer Detail Drawer.
+ */
 export function CustomersPage() {
-  const { data, error, reload } = useAdminResource<{ customers: Customer[] }>("/admin/customers", 2000);
-  const { bookings } = useAdminBookings();
-  const [query, setQuery] = useState("");
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const page = Math.max(1, Number(params.get("page")) || 1);
+
+  const [queryInput, setQueryInput] = useState(params.get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(params.get("q") ?? "");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   useNow(60_000);
 
-  const spend = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const b of bookings ?? []) {
-      if (b.payment?.status !== "paid" || b.status === "cancelled") continue;
-      const id = refId(b.customer);
-      if (id) m.set(id, (m.get(id) ?? 0) + b.amount);
-    }
-    return m;
-  }, [bookings]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(queryInput.trim()), 280);
+    return () => clearTimeout(t);
+  }, [queryInput]);
 
-  const all = data?.customers ?? [];
-  const q = query.trim().toLowerCase();
-  const qDigits = q.replace(/\D/g, "");
-  const rows = all
-    .filter((c) => {
-      if (!q) return true;
-      const hay = [c.name, c.email, ...(c.addresses ?? []).map((a) => a.area)].join(" ").toLowerCase();
-      return hay.includes(q) || (qDigits.length >= 3 && (c.phone ?? "").includes(qDigits));
-    })
-    .sort((a, b) => (b.lastBookingAt ?? "").localeCompare(a.lastBookingAt ?? ""));
-  const totalSpend = [...spend.values()].reduce((a, b) => a + b, 0);
+  const queryString = qs({
+    search: debouncedQuery || undefined,
+    page,
+    limit: PAGE_SIZE,
+  });
+
+  const { data, error, loading, reload } = useAdminResource<CustomersResponse>(`/admin/customers${queryString}`, 2000);
+  const rows = data?.customers ?? [];
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const setPage = (nextPage: number) => {
+    const sp = new URLSearchParams(params.toString());
+    if (nextPage <= 1) sp.delete("page");
+    else sp.set("page", String(nextPage));
+    const s = sp.toString();
+    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
+  };
 
   return (
     <>
@@ -60,24 +70,69 @@ export function CustomersPage() {
         title="Customers"
         description={
           data
-            ? `${all.length} customers · ${all.filter((c) => c.bookingCount > 1).length} repeat${bookings ? ` · ${formatINR(totalSpend)} lifetime revenue` : ""}`
-            : "Everyone who has signed up to book a visit"
+            ? `${total} registered customer${total === 1 ? "" : "s"} · click any row for family profiles, addresses & visit history`
+            : "Server-paginated customer accounts with SQL-computed lifetime value"
         }
       />
-      <SearchInput value={query} onChange={setQuery} placeholder="Search name, phone or area" className="mb-4 md:w-80" />
+
+      <SearchInput
+        value={queryInput}
+        onChange={(v) => {
+          setQueryInput(v);
+          if (page !== 1) setPage(1);
+        }}
+        placeholder="Search customer name or phone"
+        className="mb-4 md:w-80"
+      />
+
       {error && (
         <div className="mb-4">
           <ErrorState message={error} onRetry={reload} />
         </div>
       )}
-      <TableShell>
-        {!data ? (
-          <TableSkeleton rows={7} cols={6} />
+
+      <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-soft">
+        {loading && !data ? (
+          <TableSkeleton rows={8} cols={6} />
         ) : rows.length === 0 ? (
-          <EmptyState icon={<Contact />} title={q ? "No customers match" : "No customers yet"} className="py-14" />
+          <EmptyState
+            icon={<Contact />}
+            title={debouncedQuery ? "No customers match that search" : "No customers yet"}
+            className="py-14"
+          />
         ) : (
           <>
-            <Table className="min-w-[820px]">
+            {/* Mobile / tablet list */}
+            <ul className="divide-y divide-border/70 md:hidden">
+              {rows.map((c) => {
+                const home = c.addresses?.[0];
+                return (
+                  <li
+                    key={c.id}
+                    onClick={() => setSelectedId(c.id)}
+                    className="flex cursor-pointer flex-col gap-1.5 px-4 py-3.5 transition-colors hover:bg-muted/40"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2.5">
+                        <UserAvatar name={c.name} size="sm" />
+                        <span className="text-sm font-semibold">{c.name || "Unnamed"}</span>
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums">{formatINR(c.lifetimeSpend ?? 0)}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                      <span>{c.phone ? formatPhone(c.phone) : "No phone"}</span>
+                      <span>
+                        {c.bookingCount} visit{c.bookingCount === 1 ? "" : "s"}
+                        {home ? ` · ${home.area}` : ""}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Desktop table */}
+            <Table className="hidden min-w-[820px] md:table">
               <TableHeader className="bg-muted/40 [&_tr]:border-border/70">
                 <TableRow className="hover:bg-transparent">
                   <TableHead className={cn(headCls, "pl-5")}>Customer</TableHead>
@@ -94,7 +149,14 @@ export function CustomersPage() {
                   const home = c.addresses?.[0];
                   const extra = (c.addresses?.length ?? 0) - 1;
                   return (
-                    <TableRow key={c.id} className="border-border/70 hover:bg-muted/30">
+                    <TableRow
+                      key={c.id}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest("a")) return;
+                        setSelectedId(c.id);
+                      }}
+                      className="cursor-pointer border-border/70 hover:bg-muted/35"
+                    >
                       <TableCell className="py-3 pl-5">
                         <span className="flex items-center gap-2.5">
                           <UserAvatar name={c.name} size="sm" className="[&_[data-slot=avatar-fallback]]:text-[10px]" />
@@ -104,7 +166,7 @@ export function CustomersPage() {
                           </span>
                         </span>
                       </TableCell>
-                      <TableCell className="py-3 text-[13px] tabular">
+                      <TableCell className="py-3 text-[13px] tabular-nums">
                         {c.phone ? (
                           <a href={`tel:${c.phone}`} className="hover:underline">
                             {formatPhone(c.phone)}
@@ -127,15 +189,15 @@ export function CustomersPage() {
                       <TableCell className="py-3 text-right">
                         <span
                           className={cn(
-                            "inline-flex h-5 min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular",
-                            c.bookingCount > 1 ? "bg-muted text-foreground" : "bg-muted text-muted-foreground",
+                            "inline-flex h-5 min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums",
+                            c.bookingCount > 1 ? "bg-aqua text-primary" : "bg-muted text-muted-foreground",
                           )}
                         >
                           {c.bookingCount}
                         </span>
                       </TableCell>
-                      <TableCell className="py-3 text-right text-[13px] font-semibold tabular">
-                        {bookings ? formatINR(spend.get(c.id) ?? 0) : ""}
+                      <TableCell className="py-3 text-right text-[13px] font-semibold tabular-nums">
+                        {formatINR(c.lifetimeSpend ?? 0)}
                       </TableCell>
                       <TableCell className="py-3 text-[13px]" title={c.lastBookingAt ? formatDateTime(c.lastBookingAt) : undefined}>
                         {c.lastBookingAt ? relative(c.lastBookingAt) : <span className="text-muted-foreground">Never</span>}
@@ -146,10 +208,48 @@ export function CustomersPage() {
                 })}
               </TableBody>
             </Table>
-            <Footer shown={rows.length} total={all.length} noun="customers" />
+
+            <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total} customers
+              </span>
+              {pages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Previous page"
+                    disabled={page <= 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <span className="px-1.5 font-medium text-foreground tabular-nums">
+                    {page} / {pages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Next page"
+                    disabled={page >= pages}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    <ChevronRight />
+                  </Button>
+                </div>
+              )}
+            </div>
           </>
         )}
-      </TableShell>
+      </div>
+
+      <CustomerDrawer
+        customerId={selectedId}
+        open={Boolean(selectedId)}
+        onOpenChange={(o) => {
+          if (!o) setSelectedId(null);
+        }}
+      />
     </>
   );
 }

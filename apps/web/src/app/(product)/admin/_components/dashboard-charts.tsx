@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_META, formatINR, formatINRCompact, formatNumber } from "@/lib/format";
 import type { AdminStats, BookingStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { format, parseISO } from "date-fns";
+import { dayShortIST, dayTooltipIST } from "@/components/ops/ist-utils";
 
 // Nivar chart palette: black for magnitude (latest period full strength, earlier
 // periods a soft grey step), signal green reserved for revenue.
@@ -175,7 +175,7 @@ export function KpiCard({
 // ---------------------------------------------------------------------------
 
 function dayTick(date: string) {
-  return format(parseISO(date), "EEE");
+  return dayShortIST(date);
 }
 
 function TrendTooltip({
@@ -191,7 +191,7 @@ function TrendTooltip({
   if (!active || !row) return null;
   return (
     <div className="rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-xs shadow-lg">
-      <div className="font-medium text-foreground">{format(parseISO(row.date), "EEE, d MMM")}</div>
+      <div className="font-medium text-foreground">{dayTooltipIST(row.date)}</div>
       <div className="mt-0.5 text-muted-foreground">{render(row)}</div>
     </div>
   );

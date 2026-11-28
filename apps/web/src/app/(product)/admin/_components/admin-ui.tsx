@@ -185,6 +185,10 @@ export const SERVICE_SHORT: Record<ServiceCode, string> = {
   SPO2: "SpO2",
   STETH: "Steth",
   CONSULT: "Consult",
+  INJECTION: "Injection",
+  IV_DRIP: "IV Drip",
+  WOUND_CARE: "Wound Care",
+  BLOOD_TEST: "Blood Test",
 };
 
 export function ServiceChips({ codes, max = 4, className }: { codes: ServiceCode[]; max?: number; className?: string }) {
