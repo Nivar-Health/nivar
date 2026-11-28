@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { BOOKING_STATUSES, populated } from "@/lib/types";
+import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { cancelBooking, loadForUser, notifyStatusChange, publishBooking, transition, type RowPatch } from "@/server/bookings";
 import { forbidden, json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { parseBody } from "@/server/validate";
 
 const schema = z.object({
@@ -14,7 +16,17 @@ export const POST = withAuth<{ id: string }>(async (req, { user, params }) => {
   const { status, note } = await parseBody(req, schema);
   if (status === "cancelled") {
     const booking = await loadForUser(user, params.id);
-    return json({ booking: await cancelBooking(booking.id, user, note) });
+    const cancelled = await cancelBooking(booking.id, user, note);
+    await writeAuditLog({
+      actorId: user.id,
+      actorRole: user.role,
+      action: "BOOKING_CANCELLED",
+      resourceType: "booking",
+      resourceId: booking.id,
+      reason: note ?? null,
+      metadata: { code: booking.code },
+    });
+    return json({ booking: user.role === "admin" ? maskBookingForAdmin(cancelled) : cancelled });
   }
   if (user.role === "customer") throw forbidden("Customers cannot change the visit status", "role_not_allowed");
   const booking = await loadForUser(user, params.id);
@@ -23,12 +35,8 @@ export const POST = withAuth<{ id: string }>(async (req, { user, params }) => {
   const nurse = populated(booking.nurse);
   const doctor = populated(booking.doctor);
   if (status === "en_route" && !booking.nurseLocation?.lat && nurse) {
-    // The nurse starts from their base location until the first live position arrives.
     const base = nurse.baseLocation;
     if (base?.lat != null) set.nurse_location = { lat: base.lat, lng: base.lng, updatedAt: new Date().toISOString() };
-  }
-  if (status === "completed" && booking.report && !booking.report.publishedAt) {
-    set.report = { ...booking.report, publishedAt: new Date().toISOString() };
   }
 
   await transition(booking, status, {
@@ -39,6 +47,19 @@ export const POST = withAuth<{ id: string }>(async (req, { user, params }) => {
     noteContext: { nurse, doctor },
   });
   const payload = await publishBooking(booking.id);
-  await notifyStatusChange(status, payload, user);
-  return json({ booking: payload });
+  await Promise.all([
+    notifyStatusChange(status, payload, user),
+    user.role === "admin"
+      ? writeAuditLog({
+          actorId: user.id,
+          actorRole: user.role,
+          action: "ADMIN_STATUS_OVERRIDE",
+          resourceType: "booking",
+          resourceId: booking.id,
+          reason: note ?? null,
+          metadata: { code: booking.code, from: booking.status, to: status },
+        })
+      : Promise.resolve(),
+  ]);
+  return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
 });

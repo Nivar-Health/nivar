@@ -1,22 +1,47 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Award, Briefcase, Mail, MapPin, Phone, Plus, Stethoscope, UserRound, UsersRound } from "lucide-react";
+import {
+  AlertTriangle,
+  Award,
+  Briefcase,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Plus,
+  Shield,
+  Stethoscope,
+  UserRound,
+  UsersRound,
+} from "lucide-react";
 import { toast } from "sonner";
+import { DUTY_STATUS_META, DutyStatusBadge } from "@/components/ops/ops-badges";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/user-menu";
 import { api, errorMessage } from "@/lib/api";
 import { formatPhone } from "@/lib/format";
-import type { StaffMember } from "@/lib/types";
+import type { DutyStatus, ServiceZone, StaffMember, StaffRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, PageHeader, SearchInput } from "./admin-ui";
 import { AddStaffDialog } from "./add-staff-dialog";
-import { useStaff } from "./use-admin-data";
+import { EditStaffDialog } from "./edit-staff-dialog";
+import { useAdminResource, useStaff } from "./use-admin-data";
 
-type Role = "nurse" | "doctor";
+const DUTY_LIST: DutyStatus[] = ["available", "on_visit", "in_consult", "on_break", "off_duty"];
 
 function LoadMeter({ n }: { n: number }) {
   return (
@@ -27,77 +52,154 @@ function LoadMeter({ n }: { n: number }) {
           n === 0 ? "bg-success" : n < 3 ? "bg-saffron" : "bg-danger",
         )}
       />
-      <span className="text-[13px] font-medium tabular">{n === 0 ? "Free" : `${n} active`}</span>
+      <span className="text-[13px] font-medium tabular-nums">{n === 0 ? "Free" : `${n} active`}</span>
     </span>
   );
 }
 
 function StaffCard({
   member,
-  onToggle,
+  zoneNames,
+  onDutyChange,
+  onAccessToggle,
+  onEdit,
   busy,
 }: {
   member: StaffMember;
-  onToggle: (m: StaffMember, active: boolean) => void;
+  zoneNames: string[];
+  onDutyChange: (m: StaffMember, duty: DutyStatus) => void;
+  onAccessToggle: (m: StaffMember, active: boolean) => void;
+  onEdit: (m: StaffMember) => void;
   busy: boolean;
 }) {
   const active = member.isActive !== false;
   const isNurse = member.role === "nurse";
+  const isDoctor = member.role === "doctor";
+  const isAdmin = member.role === "admin";
   const hub = member.baseLocation?.label?.replace(/^Nivar Hub,\s*/i, "");
+  const duty: DutyStatus = member.dutyStatus ?? "available";
+
   return (
     <article
       className={cn(
         "flex flex-col rounded-[14px] border border-border bg-card shadow-soft transition-opacity",
-        !active && "bg-card/60",
+        !active && "border-danger/30 bg-card/70",
       )}
     >
       <div className="flex items-start gap-3 p-4 pb-3">
         <UserAvatar name={member.name} src={member.avatarUrl} size="lg" className={cn(!active && "opacity-50 grayscale")} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <h3 className={cn("truncate text-[15px] font-semibold", !active && "text-muted-foreground")}>{member.name}</h3>
             {!active && (
-              <span className="shrink-0 rounded bg-muted px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">Inactive</span>
+              <span className="shrink-0 rounded border border-danger/40 bg-danger-bg px-1.5 py-px text-[10.5px] font-semibold text-danger">
+                Login Revoked
+              </span>
             )}
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {member.qualifications ?? (isNurse ? "Nurse" : "Doctor")}
+            {member.qualifications ?? (isNurse ? "Registered Nurse" : isDoctor ? "Doctor" : "Admin Ops")}
           </p>
+          {isDoctor && member.councilName && (
+            <p className="truncate text-[11px] text-muted-foreground">{member.councilName}</p>
+          )}
         </div>
-        <label className="flex shrink-0 cursor-pointer items-center gap-2 pt-1 text-xs text-muted-foreground">
-          <span className="sr-only">{active ? "Deactivate" : "Activate"} {member.name}</span>
-          <Switch checked={active} disabled={busy} onCheckedChange={(v) => onToggle(member, v)} />
-        </label>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Edit ${member.name}`}
+          onClick={() => onEdit(member)}
+        >
+          <Pencil className="size-3.5" />
+        </Button>
       </div>
-      <dl className="grid grid-cols-[0.9fr_1.25fr_1fr] gap-px border-y border-border/70 bg-border/70">
-        <div className="bg-card px-3.5 py-2.5">
-          <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            <Briefcase className="size-3" />
-            Experience
-          </dt>
-          <dd className="mt-0.5 text-[13px] font-medium">{member.yearsExperience ? `${member.yearsExperience} yrs` : "New"}</dd>
-        </div>
-        <div className="min-w-0 bg-card px-3.5 py-2.5">
-          <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            {isNurse ? <MapPin className="size-3" /> : <Award className="size-3" />}
-            {isNurse ? "Hub" : "Speciality"}
-          </dt>
-          <dd className="mt-0.5 truncate text-[13px] font-medium" title={isNurse ? hub : member.specialization}>
-            {(isNurse ? hub : member.specialization) ?? "Not set"}
-          </dd>
-        </div>
-        <div className="bg-card px-3.5 py-2.5">
-          <dt className="text-[11px] text-muted-foreground">Load</dt>
-          <dd className="mt-0.5">
-            {active || member.activeBookings ? (
+
+      {!isAdmin && (
+        <dl className="grid grid-cols-[0.85fr_1.25fr_0.9fr] gap-px border-y border-border/70 bg-border/70">
+          <div className="bg-card px-3.5 py-2.5">
+            <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Briefcase className="size-3" />
+              Exp
+            </dt>
+            <dd className="mt-0.5 text-[13px] font-medium">{member.yearsExperience ? `${member.yearsExperience} yrs` : "New"}</dd>
+          </div>
+          <div className="min-w-0 bg-card px-3.5 py-2.5">
+            <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              {isNurse ? <MapPin className="size-3" /> : <Award className="size-3" />}
+              {isNurse ? "Hub" : "Speciality"}
+            </dt>
+            <dd className="mt-0.5 truncate text-[13px] font-medium" title={isNurse ? hub : member.specialization}>
+              {(isNurse ? hub : member.specialization) ?? "Not set"}
+            </dd>
+          </div>
+          <div className="bg-card px-3.5 py-2.5">
+            <dt className="text-[11px] text-muted-foreground">Load</dt>
+            <dd className="mt-0.5">
               <LoadMeter n={member.activeBookings} />
-            ) : (
-              <span className="text-[13px] font-medium text-muted-foreground">Off duty</span>
-            )}
-          </dd>
+            </dd>
+          </div>
+        </dl>
+      )}
+
+      {/* Duty Status (separated cleanly from Account Login Access — Bug #4 Fix!) */}
+      <div className="flex flex-col gap-2.5 border-b border-border/70 px-4 py-3">
+        {!isAdmin && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Shift duty status</span>
+            <Select
+              value={duty}
+              disabled={busy || !active}
+              onValueChange={(v) => v && onDutyChange(member, v as DutyStatus)}
+            >
+              <SelectTrigger className="h-7 w-36 bg-background text-xs">
+                <SelectValue>
+                  {(v: DutyStatus) => <DutyStatusBadge status={v} compact className="border-0 bg-transparent px-0" />}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {DUTY_LIST.map((d) => (
+                  <SelectItem key={d} value={d}>
+                    <span className="flex items-center gap-2 text-xs">
+                      <span className={cn("size-2 rounded-full", DUTY_STATUS_META[d].dotClass)} />
+                      {DUTY_STATUS_META[d].label}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <Tooltip>
+            <TooltipTrigger render={<span className="cursor-help text-xs font-medium text-muted-foreground underline decoration-dotted underline-offset-2" />}>
+              Account login access
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-56">
+              Turning this off immediately revokes app login. Use &quot;Off Duty&quot; above to pause shift dispatch without locking their account.
+            </TooltipContent>
+          </Tooltip>
+          <Switch
+            checked={active}
+            disabled={busy}
+            aria-label={`${active ? "Revoke login for" : "Restore login for"} ${member.name}`}
+            onCheckedChange={(v) => onAccessToggle(member, v)}
+          />
         </div>
-      </dl>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-xs text-muted-foreground">
+
+        {zoneNames.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {zoneNames.map((zn) => (
+              <span key={zn} className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-foreground/80">
+                {zn}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-xs text-muted-foreground">
         {member.email && (
           <a href={`mailto:${member.email}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground">
             <Mail className="size-3.5 shrink-0" />
@@ -110,83 +212,144 @@ function StaffCard({
             {formatPhone(member.phone)}
           </a>
         )}
-        {!isNurse && member.registrationNo && <span className="ml-auto font-mono text-[11px]">{member.registrationNo}</span>}
+        {isDoctor && member.registrationNo && (
+          <span className="ml-auto font-mono text-[11px] font-medium text-foreground">{member.registrationNo}</span>
+        )}
       </div>
     </article>
   );
 }
 
 export function StaffPage() {
-  const { staff, error, reload } = useStaff(null);
-  const [tab, setTab] = useState<Role>("nurse");
+  const clinical = useStaff(null);
+  const admins = useStaff("admin");
+  const zonesRes = useAdminResource<{ zones: ServiceZone[] }>("/admin/zones");
+
+  const [tab, setTab] = useState<StaffRole>("nurse");
   const [query, setQuery] = useState("");
   const [overrides, setOverrides] = useState<Record<string, StaffMember>>({});
   const [added, setAdded] = useState<StaffMember[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dialog, setDialog] = useState({ open: false, n: 0 });
+  const [addDialog, setAddDialog] = useState({ open: false, n: 0 });
+  const [editDialog, setEditDialog] = useState<{ open: boolean; member: StaffMember | null; n: number }>({
+    open: false,
+    member: null,
+    n: 0,
+  });
+  const [confirmRevoke, setConfirmRevoke] = useState<StaffMember | null>(null);
+
+  const zoneById = useMemo(
+    () => new Map((zonesRes.data?.zones ?? []).map((z) => [z.id, z.name.split(" (")[0]])),
+    [zonesRes.data],
+  );
 
   const all = useMemo(() => {
-    const list = staff ? [...staff] : [];
+    const list = [...(clinical.staff ?? []), ...(admins.staff ?? [])];
     for (const a of added) if (!list.some((s) => s.id === a.id)) list.push(a);
-    return list.map((s) => (overrides[s.id] && overrides[s.id].updatedAt! >= (s.updatedAt ?? "") ? { ...s, ...overrides[s.id], activeBookings: s.activeBookings } : s));
-  }, [staff, added, overrides]);
+    return list.map((s) =>
+      overrides[s.id] && (overrides[s.id].updatedAt ?? "") >= (s.updatedAt ?? "")
+        ? { ...s, ...overrides[s.id], activeBookings: s.activeBookings }
+        : s,
+    );
+  }, [clinical.staff, admins.staff, added, overrides]);
 
   const counts = {
     nurse: all.filter((s) => s.role === "nurse").length,
     doctor: all.filter((s) => s.role === "doctor").length,
+    admin: all.filter((s) => s.role === "admin").length,
   };
-  const activeCount = (r: Role) => all.filter((s) => s.role === r && s.isActive !== false).length;
+  const onDutyCount = (r: "nurse" | "doctor") =>
+    all.filter((s) => s.role === r && s.isActive !== false && s.dutyStatus !== "off_duty").length;
 
   const visible = all
     .filter((s) => s.role === tab)
     .filter((s) => {
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      return [s.name, s.email, s.phone, s.specialization, s.qualifications, s.baseLocation?.label]
+      return [s.name, s.email, s.phone, s.specialization, s.qualifications, s.registrationNo, s.baseLocation?.label]
         .join(" ")
         .toLowerCase()
         .includes(q);
     })
     .sort((a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || a.name.localeCompare(b.name));
 
-  const toggle = async (m: StaffMember, active: boolean) => {
+  const reloadAll = () => {
+    clinical.reload();
+    admins.reload();
+  };
+
+  const updateDuty = async (m: StaffMember, dutyStatus: DutyStatus) => {
     setBusy(m.id);
-    const optimistic = { ...m, isActive: active, updatedAt: new Date().toISOString() };
+    const optimistic = { ...m, dutyStatus, updatedAt: new Date().toISOString() };
     setOverrides((o) => ({ ...o, [m.id]: optimistic }));
     try {
-      const res = await api.patch<{ staff: StaffMember }>(`/admin/staff/${m.id}`, { isActive: active });
+      const res = await api.patch<{ staff: StaffMember }>(`/admin/staff/${m.id}`, { dutyStatus });
       setOverrides((o) => ({ ...o, [m.id]: res.staff }));
-      toast.success(`${m.name} ${active ? "activated" : "deactivated"}`, {
-        description: active
-          ? "They can be assigned to new visits again."
-          : m.activeBookings
-            ? `They still have ${m.activeBookings} active visit${m.activeBookings === 1 ? "" : "s"}. Reassign if needed.`
-            : "They won't be offered for new visits.",
+      toast.success(`${m.name} marked ${DUTY_STATUS_META[dutyStatus].label}`, {
+        description: "Account login access remains active.",
       });
-      reload();
+      reloadAll();
     } catch (err) {
       setOverrides((o) => {
         const copy = { ...o };
         delete copy[m.id];
         return copy;
       });
-      toast.error("Couldn't update this staff member", { description: errorMessage(err) });
+      toast.error("Couldn't update duty status", { description: errorMessage(err) });
     } finally {
       setBusy(null);
     }
   };
 
+  const applyAccess = async (m: StaffMember, isActive: boolean) => {
+    setBusy(m.id);
+    const optimistic = { ...m, isActive, updatedAt: new Date().toISOString() };
+    setOverrides((o) => ({ ...o, [m.id]: optimistic }));
+    try {
+      const res = await api.patch<{ staff: StaffMember }>(`/admin/staff/${m.id}`, { isActive });
+      setOverrides((o) => ({ ...o, [m.id]: res.staff }));
+      toast.success(isActive ? `${m.name} account restored` : `${m.name} account access revoked`, {
+        description: isActive
+          ? "They can sign in again."
+          : m.activeBookings
+            ? `Warning: ${m.activeBookings} active visit(s) still assigned.`
+            : "They can no longer sign in.",
+      });
+      reloadAll();
+    } catch (err) {
+      setOverrides((o) => {
+        const copy = { ...o };
+        delete copy[m.id];
+        return copy;
+      });
+      toast.error("Couldn't update account access", { description: errorMessage(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleAccessToggle = (m: StaffMember, nextActive: boolean) => {
+    if (!nextActive) {
+      setConfirmRevoke(m);
+    } else {
+      void applyAccess(m, true);
+    }
+  };
+
+  const error = clinical.error ?? admins.error;
+  const loaded = Boolean(clinical.staff || admins.staff);
+
   return (
     <>
       <PageHeader
-        title="Staff"
+        title="Staff & Clinical Roster"
         description={
-          staff
-            ? `${activeCount("nurse")} nurses and ${activeCount("doctor")} doctors active.`
-            : "Nurses and doctors"
+          loaded
+            ? `${onDutyCount("nurse")} of ${counts.nurse} nurses on duty · ${onDutyCount("doctor")} of ${counts.doctor} doctors on duty · ${counts.admin} ops admins`
+            : "Manage shifts, duty status, credentials, and account access"
         }
         actions={
-          <Button className="h-9 px-3.5" onClick={() => setDialog((d) => ({ open: true, n: d.n + 1 }))}>
+          <Button className="h-9 px-3.5" onClick={() => setAddDialog((d) => ({ open: true, n: d.n + 1 }))}>
             <Plus />
             Add staff
           </Button>
@@ -194,62 +357,135 @@ export function StaffPage() {
       />
 
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Role)}>
+        <Tabs value={tab} onValueChange={(v) => setTab(v as StaffRole)}>
           <TabsList className="h-9 bg-muted/80 p-1 group-data-horizontal/tabs:h-9">
             <TabsTrigger value="nurse" className="px-3">
               <UserRound />
               Nurses
-              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular">{counts.nurse}</span>
+              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                {counts.nurse}
+              </span>
             </TabsTrigger>
             <TabsTrigger value="doctor" className="px-3">
               <Stethoscope />
               Doctors
-              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular">{counts.doctor}</span>
+              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                {counts.doctor}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="admin" className="px-3">
+              <Shield />
+              Admins
+              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                {counts.admin}
+              </span>
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <SearchInput value={query} onChange={setQuery} placeholder={`Search ${tab === "nurse" ? "nurses" : "doctors"}`} className="sm:w-72" />
+        <SearchInput value={query} onChange={setQuery} placeholder={`Search ${tab}s`} className="sm:w-72" />
       </div>
 
       {error && (
         <div className="mb-4">
-          <ErrorState message={error} onRetry={reload} />
+          <ErrorState message={error} onRetry={reloadAll} />
         </div>
       )}
 
-      {!staff ? (
+      {!loaded ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }, (_, i) => (
-            <Skeleton key={i} className="h-48 rounded-[14px]" />
+            <Skeleton key={i} className="h-56 rounded-[14px]" />
           ))}
         </div>
       ) : visible.length === 0 ? (
         <div className="rounded-[14px] border border-border bg-card">
           <EmptyState
             icon={<UsersRound />}
-            title={query ? "No one matches that search" : `No ${tab === "nurse" ? "nurses" : "doctors"} yet`}
-            body={query ? "Try a name, hub or specialty." : "Add your first one to start assigning visits."}
+            title={query ? "No one matches that search" : `No ${tab}s yet`}
+            body={query ? "Try a name, reg no., hub, or specialty." : "Add a staff member to get started."}
           />
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visible.map((m) => (
-            <StaffCard key={m.id} member={m} onToggle={toggle} busy={busy === m.id} />
+            <StaffCard
+              key={m.id}
+              member={m}
+              zoneNames={(m.zoneIds ?? []).map((id) => zoneById.get(id)).filter((x): x is string => Boolean(x))}
+              onDutyChange={updateDuty}
+              onAccessToggle={handleAccessToggle}
+              onEdit={(staff) => setEditDialog((d) => ({ open: true, member: staff, n: d.n + 1 }))}
+              busy={busy === m.id}
+            />
           ))}
         </div>
       )}
 
       <AddStaffDialog
-        key={dialog.n}
-        open={dialog.open}
-        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+        key={addDialog.n}
+        open={addDialog.open}
+        onOpenChange={(open) => setAddDialog((d) => ({ ...d, open }))}
         defaultRole={tab}
         onCreated={(m) => {
           setAdded((a) => [...a, m]);
-          setTab(m.role === "doctor" ? "doctor" : "nurse");
-          reload();
+          setTab(m.role as StaffRole);
+          reloadAll();
         }}
       />
+
+      <EditStaffDialog
+        key={editDialog.n}
+        member={editDialog.member}
+        open={editDialog.open}
+        onOpenChange={(open) => setEditDialog((d) => ({ ...d, open }))}
+        onUpdated={(staff) => {
+          setOverrides((o) => ({ ...o, [staff.id]: staff }));
+          reloadAll();
+        }}
+      />
+
+      {/* Revoke Login Confirmation Modal (Bug #4 safeguard) */}
+      <Dialog open={Boolean(confirmRevoke)} onOpenChange={(o) => !o && setConfirmRevoke(null)}>
+        <DialogContent className="gap-4 p-5 sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg">
+              <AlertTriangle className="size-4 text-danger" />
+              Revoke login access for {confirmRevoke?.name}?
+            </DialogTitle>
+            <DialogDescription>
+              Deactivating account access immediately blocks <strong>{confirmRevoke?.name}</strong> from signing in or using the portal. If they are just finishing a shift or on leave, set their Duty Status to <strong>Off Duty</strong> instead.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="-mx-5 -mb-5 px-5">
+            <Button variant="outline" onClick={() => setConfirmRevoke(null)}>
+              Cancel
+            </Button>
+            {confirmRevoke && confirmRevoke.role !== "admin" && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const target = confirmRevoke;
+                  setConfirmRevoke(null);
+                  void updateDuty(target, "off_duty");
+                }}
+              >
+                Mark Off Duty instead
+              </Button>
+            )}
+            <Button
+              className="bg-danger text-white hover:bg-danger-hover"
+              onClick={() => {
+                if (!confirmRevoke) return;
+                const target = confirmRevoke;
+                setConfirmRevoke(null);
+                void applyAccess(target, false);
+              }}
+            >
+              Revoke Login
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

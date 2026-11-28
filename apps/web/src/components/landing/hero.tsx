@@ -1,145 +1,214 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import {
-  ArrowDown,
+  Activity,
   BadgeCheck,
+  CalendarCheck2,
+  ChevronRight,
   FileText,
   Gauge,
-  House,
   MapPin,
-  PackageCheck,
+  ShieldCheck,
   Video,
   type LucideIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { SITE } from "@/lib/site-facts";
+import type { Catalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ArtPicture } from "./art-picture";
-import { Container } from "./primitives";
-import { ContactCtas } from "./whatsapp";
+import { CALLBACK_HREF, Container, buttonClass, inr } from "./primitives";
+import { QuickBookChips, QuickBookProvider, ServiceSearch } from "./quick-book";
+import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./hero.css";
 
 const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
 
-/* What the lede doesn't already say. The report chip is a document, never the WhatsApp glyph. */
-const CHIPS: { icon: LucideIcon; text: ReactNode; key: string }[] = [
-  { key: "nurses", icon: BadgeCheck, text: "Registered nurses" },
-  {
-    key: "kits",
-    icon: PackageCheck,
-    // Kept on one line when it wraps on phones, so it never splits at the hyphen.
-    text: (
-      <>
-        Sealed, <span className="whitespace-nowrap">single-use kits</span>
-      </>
-    ),
-  },
-  { key: "travel", icon: House, text: "No travel charge" },
-  { key: "report", icon: FileText, text: `Visit report ${SITE.report.channel}` },
-];
-
 /**
- * The first screen, nurse first. On phones the photo leads (16:10) and the H1, lede, callback button and
- * the line that says who calls and when fit the first screen of a 360×800 phone with its browser bars
- * (360×672); the button itself fits down to 360×640 and Safari's visible 390×664. From sm the photo is an
- * arch beside or below the copy. The H1, lede, CTAs and photo never fade (the photo is the LCP). Only the
- * badge, the chips and the sample cards arrive, once, and on a phone nothing moves after that.
+ * Nivar Teal daylight Hero:
+ * - Mobile (< 768px): Warm framed nurse-at-home visual (single eager LCP image) with compact floating
+ *   clinical proof pills (Live Smart ECG & BP 118/76 + Nivar Doctor on video), crisp H1 & moat lede,
+ *   primary /book CTA, ServiceSearch, slim "Got a prescription? Upload Rx →" bar, and lightweight icon+price
+ *   Quick-Book chips (zero dark scrim banner, zero Zap icons, zero duplicate 6-photo grid).
+ * - Desktop (>= 768px): Restored editorial 2-column Nivar daylight hero (.hero-sky + .hero-orb) with
+ *   arched 4:5 portrait, morning glow, finite heartbeat ripples, floating BpCard & StatusCard, paired
+ *   with embedded ServiceSearch, /book CTA, Upload Rx shortcut, QuickBook chips, and 3-metric trust strip.
  */
-export function Hero() {
+export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "services"> }) {
+  const wa = whatsappHref();
+  const minPkg = catalog.packages.length ? Math.min(...catalog.packages.map((p) => p.price)) : null;
+
   return (
-    <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-hidden">
+    <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-x-clip">
       <div aria-hidden className="hero-sky absolute inset-0 -z-20" />
       <div
         aria-hidden
         className="hero-orb motion-loop -top-40 -left-32 -z-10 hidden size-[520px] bg-[radial-gradient(closest-side,rgb(142_211_224/0.45),transparent)] lg:block"
       />
 
-      {/* Phones: 16px between the pill and the photo, so their two white edges read as two shapes. */}
-      <Container className="nv-hero-pad pt-[5.75rem] pb-10 sm:pt-32 sm:pb-20 lg:pt-36 lg:pb-28">
-        {/* Side by side from md, so tablets and landscape phones see the nurse beside the headline. */}
-        <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-8 gap-y-3 sm:gap-y-14 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-12">
-          <div className="@container">
-            {/* One line down to 360px (tighter under 380px); if it ever wraps, the radius keeps it a soft card. */}
-            <p
-              className="hero-in inline-flex max-w-full items-center gap-2 rounded-[1.25rem] border border-white bg-white/80 py-1 pr-3 pl-1 text-note font-medium text-balance text-ink-2 shadow-[0_6px_18px_-12px_rgb(1_43_54/0.4)] max-[379px]:gap-1.5 max-[379px]:pr-2.5 sm:gap-2.5 sm:py-1.5 sm:pr-4 sm:pl-2"
-              style={delay(0)}
-            >
-              {/* A place, so a pin. Still: a pulsing dot would say "live", which the sentence does not. */}
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-aqua text-primary sm:size-6">
-                <MapPin aria-hidden className="size-3 sm:size-3.5" strokeWidth={2.25} />
-              </span>
-              Visiting homes in {SITE.area}
-            </p>
-
-            {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
-            <h1 id="hero-title" tabIndex={-1} className="nv-hero-title mt-3 text-h1 text-ink focus:outline-none sm:mt-7">
-              <span className="block">A registered nurse,</span> <span className="block">at your door.</span>
-            </h1>
-
-            <p className="nv-hero-lede mt-3 max-w-[50ch] text-lede text-pretty text-ink-2 sm:mt-6">
-              For injections, IV drips, wound dressings, <span className="whitespace-nowrap">check-ups</span> and blood
-              tests. A Nivar doctor joins on video when needed. We tell you the price before you book.
-            </p>
-
-            {/* Phones read down: the CTA, who calls and when, then the way into the services (8px and 4px
-                apart, so no target sits next to the CTA). From sm the link sits beside the CTA, the line under
-                both; in the narrow md column, where the link wraps under the CTA, the line stays next to it. */}
-            <div className="nv-hero-actions mt-4 flex flex-col items-start sm:mt-9 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6 sm:gap-y-3">
-              <div data-nv-hero-cta className="w-full sm:w-auto">
-                <ContactCtas
-                  className="w-full sm:w-auto"
-                  buttonClassName="nv-hero-cta h-14 w-full px-8 text-[1.0625rem] sm:w-auto"
-                />
+      <Container className="nv-hero-pad pt-[calc(4.75rem+env(safe-area-inset-top))] pb-8 sm:pt-28 sm:pb-14 md:pt-30 md:pb-16 lg:pt-32 lg:pb-20">
+        <QuickBookProvider catalog={catalog}>
+          <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-8 gap-y-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] md:gap-y-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-12">
+            {/* Left / Copy & Action Column */}
+            <div className="@container flex flex-col">
+              {/* Desktop area & hours pill (mobile header already carries the crisp HSR Layout badge) */}
+              <div className="hero-in hidden items-center gap-3 md:inline-flex" style={delay(0)}>
+                <p className="inline-flex max-w-full items-center gap-2 rounded-full border border-white bg-white/85 py-1.5 pr-4 pl-2 text-note font-medium text-ink-2 shadow-[0_6px_18px_-12px_rgb(1_43_54/0.35)]">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-aqua text-primary">
+                    <MapPin aria-hidden className="size-3.5" strokeWidth={2.25} />
+                  </span>
+                  <span>
+                    {SITE.area} · {SITE.hours.range}
+                  </span>
+                </p>
+                <HeroEcgAccent className="hidden h-4 w-20 text-teal/55 xl:block" />
               </div>
-              <p className="mt-2 text-small text-balance text-ink-2 sm:order-last sm:mt-0 sm:basis-full md:max-lg:order-none">
-                {SITE.firstCall.whoCapital} calls back within {SITE.callbackWithin}, {SITE.hours.short}.
+
+              {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
+              <h1 id="hero-title" tabIndex={-1} className="nv-hero-title text-ink focus:outline-none md:mt-5">
+                <span className="block">A registered nurse,</span>{" "}
+                <span className="block">at your door.</span>
+              </h1>
+
+              <p className="nv-hero-lede mt-2.5 max-w-[48ch] text-[0.9375rem] leading-[1.55] text-pretty text-ink-2 md:mt-4 md:text-lede">
+                Full-time KSNC nurses with live Smart ECG, digital stethoscope and a Nivar doctor on video.{" "}
+                <span className="font-semibold text-ink">
+                  {minPkg !== null ? `Check-ups from ${inr(minPkg)} · ₹0 travel.` : "Upfront pricing · ₹0 travel."}
+                </span>
               </p>
-              <a href="#services-nursing" className="nv-hero-link mt-1 sm:mt-0">
-                See what a nurse can do
-                <ArrowDown aria-hidden className="size-4" strokeWidth={2.25} />
-              </a>
+
+              {/* Primary CTA row (shared chrome-signals observer target) */}
+              <div
+                data-nv-hero-cta
+                className="nv-hero-actions mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center md:mt-6"
+              >
+                <Link
+                  href="/book"
+                  className={buttonClass(
+                    "accent",
+                    "nv-hero-cta-btn h-13 w-full px-7 text-[1.0625rem] active:scale-[0.98] sm:w-auto",
+                    "lg",
+                  )}
+                >
+                  <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
+                  Book a home visit
+                </Link>
+
+                {/* Desktop Upload Rx pill */}
+                <Link
+                  href="/book?mode=rx"
+                  className={buttonClass(
+                    "secondary",
+                    "nv-hero-rx hidden h-13 px-5 text-[0.9375rem] active:scale-[0.98] md:inline-flex",
+                    "lg",
+                  )}
+                >
+                  <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
+                  Upload prescription
+                  <ChevronRight aria-hidden className="size-4 text-primary" strokeWidth={2.25} />
+                </Link>
+
+                {/* Optional WhatsApp 1-tap shortcut or quiet callback anchor */}
+                <div className="flex items-center gap-3 max-md:justify-between md:basis-full md:pt-0.5">
+                  {wa ? (
+                    <WhatsAppLink href={wa} className="nv-hero-link text-[0.875rem]!">
+                      <WhatsAppIcon className="size-4 text-whatsapp-ink" />
+                      Prefer WhatsApp?
+                    </WhatsAppLink>
+                  ) : (
+                    <a href={CALLBACK_HREF} className="nv-hero-link text-[0.875rem]!">
+                      Unsure what to book? Request a callback
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Embedded compact ServiceSearch */}
+              <ServiceSearch className="mt-3 max-w-[31rem] md:mt-5" />
+
+              {/* Mobile slim "Got a prescription?" bar */}
+              <Link
+                href="/book?mode=rx"
+                className="nv-hero-rx mt-3 flex min-h-12 items-center gap-3 rounded-2xl border border-border/90 bg-white/95 px-3.5 py-2.5 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,background-color,scale] duration-180 hover:border-primary/35 active:scale-[0.985] motion-reduce:active:scale-100 focus-ring md:hidden"
+              >
+                <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
+                  <FileText className="size-4.5" strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1 text-[0.875rem] leading-snug">
+                  <span className="font-semibold text-ink">Got a prescription?</span>{" "}
+                  <span className="text-ink-2">Upload Rx</span>
+                </span>
+                <ChevronRight aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
+              </Link>
+
+              {/* Lightweight icon + price Quick-Book chips (zero duplicate photo cards) */}
+              <QuickBookChips className="mt-3 md:mt-4" />
+
+              {/* Desktop single 3-metric clinical trust strip */}
+              <ul
+                role="list"
+                aria-label="Nivar clinical guarantees"
+                className="hero-in mt-6 hidden flex-wrap items-center gap-x-5 gap-y-2 border-t border-ink/10 pt-5 text-note font-medium text-ink-2 md:flex"
+                style={delay(260)}
+              >
+                <li className="flex items-center gap-2">
+                  <BadgeCheck aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  Full-time KSNC RNs
+                </li>
+                <li className="flex items-center gap-2">
+                  <Activity aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  Live Smart ECG &amp; Doctor Video
+                </li>
+                <li className="flex items-center gap-2">
+                  <ShieldCheck aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  ₹0 Travel Fee
+                </li>
+              </ul>
             </div>
 
-            {/* Phones fill by column, so the two longer chips share the second row (one two-line row, not two). */}
-            <ul
-              className="hero-in mt-6 grid grid-flow-col grid-cols-2 grid-rows-[auto_auto] gap-x-3 gap-y-3 sm:mt-10 sm:grid-flow-row sm:grid-rows-none sm:gap-x-6 sm:gap-y-3.5 sm:border-t sm:border-ink/10 sm:pt-8"
-              style={delay(300)}
-            >
-              {CHIPS.map(({ key, icon: Icon, text }) => (
-                <li key={key} className="flex items-center gap-2 text-small leading-snug font-medium text-ink-2 sm:gap-3">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-white text-primary shadow-[0_4px_12px_-6px_rgb(1_43_54/0.35)] ring-1 ring-aqua-2 sm:size-9">
-                    <Icon aria-hidden className="size-3.5 sm:size-4" strokeWidth={2.25} />
-                  </span>
-                  <span className="min-w-0 text-pretty">{text}</span>
-                </li>
-              ))}
-            </ul>
+            {/* Right / Visual Column (first on mobile) */}
+            <HeroPhoto />
           </div>
-
-          <HeroPhoto />
-        </div>
+        </QuickBookProvider>
       </Container>
     </section>
   );
 }
 
+/** Subtle one-shot Nivar ECG hairline accent (pauses cleanly under reduced motion & data-motion="paused"). */
+function HeroEcgAccent({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 120 24" fill="none" className={className}>
+      <path
+        d="M1 13h30l6-5 6 5h12l4-10 6 19 5-9h49"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="nv-ecg-hairline"
+      />
+    </svg>
+  );
+}
+
 /**
- * Phones: a 16:10 photo above the copy (its own 3:2 file, so the LCP carries only what shows), with the
- * reading the nurse is taking and the caption on it.
- * From sm: the arch inside slow heartbeat ripples, with two sample cards that float beside it, each tied
- * to what the photo shows: the doctor always, the blood pressure reading where the arch is wide enough
- * (not in the narrow md column). They sit on the lap and the floor, never on a face. The ripples and
- * the float come to rest by themselves after about half a minute (hero.css). All of it is decoration,
- * so it stays out of the accessibility tree.
+ * Single eager LCP nurse-at-home visual:
+ * - Mobile (< 768px): Warm 16:10 daylight frame with compact floating Live Smart ECG & BP (118/76)
+ *   and Nivar Doctor on video proof pills tucked cleanly at the bottom corners.
+ * - Desktop (>= 768px): Restored 4:5 arched portrait inside morning sun glow & 3 finite heartbeat
+ *   ripples, with floating BpCard and StatusCard.
  */
 function HeroPhoto() {
   return (
-    <figure className="@container relative mx-auto w-full max-sm:order-first sm:max-w-[420px] lg:max-w-[480px]">
+    <figure className="@container relative mx-auto w-full max-md:order-first md:max-w-[430px] lg:max-w-[480px]">
       <div className="relative">
-        {/* Morning light behind the photo. Static: it never loops. */}
+        {/* Morning light behind the portrait */}
         <div
           aria-hidden
-          className="absolute -top-16 -right-14 -z-10 size-56 rounded-full bg-[radial-gradient(closest-side,rgb(255_236_204/0.9),rgb(142_211_224/0.35)_55%,transparent)] sm:size-64 lg:-top-20 lg:-right-20 lg:size-80"
+          className="absolute -top-10 -right-8 -z-10 size-44 rounded-full bg-[radial-gradient(closest-side,rgb(255_236_204/0.85),rgb(142_211_224/0.35)_55%,transparent)] md:-top-16 md:-right-14 md:size-64 lg:-top-20 lg:-right-20 lg:size-80"
         />
-        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 hidden items-center justify-center sm:flex">
+        {/* Desktop finite heartbeat ripples behind arch */}
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 hidden items-center justify-center md:flex">
           {RIPPLES.map(({ start, rest }) => (
             <span
               key={start}
@@ -149,46 +218,55 @@ function HeroPhoto() {
           ))}
         </div>
 
-        <div className="nv-hero-photo hero-settle relative aspect-[16/10] max-h-[38svh] w-full overflow-hidden rounded-[1.75rem] bg-aqua shadow-[0_24px_48px_-30px_rgb(1_43_54/0.55)] ring-4 ring-white sm:aspect-[4/5] sm:max-h-none sm:rounded-t-[50cqw] sm:rounded-b-[2.5rem] sm:shadow-[0_48px_90px_-40px_rgb(1_43_54/0.5)] sm:ring-[10px]">
+        <div className="nv-hero-photo hero-settle relative aspect-[16/10] max-h-[34svh] w-full overflow-hidden rounded-[1.5rem] bg-aqua shadow-[0_20px_42px_-26px_rgb(1_43_54/0.48)] ring-4 ring-white md:aspect-[4/5] md:max-h-none md:rounded-t-[50cqw] md:rounded-b-[2.5rem] md:shadow-[0_48px_90px_-40px_rgb(1_43_54/0.5)] md:ring-[10px]">
           <ArtPicture
             alt="A Nivar nurse in teal scrubs kneels beside an older woman on her sofa and fits a blood pressure cuff on her arm"
             sources={HERO_PHONE}
-            fallback={{ src: "/img/nurse-bp-home.jpg", sizes: "(min-width: 1024px) 480px, 420px" }}
+            fallback={{ src: "/img/nurse-bp-home.jpg", sizes: "(min-width: 1024px) 480px, 430px" }}
             eager
-            imgClassName="object-cover object-[50%_40%] sm:object-[50%_30%]"
+            imgClassName="object-cover object-[50%_36%] md:object-[50%_30%]"
           />
-          <div aria-hidden className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-pond/30 to-transparent" />
-        </div>
+          <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-pond/40 via-pond/10 to-transparent" />
 
-        {/* Phones: the reading being taken, low on the left over the nurse's scrubs. Two short lines keep it
-            narrow enough to stay clear of both faces and every hand in the 16:10 frame, down to 320px. */}
-        <div aria-hidden className="hero-pop absolute bottom-3 left-3 z-10 sm:hidden" style={delay(450)}>
-          <div className="rounded-[0.875rem] bg-white/95 py-1.5 pr-3 pl-2 text-ink shadow-[0_10px_24px_-14px_rgb(1_43_54/0.6)]">
-            <span className="flex items-center gap-1.5 text-[0.9375rem] leading-5 font-semibold whitespace-nowrap tabular-nums">
-              <Gauge className="size-4 shrink-0 text-rose" strokeWidth={2.25} />
-              118/76
-            </span>
-            <span className="flex items-center gap-1.5 text-note leading-4 font-semibold text-primary">
-              <span className="flex size-4 shrink-0 items-center justify-center">
-                <span className="size-1.5 rounded-full bg-signal" />
+          {/* Mobile compact floating clinical proof pills (Smart ECG & BP + Nivar Doctor on video) */}
+          <div aria-hidden className="absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-between gap-2 md:hidden">
+            <div className="hero-pop rounded-xl bg-white/95 px-2.5 py-1.5 text-ink shadow-[0_10px_24px_-12px_rgb(1_43_54/0.55)]" style={delay(220)}>
+              <span className="flex items-center gap-1 text-[0.75rem] leading-tight font-semibold whitespace-nowrap tabular-nums">
+                <Activity className="size-3.5 shrink-0 text-primary" strokeWidth={2.25} />
+                ECG &amp; BP 118/76
               </span>
-              Normal
-            </span>
+              <span className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-tight font-semibold text-signal-ink">
+                <span className="size-1.5 rounded-full bg-signal" />
+                Live · Normal
+              </span>
+            </div>
+
+            <div
+              className="hero-pop flex items-center gap-1.5 rounded-xl bg-pond/92 px-2.5 py-1.5 text-white shadow-[0_10px_24px_-12px_rgb(1_43_54/0.6)] ring-1 ring-white/15"
+              style={delay(340)}
+            >
+              <span className="live-dot text-trace" />
+              <span className="leading-tight">
+                <span className="block text-[0.75rem] font-semibold whitespace-nowrap">Nivar doctor</span>
+                <span className="block text-[0.6875rem] whitespace-nowrap text-on-pine-2">On video</span>
+              </span>
+            </div>
           </div>
         </div>
 
+        {/* Desktop floating BpCard & StatusCard */}
         <FloatCard
-          position="top-[54%] -right-[8%] hidden w-[244px] sm:block md:max-lg:hidden lg:-right-[2%] xl:-right-[12%]"
+          position="top-[54%] -right-[8%] hidden w-[244px] lg:block lg:-right-[2%] xl:-right-[10%]"
           className="px-4 py-3"
-          enter={500}
+          enter={450}
           float="7.5s"
           floatDelay="-3s"
         >
           <BpCard />
         </FloatCard>
         <FloatCard
-          position="bottom-[5%] -left-8 hidden sm:block md:-left-4 lg:-left-10"
-          enter={750}
+          position="bottom-[5%] -left-4 hidden md:block lg:-left-10"
+          enter={650}
           float="9s"
           floatDelay="-5s"
         >
@@ -196,19 +274,17 @@ function HeroPhoto() {
         </FloatCard>
       </div>
 
-      <figcaption className="absolute right-3 bottom-3 rounded-full bg-white/85 px-2.5 py-0.5 text-note text-ink-2 sm:static sm:mt-6 sm:rounded-none sm:bg-transparent sm:p-0 sm:text-center">
-        <span className="sm:hidden">
-          Illustrative<span className="sr-only"> photo and reading</span>
-        </span>
-        <span className="max-sm:hidden md:max-lg:hidden">Photo and readings are illustrative.</span>
-        <span className="hidden md:max-lg:inline">Photo is illustrative.</span>
+      <figcaption className="mt-2 text-right text-caption text-ink-3 md:mt-5 md:text-center md:text-note md:text-ink-2">
+        <span className="md:hidden">Photo and sample readings are illustrative.</span>
+        <span className="hidden lg:inline">Photo and readings are illustrative.</span>
+        <span className="hidden md:inline lg:hidden">Photo is illustrative.</span>
       </figcaption>
     </figure>
   );
 }
 
-/* Phones get the 3:2 crop of the same frame, so the LCP carries only what shows. */
-const HERO_PHONE = [{ media: "(width < 40rem)", src: "/img/nurse-bp-home-3x2.jpg", sizes: "calc(100vw - 40px)" }] as const;
+/* Mobile (< 768px) gets the 3:2 landscape crop so LCP carries only what shows. */
+const HERO_PHONE = [{ media: "(width < 48rem)", src: "/img/nurse-bp-home-3x2.jpg", sizes: "calc(100vw - 40px)" }] as const;
 
 /* Three rings, a third of a cycle apart. At rest (after six beats, or with motion off) they are three still circles. */
 const RIPPLES = [
@@ -219,7 +295,6 @@ const RIPPLES = [
 
 const CARD = "rounded-2xl bg-white/95 shadow-[0_20px_40px_-24px_rgb(1_43_54/0.45)] ring-1 ring-ink/5";
 
-/** Placement and entrance on the outside; the slow float on the card itself. */
 function FloatCard({
   position,
   className,
@@ -233,7 +308,7 @@ function FloatCard({
   enter: number;
   float: string;
   floatDelay: string;
-  children: ReactNode;
+  children: React.ReactNode;
 }) {
   return (
     <div aria-hidden className={cn("hero-pop absolute z-10", position)} style={delay(enter)}>
@@ -251,7 +326,7 @@ function StatusCard({ icon: Icon, title, sub, online = false }: { icon: LucideIc
         <Icon className="size-[1.125rem]" strokeWidth={2} />
         {online && (
           <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-white">
-            <span className="size-2.5 rounded-full bg-signal" />
+            <span className="live-dot size-2! text-signal" />
           </span>
         )}
       </span>
@@ -286,12 +361,6 @@ function BpCard() {
   );
 }
 
-/*
- * Where the reading falls, on a systolic scale from 90 to 160 mmHg: normal below 120, elevated 120–129,
- * high from 130 (AHA/ACC 2025). 118 sits at 40%. The bands draw in, then the marker slides to the
- * reading (hero.css), once. The elevated band is the decorative amber: the warning colour is made for
- * text and turns a muddy grey-brown as a light tint.
- */
 function BpScale() {
   return (
     <span className="relative mt-3 block h-3.5">

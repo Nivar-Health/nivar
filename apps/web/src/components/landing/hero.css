@@ -1,32 +1,33 @@
-/* Hero (hero.tsx). Unlayered on purpose: the title size must beat the Tailwind text-h1 token. */
+/* Hero (hero.tsx): Nivar Teal daylight mobile hero + restored editorial desktop hero.
+   Unlayered on purpose: the title clamp must beat the Tailwind text-h1 token. */
 
-/* "A registered nurse," (8.35em) always fits on its own line: the h1 token's clamp, also capped by the
-   copy column (an @container). Literal values, since unused theme variables are not emitted. Phones
-   under 399px get the spec's 36px (from 360px up; narrower phones scale down with the column). */
 .nv-hero-title {
-  font-size: clamp(2.5rem, min(1.45rem + 4.5vw, 11.6cqi), 4.75rem);
+  font-size: clamp(2.125rem, min(1.35rem + 4vw, 11.4cqi), 4.5rem);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.036em;
 }
 @media (width < 399px) {
   .nv-hero-title {
-    font-size: min(2.25rem, 11.6cqi);
+    font-size: min(2rem, 11.4cqi);
   }
 }
 
-/* "See what a nurse can do": a quiet text link with a 44px target and a pressed tint on touch. */
+/* Quiet underlined clinical text link with 44px touch target. */
 .nv-hero-link {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
   min-height: 2.75rem;
-  margin-inline: -0.625rem;
-  padding-inline: 0.625rem;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
   border-radius: 9999px;
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--primary);
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
-  text-underline-offset: 6px;
+  text-underline-offset: 5px;
   text-decoration-color: color-mix(in oklab, var(--primary) 28%, transparent);
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -47,60 +48,39 @@
   transform: scale(0.98);
   transition-duration: 90ms;
 }
-@media (prefers-reduced-motion: reduce) {
-  .nv-hero-link:active {
-    transform: none;
-  }
-}
-html[data-motion="paused"] .nv-hero-link:active {
-  transform: none;
-}
 @media (hover: hover) and (pointer: fine) {
   .nv-hero-link:hover {
     text-decoration-color: currentColor;
   }
   .nv-hero-link:hover svg {
-    transform: translateY(2px);
+    transform: translateX(2px);
   }
 }
 
-/* Short landscape from sm (844×390 and the like): a lower top, title and lede, the phone gaps and a 48px
-   button, and from md a wider copy column (the lede in three lines, a smaller arch), so the whole CTA is
-   in the first screen (A1-20). Unlayered, so it beats the Tailwind sizes and gaps on these elements. */
-@media (width >= 40rem) and (orientation: landscape) and (max-height: 520px) {
+/* Short landscape viewports (844x390 etc.): tighten spacing so CTA stays above the fold. */
+@media (width >= 48rem) and (orientation: landscape) and (max-height: 520px) {
   .nv-hero-pad {
     padding-top: 5.5rem;
   }
+  .nv-hero-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  }
   .nv-hero-title {
     margin-top: 0.75rem;
-    font-size: 2.75rem;
+    font-size: 2.5rem;
   }
   .nv-hero-lede {
-    margin-top: 0.75rem;
-    font-size: 1.0625rem; /* text-body; both keep line-height 1.6 */
-  }
-  .nv-hero-actions {
-    margin-top: 1rem;
-  }
-  .nv-hero-cta {
-    height: 3rem;
+    margin-top: 0.5rem;
+    font-size: 1rem;
   }
 }
-@media (width >= 48rem) and (orientation: landscape) and (max-height: 520px) {
-  .nv-hero-grid {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.6fr);
-  }
-}
-/* Landscape phones under sm (568×320): the photo is a thin band (38svh), so it frames the two faces. */
-@media (width < 40rem) and (orientation: landscape) and (max-height: 520px) {
+@media (width < 48rem) and (orientation: landscape) and (max-height: 520px) {
   .nv-hero-photo img {
-    object-position: 50% 15%;
+    object-position: 50% 18%;
   }
 }
 
-/* Sample cards around the photo (hero.tsx). Each loop carries .motion-loop, so reduced motion and
-   the visitor's own pause stop it on the rest pose written here (globals.css). Transform and
-   opacity only. Neither loop runs for ever: after about half a minute the first screen is still. */
+/* Floating desktop proof cards around the arched portrait: finite 4 cycles, then still. */
 .nv-hero-float {
   animation: nv-hero-float var(--t, 8s) var(--curve-breath) var(--fd, 0s) 4;
 }
@@ -114,8 +94,7 @@ html[data-motion="paused"] .nv-hero-link:active {
   }
 }
 
-/* Heartbeat ripples behind the arch: each ring swells and fades, six times; then it fades in once more
-   at its own size and holds still (the second animation starts as the last beat ends, at opacity 0). */
+/* Heartbeat ripples behind the arched desktop portrait: finite 6 beats, then calm concentric rings. */
 .nv-hero-ripple {
   opacity: 0.32;
   transform: scale(var(--rest, 1.06));
@@ -142,15 +121,11 @@ html[data-motion="paused"] .nv-hero-link:active {
   }
 }
 
-/* The blood pressure scale (BpScale): the bands draw in from the left, then the marker slides to
-   the reading. One-shots after the card's own entrance (--d, from the card wrapper); their base
-   style is the final pose. */
+/* AHA/ACC systolic blood pressure scale one-shot entrance inside desktop BpCard. */
 .nv-hero-bp-bands {
   transform-origin: left center;
   animation: nv-hero-bp-bands 700ms var(--curve-calm) calc(var(--d, 0ms) + 350ms) backwards;
 }
-/* Tailwind's -translate-y-1/2 centres the bar through the separate translate property, so the
-   keyframes only scale. */
 @keyframes nv-hero-bp-bands {
   from {
     transform: scaleX(0);
@@ -164,4 +139,27 @@ html[data-motion="paused"] .nv-hero-link:active {
     opacity: 0;
     transform: translateX(-40%);
   }
+}
+
+/* Reduced motion & manual pause (html[data-motion="paused"]): freeze all hero animations & active scales cleanly. */
+@media (prefers-reduced-motion: reduce) {
+  .nv-hero-link:active,
+  .nv-hero-cta-btn:active,
+  .nv-hero-rx:active {
+    transform: none;
+    scale: none;
+  }
+  .nv-hero-bp-bands,
+  .nv-hero-bp-slide {
+    animation: none;
+  }
+}
+html[data-motion="paused"] .nv-hero-link:active,
+html[data-motion="paused"] .nv-hero-cta-btn:active,
+html[data-motion="paused"] .nv-hero-rx:active {
+  transform: none;
+  scale: none;
+}
+html[data-motion="paused"] :is(.nv-hero-ripple, .nv-hero-float, .nv-hero-bp-bands, .nv-hero-bp-slide) {
+  animation: none !important;
 }

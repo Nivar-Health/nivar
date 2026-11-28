@@ -1,5 +1,15 @@
 // Static seed data: catalog, staff, customers, clinical templates and leads.
-import type { Gender, PrescriptionItem, Role, ServiceCode } from "../../src/lib/types";
+import type {
+  DutyStatus,
+  Gender,
+  LeadStatus,
+  LeadType,
+  PrescriptionItem,
+  PricingMode,
+  Role,
+  ServiceCategory,
+  ServiceCode,
+} from "../../src/lib/types";
 import { AREAS, type AreaName } from "./areas";
 
 export interface SeedService {
@@ -11,18 +21,26 @@ export interface SeedService {
   requiresDevice: "ecg" | "stethoscope" | null;
   icon: string;
   description: string;
+  category: ServiceCategory;
+  pricingMode: PricingMode;
+  requiresRx: boolean;
+  isActive: boolean;
   sortOrder: number;
 }
 
 export const SERVICES: SeedService[] = (
   [
-    { code: "BP", name: "Blood Pressure", shortName: "BP", price: 199, durationMin: 5, requiresDevice: null, icon: "gauge", description: "Digital blood pressure measurement, two readings averaged, by a registered nurse." },
-    { code: "ECG", name: "Smart ECG", shortName: "ECG", price: 799, durationMin: 15, requiresDevice: "ecg", icon: "activity", description: "Resting ECG on a smart device, streamed live to your Nivar doctor for review." },
-    { code: "SUGAR", name: "Blood Sugar", shortName: "Sugar", price: 149, durationMin: 5, requiresDevice: null, icon: "droplet", description: "Glucometer test (fasting, random or post-meal) with instant result." },
-    { code: "HR", name: "Heart Rate", shortName: "HR", price: 99, durationMin: 2, requiresDevice: null, icon: "heart-pulse", description: "Resting heart rate and rhythm check." },
-    { code: "SPO2", name: "Oxygen Saturation", shortName: "SpO2", price: 99, durationMin: 2, requiresDevice: null, icon: "wind", description: "Pulse oximetry to measure blood oxygen levels." },
-    { code: "STETH", name: "Smart Stethoscope", shortName: "Steth", price: 399, durationMin: 10, requiresDevice: "stethoscope", icon: "stethoscope", description: "Heart and lung sounds through a digital stethoscope, heard live by the doctor." },
-    { code: "CONSULT", name: "Doctor Video Consult", shortName: "Consult", price: 499, durationMin: 15, requiresDevice: null, icon: "video", description: "Video consultation with a Nivar doctor, with a written report and prescription." },
+    { code: "BP", name: "Blood Pressure", shortName: "BP", price: 199, durationMin: 5, requiresDevice: null, icon: "gauge", category: "vital" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Digital blood pressure measurement, two readings averaged, by a registered nurse." },
+    { code: "ECG", name: "Smart ECG", shortName: "ECG", price: 799, durationMin: 15, requiresDevice: "ecg" as const, icon: "activity", category: "diagnostic" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Resting ECG on a smart device, streamed live to your Nivar doctor for review." },
+    { code: "SUGAR", name: "Blood Sugar", shortName: "Sugar", price: 149, durationMin: 5, requiresDevice: null, icon: "droplet", category: "vital" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Glucometer test (fasting, random or post-meal) with instant result." },
+    { code: "HR", name: "Heart Rate", shortName: "HR", price: 99, durationMin: 2, requiresDevice: null, icon: "heart-pulse", category: "vital" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Resting heart rate and rhythm check." },
+    { code: "SPO2", name: "Oxygen Saturation", shortName: "SpO2", price: 99, durationMin: 2, requiresDevice: null, icon: "wind", category: "vital" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Pulse oximetry to measure blood oxygen levels." },
+    { code: "STETH", name: "Smart Stethoscope", shortName: "Steth", price: 399, durationMin: 10, requiresDevice: "stethoscope" as const, icon: "stethoscope", category: "diagnostic" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Heart and lung sounds through a digital stethoscope, heard live by the doctor." },
+    { code: "CONSULT", name: "Doctor Video Consult", shortName: "Consult", price: 499, durationMin: 15, requiresDevice: null, icon: "video", category: "consult" as const, pricingMode: "fixed" as const, requiresRx: false, isActive: true, description: "Video consultation with a Nivar doctor, with a written report and prescription." },
+    { code: "INJECTION", name: "Injection / Vaccine at Home", shortName: "Injection", price: 0, durationMin: 15, requiresDevice: null, icon: "syringe", category: "nursing" as const, pricingMode: "quote_required" as const, requiresRx: true, isActive: true, description: "IM, IV, or subcutaneous injection or vaccine administered safely at home by a registered nurse against a valid prescription." },
+    { code: "IV_DRIP", name: "IV Drip & Cannulation", shortName: "IV Drip", price: 0, durationMin: 45, requiresDevice: null, icon: "droplets", category: "nursing" as const, pricingMode: "quote_required" as const, requiresRx: true, isActive: true, description: "IV cannulation, hydration, or prescribed IV infusion supervised at home by a full-time registered nurse." },
+    { code: "WOUND_CARE", name: "Wound Dressing & Suture Care", shortName: "Wound Care", price: 0, durationMin: 30, requiresDevice: null, icon: "bandage", category: "nursing" as const, pricingMode: "quote_required" as const, requiresRx: true, isActive: true, description: "Sterile post-op dressing, suture/staple removal, and wound healing review at home using sealed single-use kits." },
+    { code: "BLOOD_TEST", name: "Blood Sample Collection", shortName: "Blood Test", price: 0, durationMin: 15, requiresDevice: null, icon: "test-tube", category: "lab" as const, pricingMode: "quote_required" as const, requiresRx: true, isActive: true, description: "At-home blood draw by a registered nurse with NABL-accredited lab processing and digital report." },
   ] as const
 ).map((s, i) => ({ ...s, sortOrder: i + 1 }));
 
@@ -54,21 +72,87 @@ export interface SeedStaff {
   qualifications?: string;
   yearsExperience?: number;
   registrationNo?: string;
+  councilName?: string;
+  hprId?: string;
+  dutyStatus?: DutyStatus;
   baseLocation?: { lat: number; lng: number; label: string };
 }
 
-export const ADMIN: SeedStaff & { role: Role } = { name: "Aditi Sharma", email: "admin@nivar.health", role: "admin", phone: "9000000001", gender: "female" };
+export const ADMIN: SeedStaff & { role: Role } = {
+  name: "Aditi Sharma",
+  email: "admin@nivar.health",
+  role: "admin",
+  phone: "9000000001",
+  gender: "female",
+  dutyStatus: "available",
+};
 
 export const DOCTORS: SeedStaff[] = [
-  { name: "Dr. Ananya Rao", email: "ananya@nivar.health", phone: "9000000011", gender: "female", specialization: "Cardiologist", qualifications: "MBBS, MD (Medicine), DM (Cardiology)", yearsExperience: 14, registrationNo: "KMC 58213" },
-  { name: "Dr. Vikram Shetty", email: "vikram@nivar.health", phone: "9000000012", gender: "male", specialization: "General Physician", qualifications: "MBBS, MD (General Medicine)", yearsExperience: 9, registrationNo: "KMC 71946" },
+  {
+    name: "Dr. Ananya Rao",
+    email: "ananya@nivar.health",
+    phone: "9000000011",
+    gender: "female",
+    specialization: "Cardiologist",
+    qualifications: "MBBS, MD (Medicine), DM (Cardiology)",
+    yearsExperience: 14,
+    registrationNo: "KMC-84921",
+    councilName: "Karnataka Medical Council",
+    dutyStatus: "available",
+  },
+  {
+    // TWEAK #4: MBBS-only doctor with valid RMP Reg # & Council (never require MD/MS).
+    name: "Dr. Vikram Shetty",
+    email: "vikram@nivar.health",
+    phone: "9000000012",
+    gender: "male",
+    specialization: "General Physician",
+    qualifications: "MBBS",
+    yearsExperience: 9,
+    registrationNo: "KMC-91402",
+    councilName: "Karnataka Medical Council",
+    dutyStatus: "available",
+  },
 ];
 
 const hub = (area: AreaName, label: string) => ({ lat: AREAS[area].lat, lng: AREAS[area].lng, label });
 export const NURSES: SeedStaff[] = [
-  { name: "Priya Nair", email: "priya@nivar.health", phone: "9000000021", gender: "female", qualifications: "B.Sc Nursing, BLS certified", yearsExperience: 7, baseLocation: { lat: 12.9634, lng: 77.6375, label: "Nivar Hub, Indiranagar" } },
-  { name: "Kavya Reddy", email: "kavya@nivar.health", phone: "9000000022", gender: "female", qualifications: "GNM, BLS certified", yearsExperience: 5, baseLocation: hub("HSR Layout", "Nivar Hub, HSR Layout") },
-  { name: "Meera Joseph", email: "meera@nivar.health", phone: "9000000023", gender: "female", qualifications: "B.Sc Nursing, ACLS certified", yearsExperience: 9, baseLocation: hub("Koramangala", "Nivar Hub, Koramangala") },
+  {
+    name: "Priya Nair",
+    email: "priya@nivar.health",
+    phone: "9000000021",
+    gender: "female",
+    qualifications: "B.Sc Nursing, BLS certified",
+    yearsExperience: 7,
+    registrationNo: "KSNC-44218",
+    councilName: "Karnataka State Nursing Council",
+    dutyStatus: "available",
+    baseLocation: { lat: 12.9634, lng: 77.6375, label: "Nivar Hub, Indiranagar" },
+  },
+  {
+    name: "Kavya Reddy",
+    email: "kavya@nivar.health",
+    phone: "9000000022",
+    gender: "female",
+    qualifications: "GNM, BLS certified",
+    yearsExperience: 5,
+    registrationNo: "KSNC-51904",
+    councilName: "Karnataka State Nursing Council",
+    dutyStatus: "available",
+    baseLocation: hub("HSR Layout", "Nivar Hub, HSR Layout"),
+  },
+  {
+    name: "Meera Joseph",
+    email: "meera@nivar.health",
+    phone: "9000000023",
+    gender: "female",
+    qualifications: "B.Sc Nursing, ACLS certified",
+    yearsExperience: 9,
+    registrationNo: "KSNC-38712",
+    councilName: "Karnataka State Nursing Council",
+    dutyStatus: "available",
+    baseLocation: hub("Koramangala", "Nivar Hub, Koramangala"),
+  },
 ];
 
 export interface SeedAddress {
@@ -105,18 +189,18 @@ export const RAHUL: SeedCustomer = {
   gender: "male",
   dob: "1984-06-14",
   addresses: [
-    // On 100 Feet Road, Indiranagar (HAL 2nd Stage)
-    { label: "Home", line1: "Flat 402, Sai Sannidhi Apartments, 100 Feet Road, HAL 2nd Stage", area: "Indiranagar", city: "Bangalore", pincode: "560038", lat: 12.9784, lng: 77.6408 },
+    // Primary HSR Layout Sector 2 address so demo checkout passes HSR zone check out of the box
+    { label: "Home", line1: "Flat 402, Sai Sannidhi Apartments, 27th Main, Sector 2", area: "HSR Layout", city: "Bangalore", pincode: "560102", lat: 12.9121, lng: 77.6446 },
   ],
 };
 
 export const CUSTOMERS: SeedCustomer[] = [
-  { name: "Sneha Iyer", phone: "9845012345", gender: "female", dob: "1990-02-11", addresses: [addr("Home", "#14, 5th Cross, 6th Block", "Koramangala", 0.002, -0.004)] },
+  { name: "Sneha Iyer", phone: "9845012345", gender: "female", dob: "1990-02-11", addresses: [addr("Home", "#14, 5th Cross, 1st Block", "Koramangala", -0.008, 0.008)] },
   { name: "Arjun Kapoor", phone: "9900123456", gender: "male", dob: "1979-09-23", addresses: [addr("Home", "Villa 23, Prestige Ozone, Whitefield Main Road", "Whitefield", 0.004, 0.003)] },
   { name: "Lakshmi Narayanan", phone: "9886054321", gender: "female", dob: "1958-12-02", addresses: [addr("Home", "#212, 11th Main, 4th Block", "Jayanagar", -0.001, 0.002), addr("Son's place", "#45, 24th Main, 2nd Phase", "JP Nagar", 0.003, -0.002)] },
   { name: "Farhan Sheikh", phone: "9741298765", gender: "male", dob: "1987-04-30", addresses: [addr("Home", "#8, 27th Main, Sector 2", "HSR Layout", 0.003, -0.002), addr("Office", "3rd Floor, Embassy Tech Square", "Bellandur", 0.002, 0.004)] },
   { name: "Deepa Menon", phone: "9632587410", gender: "female", dob: "1965-07-19", addresses: [addr("Home", "#33, 15th Cross, Sampige Road", "Malleshwaram", -0.002, 0.001)] },
-  { name: "Rohan Gupta", phone: "9535678901", gender: "male", dob: "1993-11-05", addresses: [addr("Home", "B-1104, Purva Fountain Square, Marathahalli-Sarjapur Road", "Bellandur", -0.003, 0.002), addr("Parents' home", "#19, 16th Main, 2nd Stage", "BTM Layout", 0.001, 0.002), addr("Studio", "#7, Kodigehalli Main Road", "Hebbal", -0.004, 0.003)] },
+  { name: "Rohan Gupta", phone: "9535678901", gender: "male", dob: "1993-11-05", addresses: [addr("Home", "B-1104, Purva Fountain Square, Iblur Gate", "Bellandur", -0.003, 0.002), addr("Parents' home", "#19, 16th Main, BTM 2nd Stage", "BTM Layout", 0.001, 0.002), addr("Studio", "#7, Kodigehalli Main Road", "Hebbal", -0.004, 0.003)] },
 ];
 
 export const SYMPTOM_NOTES: string[] = [
@@ -215,10 +299,24 @@ export const RATING_COMMENTS: Record<number, string[]> = {
   3: ["Okay experience, had to wait for the doctor to join."],
 };
 
-export const LEADS = [
-  { name: "Karthik Subramanian", phone: "9845098450", city: "Bangalore", message: "Need monthly BP and sugar checks for my father in Basavanagudi." },
-  { name: "Nisha Agarwal", phone: "9811122233", city: "Bangalore", message: "Do you offer corporate health camps for 40 employees?" },
-  { name: "Suresh Pillai", phone: "9447012345", city: "Kochi", message: "When are you launching in Kochi?" },
-  { name: "Ayesha Khan", phone: "9886677889", city: "Bangalore", message: "" },
-  { name: "Manoj Hegde", phone: "9620011223", city: "Mysuru", message: "Interested in elderly care subscription." },
+export interface SeedLead {
+  name: string;
+  phone: string;
+  city: string;
+  message: string;
+  status: LeadStatus;
+  leadType: LeadType;
+  area?: string;
+  pincode?: string;
+  serviceCategory?: string;
+  whoFor?: string;
+  preferredLanguage?: string;
+}
+
+export const LEADS: SeedLead[] = [
+  { name: "Karthik Subramanian", phone: "9845098450", city: "Bengaluru", area: "HSR Layout Sector 2", pincode: "560102", status: "new", leadType: "callback", serviceCategory: "check-ups", whoFor: "A parent", preferredLanguage: "English", message: "Need monthly BP and sugar checks for my father in HSR Layout." },
+  { name: "Nisha Agarwal", phone: "9811122233", city: "Bengaluru", area: "Bellandur Gate", pincode: "560103", status: "new", leadType: "rx_quote", serviceCategory: "INJECTION", whoFor: "Myself", preferredLanguage: "Hindi", message: "Need vitamin B12 injection course at home — have prescription." },
+  { name: "Suresh Pillai", phone: "9447012345", city: "Kochi", status: "outside_area", leadType: "waitlist", message: "When are you launching in Kochi?" },
+  { name: "Ayesha Khan", phone: "9886677889", city: "Bengaluru", area: "HSR Sector 6", pincode: "560102", status: "contacted", leadType: "callback", preferredLanguage: "Kannada", message: "" },
+  { name: "Manoj Hegde", phone: "9620011223", city: "Bengaluru", area: "Indiranagar", pincode: "560038", status: "outside_area", leadType: "waitlist", message: "Interested in elderly care visits once you expand to Indiranagar." },
 ];

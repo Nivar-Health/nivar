@@ -16,75 +16,50 @@ const COLUMNS: readonly { id: Col; name: string }[] = [
 
 const SAY: Record<MarkKind, string> = { yes: "Yes.", partly: "Partly.", no: "No." };
 
-/** One line under the phone switch, per comparator. Each only sums up rows of the table below it. */
+/** Short 1-sentence mobile verdicts under the comparator switch. */
 const VERDICT: Record<Exclude<Col, "nivar">, string> = {
-  opd: "A hospital can do everything, in person. Nivar saves you the trip and the queue for care that can be done at home.",
-  compounder: "Both come to you. With Nivar the nurse is registered, a doctor is involved and you get a written record.",
+  opd: "Skip travel and queues for routine care — go to a hospital for emergencies or scans.",
+  compounder: "With Nivar, you get a full-time KSNC nurse, live doctor video, and a signed report.",
 };
 
-/** [Nivar at home, Hospital OPD, Local compounder] for each row (mobile spec U5): typical experiences, kept
- * honest and short, so every cell reads at 15px in three lines or fewer on a phone. */
+/** 5 high-signal rows comparing Nivar at home vs Hospital OPD vs Local compounder. */
 const ROWS: readonly { label: string; cells: readonly [Cell, Cell, Cell] }[] = [
   {
-    label: "At home, at a set time",
+    label: "Home slot vs queue",
     cells: [
-      { mark: "yes", text: `Booked slot, ${SITE.hours.short}` },
-      { mark: "no", text: "You travel and queue" },
-      { mark: "partly", text: "When they're free" },
+      { mark: "yes", text: `Booked slot, ${SITE.hours.range}` },
+      { mark: "no", text: "Travel & wait" },
+      { mark: "partly", text: "When free" },
     ],
   },
   {
-    label: "A registered nurse",
+    label: "Full-time KSNC RN",
     cells: [
-      { mark: "yes", text: "Registered in Karnataka" },
+      { mark: "yes", text: "Employed & trained" },
       { mark: "yes", text: "Hospital nurses" },
       { mark: "partly", text: "Varies" },
     ],
   },
   {
-    label: "A doctor involved",
+    label: "Live ECG + doctor video",
     cells: [
-      { mark: "yes", text: "Every visit, video if needed" },
-      { mark: "yes", text: "In person" },
+      { mark: "yes", text: "Smart ECG + KMC doctor" },
+      { mark: "yes", text: "Separate counters" },
       { mark: "no", text: "Not usually" },
     ],
   },
   {
-    label: "BP, sugar and ECG",
+    label: "Upfront price, ₹0 travel",
     cells: [
-      { mark: "yes", text: "At home, smart ECG" },
-      { mark: "yes", text: "Often separate counters" },
-      { mark: "no", text: "Not usually" },
+      { mark: "yes", text: "Confirmed upfront + report" },
+      { mark: "partly", text: "Tests billed extra" },
+      { mark: "partly", text: "Spot pricing" },
     ],
   },
   {
-    label: "Sealed, single-use kit",
+    label: "Emergencies & scans",
     cells: [
-      { mark: "yes", text: "Every visit" },
-      { mark: "yes", text: "Hospital standard" },
-      { mark: "partly", text: "Varies" },
-    ],
-  },
-  {
-    label: "Price told upfront",
-    cells: [
-      { mark: "yes", text: "Before we confirm" },
-      { mark: "partly", text: "Fee fixed, tests extra" },
-      { mark: "partly", text: "Agreed on the spot" },
-    ],
-  },
-  {
-    label: "A record of the visit",
-    cells: [
-      { mark: "yes", text: `Visit report ${SITE.report.channel}` },
-      { mark: "yes", text: "Prescription, lab reports" },
-      { mark: "no", text: "Usually none" },
-    ],
-  },
-  {
-    label: "Specialists, scans and emergencies",
-    cells: [
-      { mark: "no", text: "Not an emergency service. Call 112 (or 108)" },
+      { mark: "no", text: "Not emergency · Call 112 / 108" },
       { mark: "yes", text: "On site", go: true },
       { mark: "no", text: "No" },
     ],
@@ -92,12 +67,8 @@ const ROWS: readonly { label: string; cells: readonly [Cell, Cell, Cell] }[] = [
 ];
 
 /**
- * "How Nivar compares": one real table (sr-only caption, column and row headers) on a white sheet, with
- * Nivar's column raised on a jade spine. Every cell is a mark plus a short phrase.
- * Below 640px it shows Nivar and one comparator at a time, picked by a radio switch that works through
- * CSS :has() alone, with one line under the switch that sums that comparison up (browsers without :has()
- * get all four columns, scrolling inside the sheet). From 640px all three stand side by side. Below lg the
- * column names stay in view while the rows scroll.
+ * "How Nivar compares": 5 high-signal rows with Nivar's raised jade spine, CSS-only mobile
+ * radio toggle, and honest emergency guidance.
  */
 export function Comparison() {
   return (
@@ -106,10 +77,10 @@ export function Comparison() {
         <SectionTitle
           id="compare-title"
           title="How Nivar compares."
-          lede="A Nivar visit next to the two usual options. We've kept it honest, including where a hospital is the better choice."
+          lede="Honest comparison — including when a hospital is the right choice."
         />
 
-        <div className="nv-cmp mt-7 sm:mt-10 lg:mt-14">
+        <div className="nv-cmp mt-5 sm:mt-10 lg:mt-12">
           <fieldset className="nv-cmp-switch">
             <legend className="nv-cmp-legend">Compare Nivar with</legend>
             <div className="nv-cmp-seg">
@@ -121,7 +92,6 @@ export function Comparison() {
               ))}
             </div>
           </fieldset>
-          {/* Both lines share one cell, so the table never moves when the switch changes. */}
           <div className="nv-cmp-verdict">
             {COLUMNS.slice(1).map((c) => (
               <p key={c.id} data-verdict={c.id}>
@@ -176,18 +146,12 @@ export function Comparison() {
               </div>
             </div>
           </div>
-
-          <p className="mt-3 text-[0.875rem] leading-[1.45] text-balance text-ink-2 lg:mt-7">
-            Typical experiences, not a rating of any hospital or person.
-          </p>
         </div>
       </Container>
     </Section>
   );
 }
 
-/** ● yes (a check on a filled disc), ◐ partly (a half-filled ring), ○ no (a ring with a dash). Decorative:
- * each cell's sr-only "Yes." / "Partly." / "No." says it. */
 function Mark({ kind }: { kind: MarkKind }) {
   return (
     <span aria-hidden className="nv-cmp-mark" data-mark={kind}>

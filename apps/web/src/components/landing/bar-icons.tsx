@@ -1,10 +1,9 @@
 import type { JSX, ReactNode } from "react";
 
 /* The phone bar's glyphs (bottom-bar.tsx): a line icon, and for the current tab a filled one stacked
-   over it. Path data copied from lucide v1.55.0 (ISC licence, lucide-react/dist/esm/icons): briefcase-medical,
-   clipboard-list, user-round and menu. The filled variants are drawn from the same paths. */
+   over it. Path data derived from lucide icons: house, briefcase-medical, clipboard-list, user-round, and menu. */
 
-export type GlyphKind = "services" | "check-ups" | "nurse" | "menu";
+export type GlyphKind = "home" | "services" | "check-ups" | "nurse" | "menu";
 
 const SVG = {
   viewBox: "0 0 24 24",
@@ -15,11 +14,15 @@ const SVG = {
   strokeLinejoin: "round",
 } as const;
 
-const MENU = <path d="M4 5h16M4 12h16M4 19h16" />;
+const MENU = <path d="M4 6h16M4 12h16M4 18h16" />;
 
-/* Each icon's stroked paths are joined into one path element: the same data, drawn the same way
-   (every subpath keeps its own round caps). */
 const LINE: Readonly<Record<GlyphKind, ReactNode>> = {
+  home: (
+    <>
+      <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+      <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </>
+  ),
   services: (
     <>
       <path d="M12 11v4M14 13h-4M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M18 6v14M6 6v14" />
@@ -43,6 +46,15 @@ const LINE: Readonly<Record<GlyphKind, ReactNode>> = {
 
 /** The current tab's look. Each covers its line glyph completely, so only it needs to fade. */
 const FILL: Readonly<Partial<Record<GlyphKind, ReactNode>>> = {
+  home: (
+    <>
+      <path
+        d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+        fill="currentColor"
+      />
+      <path d="M10 21v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6" fill="#fff" stroke="#fff" strokeWidth={1.5} />
+    </>
+  ),
   services: (
     <>
       <path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" strokeWidth={2} />

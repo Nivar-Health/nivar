@@ -1,18 +1,51 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { format, parseISO } from "date-fns";
-import { CalendarDays, ChevronLeft, ChevronRight, ClipboardList, X, Zap } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Plus,
+  ShieldAlert,
+  UserPlus,
+  X,
+  Zap,
+} from "lucide-react";
+import { addDays, calendarDateToISO, isoToCalendarDate, todayIST } from "@/components/ops/ist-utils";
+import {
+  FollowUpBadge,
+  PaymentBadge,
+  RedFlagBadge,
+  ReportStatusBadge,
+} from "@/components/ops/ops-badges";
+import { ElapsedSlaTimer, SlaCountdown, useTicker } from "@/components/ops/sla-timer";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EXPRESS_SLOT, STATUS_META, dayLabel, formatINR, formatPhone, slotLabel, todayISO } from "@/lib/format";
-import { BOOKING_STATUSES, populated, type Booking, type BookingStatus } from "@/lib/types";
+import { qs } from "@/lib/api";
+import { EXPRESS_SLOT, STATUS_META, dayLabel, formatINR, formatPhone, slotLabel } from "@/lib/format";
+import {
+  BOOKING_STATUSES,
+  populated,
+  type Booking,
+  type BookingStatus,
+  type ServiceZone,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   BookingCode,
@@ -25,12 +58,15 @@ import {
   bookedByLabel,
   customerOf,
 } from "./admin-ui";
+import { AssignDialog } from "./assign-dialog";
+import { NewBookingDialog } from "./new-booking-dialog";
 import { LIVE_STATUSES } from "./ops-panels";
-import { useAdminBookings } from "./use-admin-data";
+import { useAdminBookingsPage, useAdminResource, useStaff } from "./use-admin-data";
 
 const PAGE_SIZE = 25;
 
 type StatusFilter = "all" | "live" | "open" | BookingStatus;
+type SeverityFilter = "all" | "critical" | "warning";
 
 const VIEWS: { value: StatusFilter; label: string }[] = [
   { value: "all", label: "All bookings" },
@@ -38,16 +74,8 @@ const VIEWS: { value: StatusFilter; label: string }[] = [
   { value: "live", label: "Live now" },
 ];
 
-function matchesStatus(b: Booking, f: StatusFilter) {
-  if (f === "all") return true;
-  if (f === "live") return LIVE_STATUSES.includes(b.status);
-  if (f === "open") return b.status !== "completed" && b.status !== "cancelled";
-  return b.status === f;
-}
-
-function statusFilterLabel(f: StatusFilter) {
-  return VIEWS.find((v) => v.value === f)?.label ?? STATUS_META[f as BookingStatus]?.staffLabel ?? "All bookings";
-}
+const OPEN_STATUS_PARAM = "pending_payment,confirmed,assigned,en_route,arrived,testing,consult,reporting";
+const LIVE_STATUS_PARAM = LIVE_STATUSES.join(",");
 
 function parseStatus(v: string | null): StatusFilter {
   if (!v) return "all";
@@ -55,21 +83,29 @@ function parseStatus(v: string | null): StatusFilter {
   return (BOOKING_STATUSES as readonly string[]).includes(v) ? (v as BookingStatus) : "all";
 }
 
-function sortBookings(list: Booking[]) {
-  // Latest day first; within a day, in visit order.
-  return list
-    .slice()
-    .sort(
-      (a, b) =>
-        b.scheduledDate.localeCompare(a.scheduledDate) ||
-        (a.slot === EXPRESS_SLOT ? -1 : b.slot === EXPRESS_SLOT ? 1 : a.slot.localeCompare(b.slot)) ||
-        a.code.localeCompare(b.code),
-    );
+function parseSeverity(v: string | null): SeverityFilter {
+  if (v === "critical" || v === "warning") return v;
+  return "all";
+}
+
+function statusFilterLabel(f: StatusFilter) {
+  return VIEWS.find((v) => v.value === f)?.label ?? STATUS_META[f as BookingStatus]?.staffLabel ?? "All bookings";
+}
+
+function sinceStatus(b: Booking): string | undefined {
+  for (let i = (b.timeline?.length ?? 0) - 1; i >= 0; i--) {
+    if (b.timeline[i].status === b.status) return b.timeline[i].at;
+  }
+  return b.updatedAt;
+}
+
+function canQuickAssign(status: BookingStatus): boolean {
+  return status === "confirmed" || status === "assigned" || status === "en_route";
 }
 
 function StaffMini({ name, role }: { name?: string; role: "N" | "D" }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] leading-5">
+    <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-5">
       <span
         className={cn(
           "grid size-4 shrink-0 place-items-center rounded text-[9px] font-semibold",
@@ -79,57 +115,107 @@ function StaffMini({ name, role }: { name?: string; role: "N" | "D" }) {
       >
         {role}
       </span>
-      {name ? (
-        <span className="truncate">{name}</span>
-      ) : (
-        <span className="text-muted-foreground/80">Unassigned</span>
-      )}
+      {name ? <span className="truncate">{name}</span> : <span className="text-muted-foreground/80">Unassigned</span>}
     </span>
   );
 }
 
-/** Phones and tablets: one link card per booking, with the status a coordinator scans for up top. */
-function BookingCard({ booking: b, flashing }: { booking: Booking; flashing: boolean }) {
+function RowSla({ booking, nowMs }: { booking: Booking; nowMs: number }) {
+  const since = sinceStatus(booking);
+  if (booking.status === "confirmed") {
+    return booking.slaAssignDueAt ? (
+      <SlaCountdown dueAt={booking.slaAssignDueAt} warnRemainingMin={5} label="Assign" nowMs={nowMs} compact />
+    ) : (
+      <ElapsedSlaTimer since={since ?? booking.createdAt} warnMin={7} breachMin={10} prefix="Wait" nowMs={nowMs} compact />
+    );
+  }
+  if (booking.status === "consult") {
+    return <ElapsedSlaTimer since={since} warnMin={3} breachMin={5} prefix="Dr" nowMs={nowMs} compact />;
+  }
+  if (booking.status === "en_route" && booking.slaArrivalDueAt) {
+    return <SlaCountdown dueAt={booking.slaArrivalDueAt} warnRemainingMin={10} label="ETA" nowMs={nowMs} compact />;
+  }
+  if (booking.status === "reporting" && booking.slaReportDueAt) {
+    return <SlaCountdown dueAt={booking.slaReportDueAt} warnRemainingMin={15} label="Rpt" nowMs={nowMs} compact />;
+  }
+  return null;
+}
+
+function BookingCard({
+  booking: b,
+  zoneName,
+  flashing,
+  nowMs,
+  onAssign,
+}: {
+  booking: Booking;
+  zoneName?: string;
+  flashing: boolean;
+  nowMs: number;
+  onAssign: (b: Booking) => void;
+}) {
   const nurse = populated(b.nurse);
   const doctor = populated(b.doctor);
   const team = [nurse?.name, doctor?.name].filter(Boolean).join(" · ");
-  const paid = b.payment?.status;
+  const isCritical = b.highestAlertSeverity === "critical";
+
   return (
-    <li>
-      <Link
-        href={`/admin/bookings/${b.id}`}
-        className={cn(
-          "flex min-h-18 flex-col gap-1 px-4 py-3.5 transition-colors duration-700 outline-none hover:bg-muted/40 focus-visible:bg-muted/40 focus-ring focus-visible:-outline-offset-2",
-          flashing && "bg-muted duration-150",
-        )}
-      >
-        <span className="flex items-center justify-between gap-3">
-          <BookingCode code={b.code} />
-          <StatusBadge status={b.status} size="sm" />
-        </span>
-        <span className="text-[15px] font-semibold">
-          {b.patient.name}
-          <span className="ml-1.5 text-[13px] font-normal text-muted-foreground">
-            {b.patient.age}
-            {b.patient.gender?.[0]?.toUpperCase()}
-          </span>
-        </span>
-        <span className="flex items-center gap-1 text-[13px] text-muted-foreground tabular">
-          {b.slot === EXPRESS_SLOT && <Zap className="size-3 fill-current text-foreground" aria-hidden />}
-          {dayLabel(b.scheduledDate)}, {b.slot === EXPRESS_SLOT ? "Earliest" : slotLabel(b.slot)} · {b.address.area}
-        </span>
-        <span className="flex items-baseline justify-between gap-3 text-[13px]">
-          <span className={cn("min-w-0 truncate", team ? "text-foreground" : "text-saffron")}>
-            {team || "Needs a care team"}
-          </span>
-          <span className="shrink-0 tabular">
-            <span className="font-semibold">{formatINR(b.amount)}</span>
-            <span className={cn("ml-1.5 text-xs", paid === "paid" || paid === "refunded" ? "text-muted-foreground" : "text-saffron")}>
-              {paid === "paid" ? "Paid" : paid === "refunded" ? "Refunded" : "Unpaid"}
+    <li
+      className={cn(
+        "p-4 transition-colors duration-700",
+        flashing && "bg-muted duration-150",
+        isCritical && "border-l-4 border-l-danger bg-danger-bg/45",
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <Link href={`/admin/bookings/${b.id}`} className="min-w-0 flex-1 outline-none focus-visible:underline">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <BookingCode code={b.code} />
+            <StatusBadge status={b.status} size="sm" />
+            <RowSla booking={b} nowMs={nowMs} />
+          </div>
+          <div className="mt-1 text-[15px] font-semibold">
+            {b.patient.name}
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+              {b.patient.age}
+              {b.patient.gender?.[0]?.toUpperCase()}
             </span>
-          </span>
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
+            {b.slot === EXPRESS_SLOT && <Zap className="size-3 fill-current text-foreground" aria-hidden />}
+            <span>
+              {dayLabel(b.scheduledDate)}, {b.slot === EXPRESS_SLOT ? "Express" : slotLabel(b.slot)}
+            </span>
+            <span aria-hidden>·</span>
+            <span>{b.address.area}</span>
+            {zoneName && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="font-medium text-foreground/80">{zoneName}</span>
+              </>
+            )}
+          </div>
+        </Link>
+        {canQuickAssign(b.status) && (
+          <Button size="sm" variant={b.nurse ? "outline" : "default"} className="h-8 shrink-0 px-2.5 text-xs" onClick={() => onAssign(b)}>
+            {b.nurse ? "Reassign" : "Assign"}
+          </Button>
+        )}
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <RedFlagBadge severity={b.highestAlertSeverity} news2Score={b.news2Score} activeAlertsCount={b.activeAlertsCount} compact />
+        <ReportStatusBadge status={b.reportStatus} />
+        <FollowUpBadge needed={b.followUpNeeded} />
+        <PaymentBadge booking={b} compact />
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+        <span className={cn("min-w-0 truncate", team ? "text-foreground" : "font-medium text-warning")}>
+          {team || "Needs care team"}
         </span>
-      </Link>
+        <span className="shrink-0 font-semibold tabular-nums">{formatINR(b.amount)}</span>
+      </div>
     </li>
   );
 }
@@ -138,19 +224,69 @@ export function BookingsList() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const status = parseStatus(params.get("status") ?? params.get("view"));
-  const date = params.get("date") ?? "";
-  const [query, setQuery] = useState(params.get("q") ?? "");
-  const page = Math.max(1, Number(params.get("page")) || 1);
-  const [calendarOpen, setCalendarOpen] = useState(false);
+  const nowMs = useTicker(1_000);
 
-  const { bookings, error, reload, flashing } = useAdminBookings();
+  const status = parseStatus(params.get("status") ?? params.get("view"));
+  const dateFrom = params.get("dateFrom") ?? params.get("date") ?? "";
+  const dateTo = params.get("dateTo") ?? params.get("date") ?? "";
+  const zoneId = params.get("zoneId") ?? "";
+  const nurseId = params.get("nurseId") ?? "";
+  const doctorId = params.get("doctorId") ?? "";
+  const severity = parseSeverity(params.get("severity"));
+  const page = Math.max(1, Number(params.get("page")) || 1);
+
+  const [queryInput, setQueryInput] = useState(params.get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(params.get("q") ?? "");
+  const [fromOpen, setFromOpen] = useState(false);
+  const [toOpen, setToOpen] = useState(false);
+  const [assignBooking, setAssignBooking] = useState<Booking | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(queryInput.trim()), 280);
+    return () => clearTimeout(t);
+  }, [queryInput]);
+
+  const zonesRes = useAdminResource<{ zones: ServiceZone[] }>("/admin/zones");
+  const staffRes = useStaff(null, false);
+  const zones = useMemo(() => zonesRes.data?.zones ?? [], [zonesRes.data]);
+  const zoneById = useMemo(() => new Map(zones.map((z) => [z.id, z])), [zones]);
+  const nurses = useMemo(() => (staffRes.staff ?? []).filter((s) => s.role === "nurse"), [staffRes.staff]);
+  const doctors = useMemo(() => (staffRes.staff ?? []).filter((s) => s.role === "doctor"), [staffRes.staff]);
+
+  const apiStatusParam =
+    status === "all"
+      ? undefined
+      : status === "open"
+        ? OPEN_STATUS_PARAM
+        : status === "live"
+          ? LIVE_STATUS_PARAM
+          : status;
+
+  const queryString = qs({
+    status: apiStatusParam,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    zoneId: zoneId || undefined,
+    nurseId: nurseId || undefined,
+    doctorId: doctorId || undefined,
+    severity: severity === "all" ? undefined : severity,
+    search: debouncedQuery || undefined,
+    page,
+    limit: PAGE_SIZE,
+  });
+
+  const { data, error, loading, reload, flashing } = useAdminBookingsPage(queryString);
+  const rows = data?.bookings ?? [];
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const setParams = (patch: Record<string, string | null>) => {
     const sp = new URLSearchParams(params.toString());
     sp.delete("view");
+    sp.delete("date");
     for (const [k, v] of Object.entries(patch)) {
-      if (v === null || v === "" || (k === "status" && v === "all")) sp.delete(k);
+      if (!v || v === "all") sp.delete(k);
       else sp.set(k, v);
     }
     if (!("page" in patch)) sp.delete("page");
@@ -158,81 +294,66 @@ export function BookingsList() {
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { all: 0, live: 0, open: 0 };
-    for (const b of bookings ?? []) {
-      if (date && b.scheduledDate !== date) continue;
-      c.all++;
-      c[b.status] = (c[b.status] ?? 0) + 1;
-      if (matchesStatus(b, "live")) c.live++;
-      if (matchesStatus(b, "open")) c.open++;
-    }
-    return c;
-  }, [bookings, date]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const qDigits = q.replace(/\D/g, "");
-    return sortBookings(
-      (bookings ?? []).filter((b) => {
-        if (!matchesStatus(b, status)) return false;
-        if (date && b.scheduledDate !== date) return false;
-        if (!q) return true;
-        const c = customerOf(b);
-        const hay = [b.code, b.patient.name, c?.name, b.address.area].join(" ").toLowerCase();
-        if (hay.includes(q)) return true;
-        return qDigits.length >= 3 && (c?.phone ?? "").includes(qDigits);
-      }),
-    );
-  }, [bookings, status, date, query]);
-
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const current = Math.min(page, pages);
-  const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  const hasFilters = status !== "all" || date || query;
+  const today = todayIST();
+  const hasFilters =
+    status !== "all" ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo) ||
+    Boolean(zoneId) ||
+    Boolean(nurseId) ||
+    Boolean(doctorId) ||
+    severity !== "all" ||
+    Boolean(debouncedQuery);
 
   return (
     <>
       <PageHeader
-        title="Bookings"
+        title="Bookings Dispatch"
         description={
-          bookings
-            ? `${counts.all} bookings${date ? ` ${/^(Today|Tomorrow|Yesterday)$/.test(dayLabel(date)) ? dayLabel(date).toLowerCase() : `on ${dayLabel(date)}`}` : ""} · ${counts.confirmed ?? 0} need assignment · ${counts.live} live now`
-            : "Every booking, updated live"
+          data
+            ? `${total} matching booking${total === 1 ? "" : "s"} · Tier-1 safety & SLA view · server-paginated`
+            : "Server-paginated dispatch ledger, updated live"
+        }
+        actions={
+          <Button className="h-9 px-3.5" onClick={() => setNewOpen(true)}>
+            <Plus />
+            New booking
+          </Button>
         }
       />
 
-      <div className="mb-4 flex flex-col gap-2.5 md:flex-row md:items-center">
+      {/* Primary filter row */}
+      <div className="mb-3 flex flex-col gap-2.5 lg:flex-row lg:items-center">
         <SearchInput
-          value={query}
+          value={queryInput}
           onChange={(v) => {
-            setQuery(v);
-            if (current !== 1) setParams({ page: null });
+            setQueryInput(v);
+            if (page !== 1) setParams({ page: null });
           }}
-          placeholder="Search code, name or phone"
-          className="md:w-80"
+          placeholder="Search code, patient, area, or phone"
+          className="lg:w-72"
         />
-        <div className="flex flex-wrap items-center gap-2.5">
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Status filter */}
           <Select value={status} onValueChange={(v) => setParams({ status: (v as string) ?? "all" })}>
-            <SelectTrigger className="h-9 min-w-48 bg-card" aria-label="Filter by status">
+            <SelectTrigger className="h-9 min-w-44 bg-card" aria-label="Filter by status">
               <SelectValue>
                 {(v: StatusFilter) => (
                   <span className="flex items-center gap-2">
-                    {v in STATUS_META && <span className={cn("size-2 rounded-full bg-current", STATUS_META[v as BookingStatus].dotClass)} />}
+                    {v in STATUS_META && (
+                      <span className={cn("size-2 rounded-full bg-current", STATUS_META[v as BookingStatus].dotClass)} />
+                    )}
                     {statusFilterLabel(v)}
                   </span>
                 )}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} className="min-w-56">
+            <SelectContent alignItemWithTrigger={false} className="min-w-52">
               <SelectGroup>
                 {VIEWS.map((v) => (
                   <SelectItem key={v.value} value={v.value}>
-                    <span className="flex w-full items-center gap-2">
-                      <span className="size-2 shrink-0" />
-                      <span className="flex-1">{v.label}</span>
-                      <span className="text-xs text-muted-foreground tabular">{counts[v.value] ?? 0}</span>
-                    </span>
+                    {v.label}
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -241,10 +362,9 @@ export function BookingsList() {
                 <SelectLabel className="pl-1.5">By status</SelectLabel>
                 {BOOKING_STATUSES.map((s) => (
                   <SelectItem key={s} value={s}>
-                    <span className="flex w-full items-center gap-2">
+                    <span className="flex items-center gap-2">
                       <span className={cn("size-2 shrink-0 rounded-full bg-current", STATUS_META[s].dotClass)} />
-                      <span className="flex-1">{STATUS_META[s].staffLabel}</span>
-                      <span className="text-xs text-muted-foreground tabular">{counts[s] ?? 0}</span>
+                      <span>{STATUS_META[s].staffLabel}</span>
                     </span>
                   </SelectItem>
                 ))}
@@ -252,50 +372,186 @@ export function BookingsList() {
             </SelectContent>
           </Select>
 
-          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+          {/* Red-Flag Severity filter */}
+          <Select value={severity} onValueChange={(v) => setParams({ severity: (v as string) ?? "all" })}>
+            <SelectTrigger
+              className={cn(
+                "h-9 min-w-36 bg-card",
+                severity === "critical" && "border-danger text-danger",
+                severity === "warning" && "border-warning text-warning",
+              )}
+              aria-label="Filter by safety alert severity"
+            >
+              <SelectValue>
+                {(v: SeverityFilter) =>
+                  v === "critical" ? "STAT · Red Flags" : v === "warning" ? "Warnings" : "Any alert level"
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Any alert level</SelectItem>
+              <SelectItem value="critical">
+                <span className="flex items-center gap-1.5 font-medium text-danger">
+                  <ShieldAlert className="size-3.5" /> STAT · Critical Red Flags
+                </span>
+              </SelectItem>
+              <SelectItem value="warning">Warning alerts</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {/* Date From */}
+          <Popover open={fromOpen} onOpenChange={setFromOpen}>
             <PopoverTrigger
               render={
-                <Button variant="outline" className={cn("h-9 min-w-40 justify-start bg-card font-normal", !date && "text-muted-foreground")} />
+                <Button
+                  variant="outline"
+                  className={cn("h-9 min-w-32 justify-start bg-card text-xs font-normal", !dateFrom && "text-muted-foreground")}
+                />
               }
             >
-              <CalendarDays className="text-muted-foreground" />
-              {date ? `${dayLabel(date)}${dayLabel(date).includes(",") ? "" : `, ${format(parseISO(date), "d MMM")}`}` : "Any date"}
+              <CalendarDays className="size-3.5 text-muted-foreground" />
+              {dateFrom ? `From ${dayLabel(dateFrom)}` : "From date"}
             </PopoverTrigger>
             <PopoverContent align="start" className="w-auto p-0">
               <Calendar
                 mode="single"
-                selected={date ? parseISO(date) : undefined}
-                defaultMonth={date ? parseISO(date) : new Date()}
+                selected={dateFrom ? isoToCalendarDate(dateFrom) : undefined}
                 onSelect={(d) => {
-                  setParams({ date: d ? format(d, "yyyy-MM-dd") : null });
-                  setCalendarOpen(false);
+                  setParams({ dateFrom: d ? calendarDateToISO(d) : null });
+                  setFromOpen(false);
                 }}
               />
-              <div className="flex gap-2 border-t border-border p-2">
-                <Button size="sm" variant="outline" className="flex-1" onClick={() => { setParams({ date: todayISO() }); setCalendarOpen(false); }}>
-                  Today
+              <div className="flex gap-1.5 border-t border-border p-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="flex-1 text-xs"
+                  onClick={() => {
+                    setParams({ dateFrom: today, dateTo: today });
+                    setFromOpen(false);
+                  }}
+                >
+                  Today only
                 </Button>
-                <Button size="sm" variant="ghost" className="flex-1" onClick={() => { setParams({ date: null }); setCalendarOpen(false); }}>
-                  Any date
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="flex-1 text-xs"
+                  onClick={() => {
+                    setParams({ dateFrom: addDays(today, -6), dateTo: today });
+                    setFromOpen(false);
+                  }}
+                >
+                  Last 7d
                 </Button>
               </div>
             </PopoverContent>
           </Popover>
 
-          {hasFilters && (
-            <Button
-              variant="ghost"
-              className="h-9 text-muted-foreground"
-              onClick={() => {
-                setQuery("");
-                router.replace(pathname, { scroll: false });
-              }}
+          {/* Date To */}
+          <Popover open={toOpen} onOpenChange={setToOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="outline"
+                  className={cn("h-9 min-w-32 justify-start bg-card text-xs font-normal", !dateTo && "text-muted-foreground")}
+                />
+              }
             >
-              <X />
-              Clear
-            </Button>
-          )}
+              <CalendarDays className="size-3.5 text-muted-foreground" />
+              {dateTo ? `To ${dayLabel(dateTo)}` : "To date"}
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-auto p-0">
+              <Calendar
+                mode="single"
+                selected={dateTo ? isoToCalendarDate(dateTo) : undefined}
+                onSelect={(d) => {
+                  setParams({ dateTo: d ? calendarDateToISO(d) : null });
+                  setToOpen(false);
+                }}
+              />
+              <div className="flex gap-1.5 border-t border-border p-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="flex-1 text-xs"
+                  onClick={() => {
+                    setParams({ dateTo: null });
+                    setToOpen(false);
+                  }}
+                >
+                  Clear end date
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
+      </div>
+
+      {/* Secondary facet filters: Zone, Nurse, Doctor */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Select value={zoneId || "all"} onValueChange={(v) => setParams({ zoneId: v === "all" ? null : (v as string) })}>
+          <SelectTrigger className="h-8 min-w-40 bg-card text-xs" aria-label="Filter by service zone">
+            <SelectValue>
+              {(v: string) => (v === "all" ? "All zones" : zoneById.get(v)?.name ?? "Zone")}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All zones</SelectItem>
+            {zones.map((z) => (
+              <SelectItem key={z.id} value={z.id}>
+                {z.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={nurseId || "all"} onValueChange={(v) => setParams({ nurseId: v === "all" ? null : (v as string) })}>
+          <SelectTrigger className="h-8 min-w-40 bg-card text-xs" aria-label="Filter by nurse">
+            <SelectValue>
+              {(v: string) => (v === "all" ? "All nurses" : nurses.find((n) => n.id === v)?.name ?? "Nurse")}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All nurses</SelectItem>
+            {nurses.map((n) => (
+              <SelectItem key={n.id} value={n.id}>
+                {n.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={doctorId || "all"} onValueChange={(v) => setParams({ doctorId: v === "all" ? null : (v as string) })}>
+          <SelectTrigger className="h-8 min-w-40 bg-card text-xs" aria-label="Filter by doctor">
+            <SelectValue>
+              {(v: string) => (v === "all" ? "All doctors" : doctors.find((d) => d.id === v)?.name ?? "Doctor")}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All doctors</SelectItem>
+            {doctors.map((d) => (
+              <SelectItem key={d.id} value={d.id}>
+                {d.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {hasFilters && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 text-xs text-muted-foreground"
+            onClick={() => {
+              setQueryInput("");
+              setDebouncedQuery("");
+              router.replace(pathname, { scroll: false });
+            }}
+          >
+            <X /> Clear all
+          </Button>
+        )}
       </div>
 
       {error && (
@@ -305,32 +561,42 @@ export function BookingsList() {
       )}
 
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-soft">
-        {!bookings ? (
+        {loading && !data ? (
           <TableSkeleton rows={10} cols={7} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<ClipboardList />}
             title={hasFilters ? "No bookings match these filters" : "No bookings yet"}
-            body={hasFilters ? "Try another status or date, or clear the search." : "New bookings appear here the moment they are paid."}
+            body={hasFilters ? "Try clearing one of the filters or date bounds." : "New bookings appear here instantly."}
             className="py-16"
           />
         ) : (
           <>
+            {/* Mobile / tablet list */}
             <ul className="divide-y divide-border/70 lg:hidden">
               {rows.map((b) => (
-                <BookingCard key={b.id} booking={b} flashing={flashing.has(b.id)} />
+                <BookingCard
+                  key={b.id}
+                  booking={b}
+                  zoneName={b.zoneId ? zoneById.get(b.zoneId)?.name : undefined}
+                  flashing={flashing.has(b.id)}
+                  nowMs={nowMs}
+                  onAssign={(bk) => setAssignBooking(bk)}
+                />
               ))}
             </ul>
-            <Table className="hidden min-w-[880px] lg:table">
+
+            {/* Desktop high-density table */}
+            <Table className="hidden min-w-[1040px] lg:table">
               <TableHeader className="bg-muted/40 [&_tr]:border-border/70">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="h-10 pl-5 text-xs font-medium text-muted-foreground">Booking</TableHead>
+                  <TableHead className="h-10 pl-5 text-xs font-medium text-muted-foreground">Booking & Zone</TableHead>
                   <TableHead className="text-xs font-medium text-muted-foreground">Patient</TableHead>
-                  <TableHead className="text-xs font-medium text-muted-foreground">Schedule</TableHead>
-                  <TableHead className="text-xs font-medium text-muted-foreground">Tests</TableHead>
-                  <TableHead className="text-right text-xs font-medium text-muted-foreground">Amount</TableHead>
-                  <TableHead className="text-xs font-medium text-muted-foreground">Care team</TableHead>
-                  <TableHead className="pr-5 text-xs font-medium text-muted-foreground">Status</TableHead>
+                  <TableHead className="text-xs font-medium text-muted-foreground">Status & SLA</TableHead>
+                  <TableHead className="text-xs font-medium text-muted-foreground">Safety & Report (Tier-1)</TableHead>
+                  <TableHead className="text-right text-xs font-medium text-muted-foreground">Payment</TableHead>
+                  <TableHead className="text-xs font-medium text-muted-foreground">Care Team</TableHead>
+                  <TableHead className="pr-5 text-right text-xs font-medium text-muted-foreground">Dispatch</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -338,27 +604,38 @@ export function BookingsList() {
                   const by = bookedByLabel(b);
                   const nurse = populated(b.nurse);
                   const doctor = populated(b.doctor);
+                  const zone = b.zoneId ? zoneById.get(b.zoneId) : undefined;
                   const href = `/admin/bookings/${b.id}`;
+                  const isCritical = b.highestAlertSeverity === "critical";
+
                   return (
                     <TableRow
                       key={b.id}
                       onClick={(e) => {
-                        if ((e.target as HTMLElement).closest("a")) return;
+                        if ((e.target as HTMLElement).closest("a,button")) return;
                         if (e.metaKey || e.ctrlKey) window.open(href, "_blank");
                         else router.push(href);
                       }}
                       className={cn(
                         "cursor-pointer border-border/70 transition-colors duration-700",
                         flashing.has(b.id) && "bg-muted duration-150",
+                        isCritical && "bg-danger-bg/40 hover:bg-danger-bg/65",
                       )}
                     >
                       <TableCell className="py-3 pl-5">
                         <Link href={href} className="rounded-sm outline-none hover:underline focus-visible:underline focus-ring">
                           <BookingCode code={b.code} />
                         </Link>
-                        <div className="mt-0.5 text-xs text-muted-foreground">{b.address.area}</div>
+                        <div className="mt-0.5 max-w-44 truncate text-xs text-muted-foreground">
+                          {b.address.area}
+                          {zone ? ` · ${zone.name.split(" (")[0]}` : ""}
+                        </div>
+                        <div className="mt-1">
+                          <ServiceChips codes={b.serviceCodes} max={2} className="flex-nowrap" />
+                        </div>
                       </TableCell>
-                      <TableCell className="max-w-56 py-3">
+
+                      <TableCell className="max-w-48 py-3">
                         <div className="truncate text-[13px] font-medium">
                           {b.patient.name}
                           <span className="ml-1.5 text-xs font-normal text-muted-foreground">
@@ -366,80 +643,128 @@ export function BookingsList() {
                             {b.patient.gender?.[0]?.toUpperCase()}
                           </span>
                         </div>
-                        <div className="truncate text-xs text-muted-foreground">
+                        <div className="truncate text-xs text-muted-foreground tabular-nums">
                           {by ?? formatPhone(customerOf(b)?.phone)}
                         </div>
-                      </TableCell>
-                      <TableCell className="py-3">
-                        <div className={cn("text-[13px]", dayLabel(b.scheduledDate) === "Today" && "font-medium")}>
-                          {dayLabel(b.scheduledDate)}
-                        </div>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground tabular">
+                        <div className="mt-0.5 flex items-center gap-1 text-[11.5px] text-muted-foreground tabular-nums">
                           {b.slot === EXPRESS_SLOT && <Zap className="size-3 fill-current text-foreground" />}
-                          {b.slot === EXPRESS_SLOT ? "Earliest" : slotLabel(b.slot)}
+                          <span>
+                            {dayLabel(b.scheduledDate)}, {b.slot === EXPRESS_SLOT ? "Express" : slotLabel(b.slot)}
+                          </span>
                         </div>
                       </TableCell>
+
                       <TableCell className="py-3">
-                        <ServiceChips codes={b.serviceCodes} max={2} className="flex-nowrap" />
-                      </TableCell>
-                      <TableCell className="py-3 text-right">
-                        <div className="text-[13px] font-semibold tabular">{formatINR(b.amount)}</div>
-                        <div
-                          className={cn(
-                            "text-[11px]",
-                            b.payment?.status === "paid" ? "text-muted-foreground" : b.payment?.status === "refunded" ? "text-muted-foreground" : "text-saffron",
-                          )}
-                        >
-                          {b.payment?.status === "paid" ? "Paid" : b.payment?.status === "refunded" ? "Refunded" : "Unpaid"}
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge status={b.status} size="sm" />
+                          <RowSla booking={b} nowMs={nowMs} />
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-52 py-3">
+
+                      <TableCell className="py-3 whitespace-normal">
+                        <div className="flex max-w-56 flex-wrap items-center gap-1">
+                          <RedFlagBadge
+                            severity={b.highestAlertSeverity}
+                            news2Score={b.news2Score}
+                            activeAlertsCount={b.activeAlertsCount}
+                            compact
+                          />
+                          <ReportStatusBadge status={b.reportStatus} />
+                          <FollowUpBadge needed={b.followUpNeeded} />
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="py-3 text-right">
+                        <div className="text-[13px] font-semibold tabular-nums">{formatINR(b.amount)}</div>
+                        <div className="mt-1 flex justify-end">
+                          <PaymentBadge booking={b} compact />
+                        </div>
+                      </TableCell>
+
+                      <TableCell className="max-w-48 py-3">
                         <StaffMini name={nurse?.name} role="N" />
                         <StaffMini name={doctor?.name} role="D" />
                       </TableCell>
-                      <TableCell className="py-3 pr-5">
-                        <StatusBadge status={b.status} size="sm" />
+
+                      <TableCell className="py-3 pr-5 text-right">
+                        {canQuickAssign(b.status) ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={b.nurse ? "outline" : "default"}
+                            className="h-7 px-2.5 text-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAssignBooking(b);
+                            }}
+                          >
+                            <UserPlus className="size-3" />
+                            {b.nurse ? "Reassign" : "Assign"}
+                          </Button>
+                        ) : (
+                          <Link
+                            href={href}
+                            className="text-xs font-medium text-primary hover:underline"
+                          >
+                            Inspect
+                          </Link>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
                 })}
               </TableBody>
             </Table>
+
+            {/* Pagination Footer */}
+            <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total} bookings
+              </span>
+              {pages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Previous page"
+                    disabled={page <= 1}
+                    onClick={() => setParams({ page: String(page - 1) })}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <span className="px-1.5 font-medium text-foreground tabular-nums">
+                    {page} / {pages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Next page"
+                    disabled={page >= pages}
+                    onClick={() => setParams({ page: String(page + 1) })}
+                  >
+                    <ChevronRight />
+                  </Button>
+                </div>
+              )}
+            </div>
           </>
         )}
-        {bookings && filtered.length > 0 && (
-          <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3 text-xs text-muted-foreground">
-            <span className="tabular">
-              Showing {(current - 1) * PAGE_SIZE + 1}-{Math.min(current * PAGE_SIZE, filtered.length)} of {filtered.length}
-            </span>
-            {pages > 1 && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Previous page"
-                  disabled={current <= 1}
-                  onClick={() => setParams({ page: String(current - 1) })}
-                >
-                  <ChevronLeft />
-                </Button>
-                <span className="px-1.5 font-medium text-foreground tabular">
-                  {current} / {pages}
-                </span>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Next page"
-                  disabled={current >= pages}
-                  onClick={() => setParams({ page: String(current + 1) })}
-                >
-                  <ChevronRight />
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
       </div>
+
+      <AssignDialog
+        booking={assignBooking}
+        open={Boolean(assignBooking)}
+        onOpenChange={(o) => {
+          if (!o) setAssignBooking(null);
+        }}
+        onAssigned={() => reload()}
+      />
+
+      <NewBookingDialog
+        open={newOpen}
+        onOpenChange={setNewOpen}
+        onCreated={() => reload()}
+      />
     </>
   );
 }

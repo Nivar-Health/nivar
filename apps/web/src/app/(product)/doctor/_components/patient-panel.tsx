@@ -1,16 +1,32 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { ChevronRight, ClipboardList, History, MapPin, NotebookPen, Phone, Users } from "lucide-react";
+import {
+  Download,
+  Eye,
+  FileText,
+  Loader2,
+  MapPin,
+  NotebookPen,
+  Phone,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import { fetchAuthenticatedFile, openAuthenticatedFile } from "@/components/doctor/auth-file";
+import { LongitudinalHistory, type PatientHistoryResponse } from "@/components/doctor/longitudinal-history";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/user-menu";
-import { api } from "@/lib/api";
-import { formatDateLong, formatPhone, relative, scheduleLabel } from "@/lib/format";
-import { populated, refId, type Booking } from "@/lib/types";
+import { formatPhone, scheduleLabel } from "@/lib/format";
+import { populated, type Booking } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { FOR_WHOM, SERVICE_LABEL, genderLabel } from "./clinical";
-import { statusAt } from "./hooks";
-import { VitalsList, vitalRows } from "./vitals";
+import { FOR_WHOM, genderLabel, serviceLabel } from "./clinical";
 
 export function Panel({
   title,
@@ -26,9 +42,9 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("rounded-2xl border bg-card p-4 shadow-soft", className)}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-[13px] font-medium text-muted-foreground [&_svg]:size-4">
+    <section className={cn("rounded-2xl border bg-card p-3.5 shadow-soft", className)}>
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground [&_svg]:size-3.5">
           {icon}
           {title}
         </h2>
@@ -43,208 +59,232 @@ function PatientCard({ booking }: { booking: Booking }) {
   const { patient, address } = booking;
   const customer = populated(booking.customer);
   const bookedBySomeoneElse = patient.relation !== "self" && customer && customer.name !== patient.name;
+
   return (
     <section className="overflow-hidden rounded-2xl border bg-card shadow-soft">
-      <div className="flex items-center gap-3.5 p-4">
-        <UserAvatar name={patient.name} size="lg" className="size-12 text-base" />
+      <div className="flex items-center gap-3 p-3.5">
+        <UserAvatar name={patient.name} size="lg" className="size-11 text-sm" />
         <div className="min-w-0">
-          <p className="truncate font-display text-xl leading-tight">{patient.name}</p>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
-            {patient.age} yrs · {genderLabel(patient.gender)}
+          <p className="truncate font-display text-lg leading-tight">{patient.name}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {patient.age} yrs · {genderLabel(patient.gender)} · <span className="font-mono">{booking.code}</span>
           </p>
         </div>
       </div>
-      <dl className="flex flex-col gap-2.5 border-t px-4 py-3.5 text-[13px]">
+
+      <dl className="flex flex-col gap-2 border-t px-3.5 py-3 text-xs">
         {bookedBySomeoneElse && (
-          <div className="flex items-start gap-2.5">
-            <Users className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="flex items-start gap-2">
+            <Users className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <dd>
-              Booked by <span className="font-medium">{customer.name}</span> {FOR_WHOM[patient.relation]}
+              Booked by <span className="font-semibold">{customer.name}</span> {FOR_WHOM[patient.relation]}
             </dd>
           </div>
         )}
         {customer?.phone && (
-          <div className="flex items-start gap-2.5">
-            <Phone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="flex items-start gap-2">
+            <Phone className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <dd>
               <a
                 href={`tel:+91${customer.phone}`}
-                className="font-medium tabular-nums hover:text-primary hover:underline"
+                className="font-semibold tabular-nums hover:text-primary hover:underline"
               >
                 {formatPhone(customer.phone)}
               </a>
             </dd>
           </div>
         )}
-        <div className="flex items-start gap-2.5">
-          <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="flex items-start gap-2">
+          <MapPin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
           <dd className="min-w-0">
-            <span className="font-medium">{address.area}</span>
+            <span className="font-semibold">{address.area}</span>
             <span className="block text-muted-foreground">
               {address.line1}, {address.city} {address.pincode}
             </span>
           </dd>
         </div>
       </dl>
-      <div className="border-t px-4 py-3.5">
-        <p className="mb-2 text-xs font-medium text-muted-foreground">
+
+      <div className="border-t px-3.5 py-3">
+        <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
           {scheduleLabel(booking.scheduledDate, booking.slot)}
         </p>
-        <ul className="flex flex-wrap gap-1.5">
+        <ul className="flex flex-wrap gap-1">
           {booking.serviceCodes.map((code) => (
             <li
               key={code}
-              className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground"
+              className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
             >
-              {SERVICE_LABEL[code]}
+              {serviceLabel(code)}
             </li>
           ))}
         </ul>
       </div>
+
       {booking.notes?.trim() && (
-        <div className="border-t bg-muted/60 px-4 py-3.5">
-          <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <NotebookPen className="size-3.5" /> Symptoms and notes
+        <div className="border-t bg-muted/50 px-3.5 py-3">
+          <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+            <NotebookPen className="size-3" /> Patient symptoms &amp; notes
           </p>
-          <p className="text-[13px] leading-relaxed text-foreground">{booking.notes}</p>
+          <p className="text-xs leading-relaxed text-foreground">{booking.notes}</p>
         </div>
       )}
     </section>
   );
 }
 
-function VitalsPanel({ booking, liveHeartRate }: { booking: Booking; liveHeartRate: number | null }) {
-  const recordedAt = booking.vitals?.recordedAt;
-  const rows = vitalRows(booking.vitals, liveHeartRate);
-  const nothing = rows.every((r) => r.value === null);
+/** Authenticated Prescription Attachment Viewer (`GET /api/files/[id]`). */
+function PrescriptionAttachmentCard({ fileId, code }: { fileId: string; code: string }) {
+  const [busy, setBusy] = useState<"preview" | "download" | null>(null);
+  const [preview, setPreview] = useState<{ url: string; mimeType: string; filename: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (preview?.url) URL.revokeObjectURL(preview.url);
+    };
+  }, [preview]);
+
+  const handlePreview = async () => {
+    setBusy("preview");
+    try {
+      const f = await fetchAuthenticatedFile(fileId, `${code}-prescription`);
+      setPreview({ url: f.url, mimeType: f.mimeType, filename: f.filename });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't load prescription attachment.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDownload = async () => {
+    setBusy("download");
+    try {
+      await openAuthenticatedFile(fileId, "download", `${code}-prescription`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't download prescription attachment.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
-    <Panel
-      title="Vitals"
-      icon={<ClipboardList />}
-      action={
-        <span className="text-[11px] text-muted-foreground">
-          {recordedAt ? `Updated ${relative(recordedAt)}` : nothing ? "Awaiting nurse" : ""}
-        </span>
-      }
-    >
-      <VitalsList rows={rows} />
-      {!booking.vitals?.heartRate && liveHeartRate ? (
-        <p className="mt-2 text-[11px] text-muted-foreground">Heart rate shown live from the Smart ECG.</p>
-      ) : null}
-    </Panel>
+    <>
+      <Panel title="Uploaded Prescription / Order" icon={<FileText />}>
+        <p className="text-xs text-muted-foreground">
+          Patient uploaded a doctor&apos;s prescription or lab order for this visit (audited access).
+        </p>
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void handlePreview()}
+            className="h-8 flex-1 text-xs"
+          >
+            {busy === "preview" ? <Loader2 className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />}
+            Preview Rx
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void handleDownload()}
+            className="h-8 flex-1 text-xs"
+          >
+            {busy === "download" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+            Download
+          </Button>
+        </div>
+      </Panel>
+
+      <Dialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open && preview) {
+            URL.revokeObjectURL(preview.url);
+            setPreview(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg">Uploaded Prescription — {preview?.filename}</DialogTitle>
+            <DialogDescription>Authenticated clinical attachment (DPDP access logged).</DialogDescription>
+          </DialogHeader>
+          {preview && (
+            <div className="max-h-[70vh] overflow-auto rounded-xl border bg-muted/30 p-2">
+              {preview.mimeType.startsWith("image/") ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview.url} alt={preview.filename} className="mx-auto max-h-[65vh] rounded-lg object-contain" />
+              ) : (
+                <iframe src={preview.url} title={preview.filename} className="h-[65vh] w-full rounded-lg bg-white" />
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
 function CareTeam({ booking }: { booking: Booking }) {
   const nurse = populated(booking.nurse);
   const statusText: Record<string, string> = {
-    assigned: "Assigned, not started",
-    en_route: "On the way",
-    arrived: "At the patient's home",
+    assigned: "Assigned",
+    en_route: "En route",
+    arrived: "At bedside",
     testing: "Running tests",
-    consult: "In the consult",
+    consult: "In consult",
     reporting: "Visit complete",
     completed: "Visit complete",
   };
   return (
-    <Panel title="Care team" icon={<Users />}>
+    <Panel title="Bedside RN Care Team" icon={<Users />}>
       {nurse ? (
-        <div className="flex items-center gap-3">
-          <UserAvatar name={nurse.name} />
+        <div className="flex items-center gap-2.5">
+          <UserAvatar name={nurse.name} size="sm" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{nurse.name}</p>
-            <p className="truncate text-xs text-muted-foreground">{nurse.qualifications ?? "Nivar nurse"}</p>
+            <p className="truncate text-xs font-semibold">{nurse.name}</p>
+            <p className="truncate text-[11px] text-muted-foreground">{nurse.qualifications ?? "Nivar RN"}</p>
           </div>
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-            {statusText[booking.status] ?? "Nurse"}
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
+            {statusText[booking.status] ?? "RN"}
           </span>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">A nurse has not been assigned yet.</p>
+        <p className="text-xs text-muted-foreground">No nurse assigned yet.</p>
       )}
       {nurse?.phone && (
         <a
           href={`tel:+91${nurse.phone}`}
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+          className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
         >
-          <Phone className="size-3.5" /> Call {nurse.name.split(" ")[0]} at {formatPhone(nurse.phone)}
+          <Phone className="size-3" /> Call {nurse.name.split(" ")[0]} ({formatPhone(nurse.phone)})
         </a>
       )}
     </Panel>
   );
 }
 
-function HistoryPanel({ booking }: { booking: Booking }) {
-  const customerId = refId(booking.customer);
-  const [history, setHistory] = useState<Booking[] | null>(null);
-
-  useEffect(() => {
-    if (!customerId) return;
-    const controller = new AbortController();
-    api
-      .get<{ bookings: Booking[] }>("/bookings?status=completed", { signal: controller.signal })
-      .then(({ bookings }) => {
-        setHistory(
-          bookings
-            .filter(
-              (b) =>
-                b.id !== booking.id &&
-                refId(b.customer) === customerId &&
-                b.patient.name.toLowerCase() === booking.patient.name.toLowerCase(),
-            )
-            .sort((a, b) => (statusAt(b, "completed") ?? 0) - (statusAt(a, "completed") ?? 0))
-            .slice(0, 4),
-        );
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHistory([]);
-      });
-    return () => controller.abort();
-  }, [customerId, booking.id, booking.patient.name]);
-
+export function PatientColumn({
+  booking,
+  history,
+  historyLoading,
+}: {
+  booking: Booking;
+  history: PatientHistoryResponse | null;
+  historyLoading: boolean;
+}) {
   return (
-    <Panel title="Previous visits" icon={<History />}>
-      {history === null ? (
-        <p className="text-sm text-muted-foreground">Loading history</p>
-      ) : history.length === 0 ? (
-        <p className="text-sm text-muted-foreground">First visit with you on Nivar.</p>
-      ) : (
-        <ul className="-mx-2 flex flex-col">
-          {history.map((h) => {
-            const v = h.vitals;
-            return (
-              <li key={h.id}>
-                <Link
-                  href={`/doctor/consults/${h.id}`}
-                  className="group/h flex items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-muted/70"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium">{h.report?.diagnosis ?? "Health check"}</p>
-                    <p className="truncate text-[11px] text-muted-foreground tabular-nums">
-                      {formatDateLong(h.scheduledDate)}
-                      {v?.bpSystolic ? ` · BP ${v.bpSystolic}/${v.bpDiastolic}` : ""}
-                      {v?.heartRate ? ` · HR ${v.heartRate}` : ""}
-                      {typeof v?.sugar === "number" ? ` · Sugar ${v.sugar}` : ""}
-                    </p>
-                  </div>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/h:translate-x-0.5" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-export function PatientColumn({ booking, liveHeartRate }: { booking: Booking; liveHeartRate: number | null }) {
-  return (
-    <>
+    <div className="flex flex-col gap-3">
       <PatientCard booking={booking} />
-      <VitalsPanel booking={booking} liveHeartRate={liveHeartRate} />
+      {booking.prescriptionFileId && (
+        <PrescriptionAttachmentCard fileId={booking.prescriptionFileId} code={booking.code} />
+      )}
       <CareTeam booking={booking} />
-      <HistoryPanel booking={booking} />
-    </>
+      <LongitudinalHistory booking={booking} history={history} loading={historyLoading} />
+    </div>
   );
 }

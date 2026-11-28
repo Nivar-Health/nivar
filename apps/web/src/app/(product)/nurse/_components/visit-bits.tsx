@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { EXPRESS_SLOT, dayLabel, slotLabel } from "@/lib/format";
 import type { Booking, ServiceCode } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ONGOING, TEST_META, ageGender, nurseTests, slotStart } from "./visit-utils";
+import { ONGOING, TEST_META, ageGender, getTestMeta, nurseTests, slotStart } from "./visit-utils";
 
 export function TestChips({
   codes,
@@ -21,7 +21,7 @@ export function TestChips({
   return (
     <ul className={cn("flex flex-wrap gap-1.5", className)} aria-label="Tests">
       {tests.map((code) => {
-        const meta = TEST_META[code];
+        const meta = getTestMeta(code);
         const Icon = meta.icon;
         return (
           <li
@@ -54,7 +54,7 @@ export function TestChips({
 /** "BP, ECG, Stethoscope + consult" */
 export function testsText(codes: ServiceCode[]): string {
   const tests = nurseTests(codes)
-    .map((c) => TEST_META[c].short)
+    .map((c) => getTestMeta(c).short)
     .join(", ");
   return codes.includes("CONSULT") ? `${tests} + consult` : tests;
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Activity, Droplet, Gauge, HeartPulse, Thermometer, Weight } from "lucide-react";
+import { Activity, AlertTriangle, Droplet, Gauge, HeartPulse, Thermometer, Weight, Wind } from "lucide-react";
+import { evaluateClinicalAlerts } from "@/lib/clinical-alerts";
 import {
   SUGAR_TYPE_LABEL,
   VITAL_INFO,
@@ -16,13 +17,38 @@ import { cn } from "@/lib/utils";
 export interface VitalRow {
   key: string;
   label: string;
+  shortLabel: string;
   value: string | null;
   unit: string;
   range: string;
   /** Extra context shown with the range, e.g. "Fasting". */
   qualifier?: string;
   assessment: VitalAssessment | null;
+  critical?: boolean;
   icon: ReactNode;
+}
+
+function isCriticalVital(key: string, v: Vitals | null | undefined, hr: number | null): boolean {
+  if (!v && hr === null) return false;
+  switch (key) {
+    case "bp":
+      return Boolean(
+        (typeof v?.bpSystolic === "number" && (v.bpSystolic >= 180 || v.bpSystolic <= 90)) ||
+          (typeof v?.bpDiastolic === "number" && v.bpDiastolic >= 120),
+      );
+    case "hr":
+      return typeof hr === "number" && (hr > 130 || hr < 45);
+    case "spo2":
+      return typeof v?.spo2 === "number" && v.spo2 < 92;
+    case "sugar":
+      return typeof v?.sugar === "number" && (v.sugar < 60 || v.sugar > 350);
+    case "temp":
+      return typeof v?.temperatureF === "number" && (v.temperatureF >= 102.4 || v.temperatureF <= 95);
+    case "rr":
+      return typeof v?.respiratoryRate === "number" && (v.respiratoryRate <= 8 || v.respiratoryRate >= 25);
+    default:
+      return false;
+  }
 }
 
 /** Normalised rows for every vital, recorded or not. */
@@ -32,66 +58,118 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       ? vitalAssessment("bp", { systolic: v.bpSystolic, diastolic: v.bpDiastolic })
       : null;
   const hr = v?.heartRate ?? liveHeartRate ?? null;
-  return [
+  const rows: VitalRow[] = [
     {
       key: "bp",
       label: "Blood pressure",
+      shortLabel: "BP",
       value: v?.bpSystolic && v?.bpDiastolic ? `${v.bpSystolic}/${v.bpDiastolic}` : null,
       unit: VITAL_INFO.bp.unit,
       range: "< 120/80",
       assessment: bp,
+      critical: isCriticalVital("bp", v, hr),
       icon: <Gauge />,
     },
     {
       key: "hr",
       label: "Heart rate",
+      shortLabel: "HR",
       value: hr ? String(Math.round(hr)) : null,
       unit: VITAL_INFO.heartRate.unit,
       range: VITAL_INFO.heartRate.normalRange,
       assessment: hr ? vitalAssessment("heartRate", hr) : null,
+      critical: isCriticalVital("hr", v, hr),
       icon: <HeartPulse />,
     },
     {
       key: "spo2",
       label: "SpO2",
+      shortLabel: "SpO2",
       value: v?.spo2 ? String(v.spo2) : null,
       unit: VITAL_INFO.spo2.unit,
       range: VITAL_INFO.spo2.normalRange,
       assessment: v?.spo2 ? vitalAssessment("spo2", v.spo2) : null,
+      critical: isCriticalVital("spo2", v, hr),
       icon: <Activity />,
     },
     {
       key: "sugar",
       label: "Blood sugar",
+      shortLabel: "Sugar",
       qualifier: v?.sugarType ? SUGAR_TYPE_LABEL[v.sugarType] : undefined,
       value: typeof v?.sugar === "number" ? String(v.sugar) : null,
       unit: VITAL_INFO.sugar.unit,
       range: sugarNormalRange(v?.sugarType),
       assessment: typeof v?.sugar === "number" ? vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType }) : null,
+      critical: isCriticalVital("sugar", v, hr),
       icon: <Droplet />,
     },
     {
       key: "temp",
       label: "Temperature",
+      shortLabel: "Temp",
       value: v?.temperatureF ? v.temperatureF.toFixed(1) : null,
       unit: VITAL_INFO.temperature.unit,
       range: VITAL_INFO.temperature.normalRange,
       assessment: v?.temperatureF ? vitalAssessment("temperature", v.temperatureF) : null,
+      critical: isCriticalVital("temp", v, hr),
       icon: <Thermometer />,
     },
-    {
-      key: "weight",
-      label: "Weight",
-      value: v?.weightKg ? String(v.weightKg) : null,
-      unit: "kg",
-      range: "",
-      assessment: null,
-      icon: <Weight />,
-    },
   ];
+
+  if (typeof v?.respiratoryRate === "number") {
+    const rr = v.respiratoryRate;
+    const rrAssessment: VitalAssessment =
+      rr <= 11 ? { level: "low", label: "Low" } : rr >= 21 ? { level: "high", label: "High" } : { level: "normal", label: "Normal" };
+    rows.push({
+      key: "rr",
+      label: "Resp. rate",
+      shortLabel: "RR",
+      value: String(rr),
+      unit: "/min",
+      range: "12-20",
+      assessment: rrAssessment,
+      critical: isCriticalVital("rr", v, hr),
+      icon: <Wind />,
+    });
+  }
+
+  rows.push({
+    key: "weight",
+    label: "Weight",
+    shortLabel: "Wt",
+    value: v?.weightKg ? String(v.weightKg) : null,
+    unit: "kg",
+    range: "",
+    assessment: null,
+    icon: <Weight />,
+  });
+
+  return rows;
 }
 
-export function FlagPill({ assessment, className }: { assessment: VitalAssessment; className?: string }) {
+export function FlagPill({
+  assessment,
+  critical = false,
+  className,
+}: {
+  assessment: VitalAssessment;
+  critical?: boolean;
+  className?: string;
+}) {
+  if (critical) {
+    return (
+      <span
+        className={cn(
+          "inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-full border border-[#DC2626] bg-[#FDE8E8] px-1.5 text-[10px] font-bold tracking-wide text-[#9B1C1C] uppercase whitespace-nowrap",
+          className,
+        )}
+      >
+        <AlertTriangle className="size-2.5" aria-hidden />
+        CRITICAL
+      </span>
+    );
+  }
   return (
     <span
       className={cn(
@@ -124,10 +202,11 @@ function ChangeFlash({ value }: { value: string | null }) {
 }
 
 /**
- * A reading's own colour, matching the pill beside it: amber for Elevated and Low, red for High and
- * Fever, so the same value never reads amber on one screen and red on another.
+ * A reading's own colour, matching the pill beside it: crimson for Critical, amber for Elevated and Low,
+ * red for High and Fever, so the same value never reads ambiguously.
  */
-export function vitalTextClass(a: VitalAssessment | null | undefined): string {
+export function vitalTextClass(a: VitalAssessment | null | undefined, critical = false): string {
+  if (critical) return "text-[#9B1C1C]";
   if (!a || a.level === "normal") return "text-foreground";
   return a.label === "Elevated" || a.level === "low" ? "text-saffron" : "text-danger";
 }
@@ -138,19 +217,24 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
     <dl className="-mx-1 flex flex-col">
       {rows.map((row) => {
         const recorded = row.value !== null;
-        const abnormal = row.assessment && row.assessment.level !== "normal";
+        const abnormal = row.critical || (row.assessment && row.assessment.level !== "normal");
         return (
           <div
             key={row.key}
-            className={cn("relative flex items-center gap-3 rounded-lg px-2 py-2", abnormal && "bg-muted/60")}
+            className={cn(
+              "relative flex items-center gap-3 rounded-lg px-2 py-2",
+              row.critical ? "bg-[#FDE8E8]/80 ring-1 ring-[#DC2626]/40" : abnormal && "bg-muted/60",
+            )}
           >
             <ChangeFlash value={row.value} />
             <span
               className={cn(
                 "grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4",
-                abnormal
-                  ? cn("border border-current/30 bg-card", vitalTextClass(row.assessment))
-                  : "border border-border bg-card text-foreground",
+                row.critical
+                  ? "border border-[#DC2626] bg-white text-[#9B1C1C]"
+                  : abnormal
+                    ? cn("border border-current/30 bg-card", vitalTextClass(row.assessment))
+                    : "border border-border bg-card text-foreground",
               )}
             >
               {row.icon}
@@ -167,7 +251,7 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
                   <span
                     className={cn(
                       "text-[17px] leading-none font-semibold tracking-tight tabular-nums",
-                      vitalTextClass(row.assessment),
+                      vitalTextClass(row.assessment, row.critical),
                     )}
                   >
                     {row.value}
@@ -178,7 +262,7 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
                 <span className="text-[17px] leading-none font-medium text-muted-foreground/50">--</span>
               )}
               {row.assessment ? (
-                <FlagPill assessment={row.assessment} />
+                <FlagPill assessment={row.assessment} critical={row.critical} />
               ) : (
                 <span className="h-[18px] text-[10.5px] leading-[18px] text-muted-foreground">
                   {recorded ? "" : "Pending"}
@@ -189,5 +273,74 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
         );
       })}
     </dl>
+  );
+}
+
+/** High-density horizontal vitals strip for the Center Column of the Consult Cockpit. */
+export function VitalsStrip({
+  vitals,
+  liveHeartRate,
+  className,
+}: {
+  vitals: Vitals | null | undefined;
+  liveHeartRate?: number | null;
+  className?: string;
+}) {
+  const rows = vitalRows(vitals, liveHeartRate).filter((r) => r.key !== "weight");
+  const evalResult = evaluateClinicalAlerts(vitals, liveHeartRate ? { heartRate: liveHeartRate, rhythm: null } : null);
+
+  return (
+    <section
+      aria-label="Live vitals summary"
+      className={cn("rounded-2xl border bg-card p-3 shadow-soft", className)}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-muted-foreground">Bedside Vitals Deck</span>
+        <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+          NEWS2 Score: <strong className={evalResult.news2Score >= 7 ? "text-[#9B1C1C]" : evalResult.news2Score >= 5 ? "text-[#92400E]" : "text-foreground"}>{evalResult.news2Score}</strong>
+        </span>
+      </div>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        {rows.map((r) => {
+          const abnormal = r.critical || (r.assessment && r.assessment.level !== "normal");
+          return (
+            <div
+              key={r.key}
+              className={cn(
+                "relative flex min-w-0 flex-col justify-between rounded-xl border px-2.5 py-2",
+                r.critical
+                  ? "border-2 border-[#DC2626] bg-[#FDE8E8]"
+                  : abnormal
+                    ? "border-[#D97706]/50 bg-[#FEF3C7]/45"
+                    : "border-border bg-background/50",
+              )}
+            >
+              <ChangeFlash value={r.value} />
+              <dt className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+                <span className="truncate">{r.shortLabel}</span>
+                {r.critical ? (
+                  <AlertTriangle className="size-3 shrink-0 text-[#9B1C1C]" aria-label="Critical" />
+                ) : abnormal ? (
+                  <span className={cn("shrink-0 text-[10px] font-semibold", vitalTextClass(r.assessment))}>
+                    {r.assessment?.label}
+                  </span>
+                ) : null}
+              </dt>
+              <dd className="mt-1 flex items-baseline gap-1">
+                <span
+                  className={cn(
+                    "text-base leading-none font-bold tabular-nums",
+                    r.value === null ? "text-muted-foreground/50" : vitalTextClass(r.assessment, r.critical),
+                  )}
+                >
+                  {r.value ?? "--"}
+                </span>
+                {r.value !== null && <span className="text-[10px] text-muted-foreground">{r.unit}</span>}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
   );
 }

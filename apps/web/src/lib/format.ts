@@ -552,6 +552,10 @@ export const TEST_NAME: Record<ServiceCode, string> = {
   SPO2: "Oxygen level (SpO2)",
   STETH: "Heart and lung sounds",
   CONSULT: "Video call with the doctor",
+  INJECTION: "Injection / vaccine at home",
+  IV_DRIP: "IV drip & cannulation",
+  WOUND_CARE: "Wound dressing & suture care",
+  BLOOD_TEST: "Blood sample collection",
 };
 
 /** The plain name of a test; a code this list does not know shows as itself. */

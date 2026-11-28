@@ -1,4 +1,5 @@
 import { Activity, Droplet, Gauge, HeartPulse, LayoutGrid, Stethoscope, Video, Wind, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import type { Service } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "./disclosure";
@@ -28,7 +29,9 @@ const DEFAULT_LOOK = { icon: Activity, tone: "bg-aqua text-primary" };
  * semantics from a table whose display changes.
  */
 export function SingleChecks({ services }: { services: Service[] }) {
-  const checks = services.filter((s) => s.code !== "CONSULT");
+  const checks = services
+    .filter((s) => s.code !== "CONSULT" && s.pricingMode !== "quote_required" && s.price > 0)
+    .sort((a, b) => (a.code === "ECG" ? -1 : b.code === "ECG" ? 1 : 0));
   if (checks.length === 0) return null;
   const n = checks.length;
   const from = Math.min(...checks.map((s) => s.price));
@@ -73,7 +76,14 @@ export function SingleChecks({ services }: { services: Service[] }) {
                       >
                         <look.icon className="size-4" strokeWidth={1.9} />
                       </span>
-                      <span className="sm:pt-1">{checkName(s.code, s.name)}</span>
+                      <span className="sm:pt-1">
+                        <Link
+                          href={`/book?service=${s.code}`}
+                          className="rounded-sm underline decoration-primary/30 underline-offset-2 transition-colors hover:text-primary hover:decoration-primary focus-ring"
+                        >
+                          {checkName(s.code, s.name)}
+                        </Link>
+                      </span>
                     </span>
                   </th>
                   <td role="cell" className="nv-chk-does text-small text-pretty text-ink-2 sm:py-3.5 sm:pt-[1.125rem] sm:pr-3">
@@ -95,9 +105,8 @@ export function SingleChecks({ services }: { services: Service[] }) {
           name="a single check"
           ask="a single check"
           from={from}
-          label="Ask about a single check"
-          need="I'd like to book a single check at home."
-          needLabel="A single check"
+          bookHref="/book"
+          label="Book a single check"
           className="mt-4 max-sm:h-12 max-sm:w-full sm:mt-5"
         />
       </Disclosure>

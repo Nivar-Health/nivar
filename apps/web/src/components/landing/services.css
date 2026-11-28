@@ -96,18 +96,20 @@
     }
   }
 
-  /* ---- Under the nursing services: why there is no price, then the prescription rule.
-     Phones: the price line is plain text; the rule sits in one aqua card, under the "Have a prescription?"
-     row. From 640px the strip by the heading carries that ask, so the card is only its rule: two quiet
-     lines with an icon each, side by side from md ---- */
+  /* ---- Under the nursing services: why there is no price, then the concise prescription rule.
+     Phones: one quiet aqua-tinted info card with icons (the hero above already holds the "Got a
+     prescription?" action card). From 640px two quiet lines side by side. ---- */
   .nv-care-notes {
     display: grid;
-    gap: 14px;
-    margin-top: 18px;
+    gap: 10px;
+    margin-top: 14px;
   }
   .nv-care-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     color: var(--ink-2);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     line-height: 1.45;
     text-wrap: pretty;
   }
@@ -116,17 +118,23 @@
     font-weight: 600;
   }
   .nv-care-note-icon {
-    display: none;
+    display: block;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin-top: 2px;
+    color: var(--jade);
   }
   @media (width < 40rem) {
-    .nv-care-rxcard {
-      padding: 4px 16px 14px;
-      border-radius: 20px;
-      background: var(--aqua);
+    .nv-care-notes {
+      padding: 12px 14px;
+      border: 1px solid color-mix(in oklab, var(--primary) 10%, transparent);
+      border-radius: 18px;
+      background: color-mix(in oklab, var(--aqua) 65%, #ffffff);
     }
     .nv-care-rule {
-      padding-top: 12px;
-      border-top: 1px solid var(--aqua-2);
+      padding-top: 10px;
+      border-top: 1px solid color-mix(in oklab, var(--primary) 10%, transparent);
     }
   }
   @media (width >= 40rem) {
@@ -135,19 +143,14 @@
       margin-top: 20px;
     }
     .nv-care-note {
-      display: flex;
-      align-items: flex-start;
       gap: 12px;
       max-width: 36rem;
+      font-size: 0.9375rem;
       line-height: 1.55;
     }
     .nv-care-note-icon {
-      display: block;
-      flex: none;
       width: 20px;
       height: 20px;
-      margin-top: 2px;
-      color: var(--jade);
     }
   }
   @media (width >= 48rem) {
@@ -157,71 +160,7 @@
     }
   }
 
-  /* ---- Phones: the prescription row, the first row of the aqua card. 56px, the whole row the link ---- */
-  .nv-care-rxrow {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-block-size: 3.5rem;
-    margin-inline: -8px;
-    padding: 10px 8px;
-    border-radius: 12px;
-    color: var(--ink);
-    -webkit-tap-highlight-color: transparent;
-    transition: background-color 180ms var(--curve-standard);
-  }
-  .nv-care-rxrow-icon {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    color: var(--jade);
-  }
-  .nv-care-rxrow-text {
-    flex: 1;
-    min-width: 0;
-  }
-  .nv-care-rxrow-title,
-  .nv-care-rxrow-meta {
-    display: block;
-  }
-  .nv-care-rxrow-title {
-    font-size: 1.0625rem;
-    font-weight: 600;
-    line-height: 1.3;
-    text-wrap: balance;
-  }
-  .nv-care-rxrow-meta {
-    margin-top: 2px;
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 500;
-    line-height: 1.35;
-  }
-  .nv-care-rxrow-chev {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    color: var(--jade);
-  }
-  .nv-care-rxrow > :is(.nv-care-rxrow-icon, .nv-care-rxrow-text) {
-    transform-origin: left center;
-    transition: scale 180ms var(--curve-standard);
-  }
-  .nv-care-rxrow:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  /* Pressed: white, because the row already sits on aqua. */
-  .nv-care-rxrow:active {
-    background-color: rgb(255 255 255 / 0.7);
-    transition-duration: 90ms;
-  }
-  .nv-care-rxrow:active > :is(.nv-care-rxrow-icon, .nv-care-rxrow-text) {
-    scale: 0.98;
-    transition-duration: 90ms;
-  }
-
-  /* ---- The pricing promises, last in the section: a static list on phones, a ruled 2×2 from sm, one row from lg ---- */
+  /* ---- The pricing promises, last in the section: a compact app card on phones, a ruled 2×2 from sm, one row from lg ---- */
   .nv-care-promise {
     display: grid;
     margin: 0;
@@ -230,29 +169,36 @@
   }
   .nv-care-chip {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 10px;
     color: var(--ink);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     font-weight: 500;
-    line-height: 1.4;
+    line-height: 1.35;
     text-wrap: pretty;
   }
   .nv-care-chip-icon {
     display: grid;
     flex: none;
     place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    background: var(--aqua);
     color: var(--jade);
   }
   .nv-care-chip-icon svg {
-    width: 20px;
-    height: 20px;
+    width: 15px;
+    height: 15px;
   }
-  /* Phones: one column, read like a checklist. Two columns left the longest promise on three lines beside
-     one-line neighbours. */
+  /* Phones: one compact rounded trust card, clean 1-column checklist so the longest promise reads comfortably. */
   @media (width < 40rem) {
     .nv-care-promise {
       gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--mist);
     }
   }
   @media (width >= 40rem) {
@@ -383,12 +329,12 @@
     border-radius: 24px;
   }
 
-  /* Phones: photo tiles, two by two (134/154/169/181px at 320/360/390/414). The action line is a stretched
-     link: its ::after covers the tile, so the whole tile is one target, and the photo's alt stays outside it. */
+  /* Phones: elevated minimalist app cards in a 2×3 grid. The action line is a stretched link whose ::after
+     covers the card, so the whole card is one target and the photo's alt stays outside it. */
   @media (width < 40rem) {
     .nv-care-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px 12px;
+      gap: 10px;
     }
     .nv-care-item > .nv-care-card {
       height: 100%;
@@ -396,47 +342,82 @@
     .nv-care-card {
       display: flex;
       flex-direction: column;
-      transition: scale 180ms var(--curve-standard);
+      padding: 6px 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: var(--card);
+      box-shadow: 0 4px 16px -10px rgb(1 43 54 / 0.16);
+      transition:
+        scale 180ms var(--curve-standard),
+        border-color 180ms var(--curve-standard);
+    }
+    .nv-care-card[data-featured] {
+      border-color: color-mix(in oklab, var(--primary) 26%, var(--border));
+      box-shadow: 0 8px 22px -12px rgb(1 76 94 / 0.24);
     }
     .nv-care-media {
-      aspect-ratio: 1;
-      border-radius: 20px;
+      aspect-ratio: 5 / 4;
+      border-radius: 14px;
     }
     .nv-care-photo {
-      object-position: 50% 50%;
+      object-position: var(--nv-care-thumb, 50% 50%);
+    }
+    .nv-care-text {
+      padding: 8px 6px 0;
     }
     .nv-care-name {
-      margin-top: 10px;
-      font-size: 1.0625rem;
-      letter-spacing: -0.01em;
+      margin-top: 0;
+      font-size: 0.9375rem;
+      letter-spacing: -0.012em;
       line-height: 1.25;
     }
     .nv-care-tileline {
-      margin-top: 4px;
+      margin-top: 3px;
       color: var(--ink-2);
-      font-size: 0.9375rem;
-      line-height: 1.4;
+      font-size: 0.8125rem;
+      line-height: 1.35;
       text-wrap: pretty;
     }
     /* The action lines of one row line up, whatever the titles wrap to. */
     .nv-care-act {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
       margin-top: auto;
-      padding-top: 4px;
+      padding: 8px 6px 0;
     }
     .nv-care-act-price {
-      color: var(--ink);
-      font-size: 1.0625rem;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      background: var(--aqua);
+      color: var(--primary);
+      font-size: 0.8125rem;
       font-variant-numeric: tabular-nums;
       font-weight: 600;
       line-height: 1.3;
+    }
+    .nv-care-act-price[data-exact] {
+      background: var(--primary);
+      color: #ffffff;
+    }
+    .nv-care-act-price > span {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: inherit;
+      opacity: 0.82;
     }
     .nv-care-go {
       display: inline-flex;
       align-items: center;
       gap: 2px;
-      min-height: 32px;
+      min-height: 2.75rem;
+      margin-block: -6px -8px;
       color: var(--jade);
-      font-size: 0.9375rem;
+      font-size: 0.8125rem;
       font-weight: 600;
       line-height: 1.3;
       -webkit-tap-highlight-color: transparent;
@@ -448,24 +429,24 @@
     .nv-care-go::after {
       content: "";
       position: absolute;
-      inset: -6px;
+      inset: 0;
       z-index: 1;
-      border-radius: 22px;
+      border-radius: 20px;
     }
     .nv-care-go:focus-visible {
       outline: none;
     }
     .nv-care-go:focus-visible::after {
       outline: 2px solid var(--ring);
-      outline-offset: 0;
+      outline-offset: 2px;
     }
-    /* Pressed: an aqua wash behind the tile, and the tile settles a touch. */
+    /* Pressed: a soft aqua wash inside the card, and the card settles a touch. */
     .nv-care-card::after {
       content: "";
       position: absolute;
-      inset: -6px;
+      inset: 0;
       z-index: -1;
-      border-radius: 22px;
+      border-radius: inherit;
       background: var(--aqua);
       opacity: 0;
       pointer-events: none;
@@ -557,6 +538,9 @@
       background: var(--card);
       box-shadow: 0 18px 40px -32px rgb(1 43 54 / 0.45);
     }
+    .nv-care-card[data-featured] {
+      border-color: color-mix(in oklab, var(--primary) 24%, var(--border));
+    }
     .nv-care-media {
       aspect-ratio: 4 / 3;
       border-radius: 18px;
@@ -567,26 +551,33 @@
     /* Grows, so the buttons of one row of cards line up whatever the lines above them wrap to. */
     .nv-care-text {
       flex: 1 0 auto;
-      padding: 18px 12px 20px;
+      padding: 18px 12px 16px;
     }
+    /* Stack any price cleanly above a full-width button, so every card CTA aligns uniformly across rows. */
     .nv-care-foot {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
       margin: 0 12px;
+    }
+    .nv-care-foot > .nv-care-price {
+      flex: none;
+    }
+    .nv-care-foot > .nv-care-cta {
+      width: 100%;
     }
   }
   @media (width >= 64rem) {
     .nv-care-grid {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 24px;
     }
-    /* The cards share a row here, so their illustrations play left to right (landing.css reads --i). */
-    .nv-care-item:nth-child(4n + 2) {
+    /* Three per row (6 core categories in 2 clean rows), staggered left to right. */
+    .nv-care-item:nth-child(3n + 2) {
       --i: 1;
     }
-    .nv-care-item:nth-child(4n + 3) {
+    .nv-care-item:nth-child(3n + 3) {
       --i: 2;
-    }
-    .nv-care-item:nth-child(4n + 4) {
-      --i: 3;
     }
   }
 
@@ -600,12 +591,6 @@
     box-shadow: 0 0 0 2px var(--jade);
     opacity: 0;
     pointer-events: none;
-  }
-  @media (width < 40rem) {
-    .nv-care-card::before {
-      inset: -6px;
-      border-radius: 22px;
-    }
   }
   .nv-care-card:target::before {
     opacity: 1;
@@ -702,12 +687,16 @@
   }
   @media (width < 48rem) {
     .nv-care-also {
-      border-block: 1px solid var(--border);
+      padding-inline: 14px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: var(--card);
+      box-shadow: 0 4px 16px -10px rgb(1 43 54 / 0.14);
     }
-    /* The action line's 32px box brings the space under it to the 13px above the name. */
+    /* The action line's 44px touch box brings the space under it to the 14px above the name. */
     .nv-care-row {
       isolation: isolate;
-      padding-block: 13px 7px;
+      padding-block: 14px 4px;
     }
     .nv-care-row + .nv-care-row {
       border-top: 1px solid var(--border);
@@ -751,7 +740,7 @@
       display: inline-flex;
       align-items: center;
       gap: 2px;
-      min-height: 32px;
+      min-height: 2.75rem;
       margin-inline-start: 52px;
       color: var(--jade);
       font-size: 0.9375rem;
@@ -774,9 +763,9 @@
     .nv-care-row-go::after {
       content: "";
       position: absolute;
-      inset: 0 -8px;
+      inset: 0 -14px;
       z-index: 1;
-      border-radius: 12px;
+      border-radius: 20px;
     }
     .nv-care-row-go:focus-visible {
       outline: none;
@@ -788,9 +777,9 @@
     .nv-care-row::before {
       content: "";
       position: absolute;
-      inset: 3px -8px;
+      inset: 4px -10px;
       z-index: -1;
-      border-radius: 12px;
+      border-radius: 14px;
       background: var(--aqua);
       opacity: 0;
       pointer-events: none;
@@ -906,8 +895,7 @@
   /* Presses settle only while motion plays: a tint alone under reduced motion or the visitor's pause.
      The :has() rules stand alone, so a browser without :has() keeps the others. */
   @media (prefers-reduced-motion: reduce) {
-    .nv-care-link:active,
-    .nv-care-rxrow:active > :is(.nv-care-rxrow-icon, .nv-care-rxrow-text) {
+    .nv-care-link:active {
       scale: none;
     }
   }
@@ -921,8 +909,7 @@
       scale: none;
     }
   }
-  html[data-motion="paused"] .nv-care-link:active,
-  html[data-motion="paused"] .nv-care-rxrow:active > :is(.nv-care-rxrow-icon, .nv-care-rxrow-text) {
+  html[data-motion="paused"] .nv-care-link:active {
     scale: none;
   }
   html[data-motion="paused"] .nv-care-card:has(.nv-care-go:active) {
@@ -930,43 +917,6 @@
   }
   html[data-motion="paused"] .nv-care-row:has(> .nv-care-row-go:active) > .nv-care-row-main {
     scale: none;
-  }
-
-  /* ---- Care illustrations ---- */
-  .nv-care-glyph {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-  /* 2px on screen at every size, from the 96px thumbnail to the 330px tablet mat. */
-  .nv-care-glyph :is(path, rect, circle, ellipse) {
-    vector-effect: non-scaling-stroke;
-  }
-  .nv-care-glyph :is(.nv-care-vial, .nv-care-vial-h, .nv-care-level, .nv-care-level-h) {
-    transform-box: fill-box;
-    transform-origin: 50% 100%;
-  }
-  .nv-care-glyph :is(.nv-care-fill, .nv-care-fill-h, .nv-care-drop, .nv-care-drop-h) {
-    transform-box: fill-box;
-    transform-origin: 50% 0;
-  }
-  .nv-care-glyph
-    :is(.nv-care-ripple, .nv-care-ripple-h, .nv-care-press, .nv-care-press-h, .nv-care-dressing, .nv-care-dressing-h, .nv-care-pressed) {
-    transform-box: fill-box;
-    transform-origin: 50% 50%;
-  }
-  /* Only visible while they play. */
-  .nv-care-glyph :is(.nv-care-ripple, .nv-care-ripple-h, .nv-care-press, .nv-care-press-h, .nv-care-flow, .nv-care-flow-h) {
-    opacity: 0;
-  }
-  .nv-care-glyph :is(.nv-care-flow, .nv-care-flow-h) {
-    stroke-dasharray: 3 9;
-  }
-  /* The 96px thumbnail drops the hairline details (label lines, finger lines, ridges); the phone tiles keep them. */
-  @media (40rem <= width < 48rem) {
-    .nv-care-glyph .nv-care-fine {
-      display: none;
-    }
   }
 }
 
@@ -977,148 +927,4 @@
   position: static;
   translate: none;
   scale: none;
-}
-
-@keyframes nv-care-target {
-  0%, 40% { opacity: 1; animation-timing-function: var(--curve-calm); }
-  100% { opacity: 0; }
-}
-@keyframes nv-care-y {
-  from { transform: translateY(var(--nv-y, -32px)); }
-  to { transform: none; }
-}
-@keyframes nv-care-sy {
-  from { transform: scaleY(var(--nv-sy, 0)); }
-  to { transform: none; }
-}
-/* The hanging drop lets go, falls into the pool and the next one forms in its place. */
-@keyframes nv-care-drip {
-  0% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(0.3, 0, 0.6, 1); }
-  14% { transform: scale(1.04, 1.12); animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.5); }
-  40% { transform: translateY(14px) scale(0.92, 1.08); opacity: 1; }
-  44% { transform: translateY(15px) scale(0.7, 0.45); opacity: 0; }
-  45% { transform: scale(0); opacity: 0; }
-  56% { transform: scale(0); opacity: 1; animation-timing-function: var(--curve-calm); }
-  100% { transform: none; opacity: 1; }
-}
-@keyframes nv-care-ripple {
-  0% { transform: scale(0.4); opacity: 0; }
-  10% { opacity: 0.85; }
-  100% { transform: scale(1.8); opacity: 0; }
-}
-@keyframes nv-care-flow {
-  0% { stroke-dashoffset: 0; opacity: 0; }
-  18%, 72% { opacity: 0.9; }
-  100% { stroke-dashoffset: -48; opacity: 0; }
-}
-/* The cap lifts a touch and seats itself. */
-@keyframes nv-care-seat {
-  0%, 100% { transform: none; }
-  35% { transform: translateY(var(--nv-y, -6px)); }
-}
-@keyframes nv-care-land {
-  from { transform: translate(-8px, -18px) rotate(-8deg); opacity: 0; }
-  to { transform: none; opacity: 1; }
-}
-@keyframes nv-care-pressed {
-  0%, 100% { transform: none; }
-  38% { transform: scale(0.955, 0.9); }
-}
-@keyframes nv-care-ring {
-  0% { transform: scale(0.86); opacity: 0; }
-  22% { opacity: 0.6; }
-  100% { transform: scale(1.22); opacity: 0; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  /* Once, when the cards scroll in (RevealObserver sets data-nv-revealed on their list), offset by each
-     card's own --i so the scenes play left to right. */
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-plunger {
-    --nv-y: -32px;
-    animation: nv-care-y 1500ms var(--curve-breath) backwards;
-    animation-delay: calc(300ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-fill {
-    --nv-sy: 0.06;
-    animation: nv-care-sy 1500ms var(--curve-breath) backwards;
-    animation-delay: calc(300ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-vial {
-    --nv-sy: 1.48;
-    animation: nv-care-sy 1500ms var(--curve-breath) backwards;
-    animation-delay: calc(300ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-drop {
-    animation: nv-care-drip 2000ms linear backwards;
-    animation-delay: calc(400ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-ripple {
-    animation: nv-care-ripple 700ms var(--curve-calm) backwards;
-    animation-delay: calc(1240ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-flow {
-    animation: nv-care-flow 1600ms linear backwards;
-    animation-delay: calc(1000ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-dressing {
-    animation: nv-care-land 800ms var(--curve-calm) backwards;
-    animation-delay: calc(250ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-pressed {
-    animation: nv-care-pressed 560ms var(--curve-standard) backwards;
-    animation-delay: calc(1000ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-press {
-    animation: nv-care-ring 900ms var(--curve-calm) backwards;
-    animation-delay: calc(1060ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-level {
-    --nv-sy: 0;
-    animation: nv-care-sy 1300ms var(--curve-calm) backwards;
-    animation-delay: calc(250ms + var(--i, 0) * 90ms);
-  }
-  html:not([data-motion="paused"]) [data-nv-revealed] .nv-care-cap {
-    --nv-y: -7px;
-    animation: nv-care-seat 640ms var(--curve-standard) backwards;
-    animation-delay: calc(1250ms + var(--i, 0) * 90ms);
-  }
-}
-
-/* Once more on hover, or when a control inside the card has keyboard focus. Fine pointers only. */
-@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-plunger-h {
-    --nv-y: -12px;
-    animation: nv-care-y 900ms var(--curve-breath);
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-fill-h {
-    --nv-sy: 0.65;
-    animation: nv-care-sy 900ms var(--curve-breath);
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-vial-h {
-    --nv-sy: 1.18;
-    animation: nv-care-sy 900ms var(--curve-breath);
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-drop-h {
-    animation: nv-care-drip 1500ms linear;
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-ripple-h {
-    animation: nv-care-ripple 600ms var(--curve-calm) 620ms backwards;
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-flow-h {
-    animation: nv-care-flow 1200ms linear 300ms backwards;
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-dressing-h {
-    animation: nv-care-pressed 520ms var(--curve-standard);
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-press-h {
-    animation: nv-care-ring 800ms var(--curve-calm) 80ms backwards;
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-level-h {
-    --nv-sy: 0.8;
-    animation: nv-care-sy 900ms var(--curve-calm);
-  }
-  html:not([data-motion="paused"]) .nv-care-card:is(:hover, :has(:focus-visible)) .nv-care-cap-h {
-    --nv-y: -5px;
-    animation: nv-care-seat 560ms var(--curve-standard) 640ms backwards;
-  }
 }

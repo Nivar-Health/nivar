@@ -29,8 +29,8 @@ const VITALS = [
 ] as const;
 
 const SEES = [
-  { icon: Activity, text: "The heart's rhythm, from the smart ECG, as it records." },
-  { icon: Stethoscope, text: "Heart and lung sounds through the digital stethoscope, live." },
+  { icon: Activity, text: "Live Smart ECG rhythm as it records." },
+  { icon: Stethoscope, text: "Live heart & lung sounds via digital stethoscope." },
 ] as const;
 
 /**
@@ -62,11 +62,10 @@ export function LivePanel({ className }: { className?: string }) {
               id="live-title"
               className="max-w-[22ch] text-[1.375rem] leading-[1.18] font-semibold tracking-[-0.02em] text-balance text-foreground sm:text-h3 lg:text-[2rem] lg:leading-[1.12] lg:tracking-[-0.025em]"
             >
-              Readings reach your doctor while you&apos;re still on the sofa.
+              Readings reach your doctor live on the sofa.
             </h3>
-            <p className="mt-3 max-w-[46ch] text-small text-pretty text-foreground-2 lg:mt-5 lg:text-body">
-              The smart ECG and digital stethoscope stream to a Nivar doctor as the nurse records. If something looks
-              or sounds off, the doctor asks for a repeat on the spot.
+            <p className="mt-3 max-w-[44ch] text-small text-pretty text-foreground-2 lg:mt-4 lg:text-body">
+              Smart ECG and digital stethoscope stream live as your nurse records, so the doctor can guide repeats on the spot.
             </p>
           </div>
 
@@ -116,7 +115,7 @@ export function LivePanel({ className }: { className?: string }) {
       </div>
 
       <p className="mt-3 text-small text-pretty text-ink-2">
-        This is a demo. The readings are simulated and the patient is not a real person.
+        Simulated demo readings — not a real patient.
       </p>
     </section>
   );

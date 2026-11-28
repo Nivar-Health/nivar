@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { json } from "@/server/errors";
 import { packageToApi, serviceToApi, type PackageRow, type ServiceRow } from "@/server/mappers";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
-import { packageFields, packagePatch, rethrowDuplicate } from "../_lib";
+import { packageFields, packagePatch, rethrowDuplicate, validateServiceCodesAgainstDb } from "../_lib";
 
 export const GET = withAuth(
   async () => {
@@ -32,8 +33,9 @@ const createSchema = z
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export const POST = withAuth(
-  async (req) => {
+  async (req, { user }) => {
     const body = await parseBody(req, createSchema);
+    const validCodes = await validateServiceCodesAgainstDb(body.serviceCodes);
     const sb = supabaseAdmin();
     let sortOrder = body.sortOrder;
     if (sortOrder === undefined) {
@@ -48,7 +50,7 @@ export const POST = withAuth(
         description: "",
         popular: false,
         is_active: true,
-        ...packagePatch(body),
+        ...packagePatch({ ...body, serviceCodes: validCodes }),
         slug: body.slug || slugify(body.name),
         mrp: body.mrp ?? body.price,
         sort_order: sortOrder,
@@ -56,7 +58,16 @@ export const POST = withAuth(
       .select("*")
       .single();
     if (error) rethrowDuplicate(error, "slug");
-    return json({ package: packageToApi(data as PackageRow) }, 201);
+    const pkg = packageToApi(data as PackageRow);
+    await writeAuditLog({
+      actorId: user.id,
+      actorRole: user.role,
+      action: "PACKAGE_CREATED",
+      resourceType: "package",
+      resourceId: pkg.id,
+      metadata: { slug: pkg.slug, price: pkg.price },
+    });
+    return json({ package: pkg }, 201);
   },
   { roles: ["admin"] },
 );

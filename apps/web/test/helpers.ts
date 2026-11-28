@@ -152,7 +152,12 @@ export async function findAuthUserByEmail(email: string): Promise<{ id: string }
 /** Delete an auth user (and, via cascade or explicitly, its profile and bookings). */
 export async function deleteAuthUser(id: string): Promise<void> {
   const sb = serviceClient();
-  await sb.from("bookings").delete().eq("customer_id", id);
+  const { data: userBookings } = await sb.from("bookings").select("id").eq("customer_id", id);
+  const bookingIds = ((userBookings ?? []) as Array<{ id: string }>).map((b) => b.id);
+  if (bookingIds.length) {
+    await sb.rpc("purge_bookings_for_cleanup", { p_ids: bookingIds });
+  }
+  await sb.from("patients").delete().eq("account_user_id", id);
   await sb.from("profiles").delete().eq("id", id);
   const { error } = await sb.auth.admin.deleteUser(id);
   if (error && !/not found/i.test(error.message)) throw error;
@@ -161,7 +166,7 @@ export async function deleteAuthUser(id: string): Promise<void> {
 export async function deleteBookings(ids: Iterable<string>): Promise<void> {
   const list = [...new Set(ids)];
   if (!list.length) return;
-  const { error } = await serviceClient().from("bookings").delete().in("id", list);
+  const { error } = await serviceClient().rpc("purge_bookings_for_cleanup", { p_ids: list });
   if (error) throw error;
 }
 
@@ -194,12 +199,12 @@ export const sampleBooking = (overrides: Record<string, unknown> = {}) => ({
   patient: { name: "Rahul Mehta", age: 42, gender: "male", relation: "self" },
   address: {
     label: "Home",
-    line1: "Flat 402, 100 Feet Road",
-    area: "Indiranagar",
+    line1: "Flat 402, 27th Main, Sector 2",
+    area: "HSR Layout",
     city: "Bangalore",
-    pincode: "560038",
-    lat: 12.9784,
-    lng: 77.6408,
+    pincode: "560102",
+    lat: 12.9121,
+    lng: 77.6446,
   },
   serviceCodes: [] as string[],
   scheduledDate: daysFromToday(2),

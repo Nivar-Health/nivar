@@ -87,7 +87,7 @@ const SECTION_TONE: Record<SectionTone, string> = {
   aqua: "bg-aqua",
 };
 
-/** Section rhythm: 56px on phones, 80px from sm, 112px from lg. */
+/** Section rhythm: 40px on phones (snappy app rhythm), 80px from sm, 112px from lg. */
 export function Section({
   id,
   tone = "default",
@@ -106,7 +106,7 @@ export function Section({
     <section
       id={id}
       aria-labelledby={titleId}
-      className={cn("scroll-mt-24 py-14 sm:py-20 lg:py-28", SECTION_TONE[tone], className)}
+      className={cn("scroll-mt-24 py-10 sm:py-20 lg:py-28", SECTION_TONE[tone], className)}
     >
       {children}
     </section>
@@ -131,7 +131,7 @@ export function SectionTitle({
       <h2 id={id} className="max-w-[20ch] text-h2 text-balance text-foreground">
         {title}
       </h2>
-      {lede && <p className="mt-5 max-w-[54ch] text-lede text-pretty text-foreground-2">{lede}</p>}
+      {lede && <p className="mt-3 max-w-[54ch] text-lede text-pretty text-foreground-2 sm:mt-5">{lede}</p>}
     </div>
   );
 }

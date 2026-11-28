@@ -1,9 +1,10 @@
 import "server-only";
-import type { Booking, BookingStatus, GeoPoint, Role } from "@/lib/types";
+import type { AlertSeverity, Booking, BookingStatus, GeoPoint, Patient, Role } from "@/lib/types";
 import { STATUS_LABELS, assertTransition, canAccessBooking, customerNotice, defaultNote, idOf, roleLabel, type Via } from "./booking-status";
 import { conflict, forbidden, notFound } from "./errors";
-import { bookingToApi, type BookingRow, type ProfileRow } from "./mappers";
+import { bookingToApi, type BookingRow, type ProfileRow, type ServiceRow } from "./mappers";
 import { emitBookingUpdated, notifyAdmins, notifyUsers } from "./realtime";
+import { countsTowardSlotCapacity } from "./slots";
 import { supabaseAdmin } from "./supabase";
 
 /** Select with customer, nurse and doctor embedded (public profile fields are picked in the mapper). */
@@ -21,7 +22,7 @@ export async function loadBooking(id: string): Promise<Booking> {
   return bookingToApi(data as unknown as BookingRow);
 }
 
-/** Re-read the booking, broadcast it and return the JSON payload. */
+/** Re-read the booking, broadcast lite copy over Realtime and return the full JSON payload. */
 export async function publishBooking(id: string): Promise<Booking> {
   const booking = await loadBooking(id);
   await emitBookingUpdated(booking);
@@ -36,6 +37,13 @@ export type RowPatch = Partial<
     BookingRow,
     | "status"
     | "payment"
+    | "payment_mode"
+    | "payment_expires_at"
+    | "prescription_file_id"
+    | "patient_id"
+    | "zone_id"
+    | "scheduled_date"
+    | "slot"
     | "nurse_id"
     | "doctor_id"
     | "nurse_location"
@@ -45,6 +53,15 @@ export type RowPatch = Partial<
     | "report"
     | "rating"
     | "cancel_reason"
+    | "follow_up_needed"
+    | "highest_alert_severity"
+    | "news2_score"
+    | "telemed_consent"
+    | "version"
+    | "sla_assign_due_at"
+    | "sla_arrival_due_at"
+    | "sla_report_due_at"
+    | "rescheduled_count"
   >
 >;
 
@@ -71,15 +88,32 @@ export async function transition(
   },
 ): Promise<void> {
   assertTransition({ booking, to, user: actor, via });
+  const now = new Date();
   const entry = {
     status: to,
-    at: new Date().toISOString(),
+    at: now.toISOString(),
     by: actor.name || roleLabel(actor.role),
     note: note?.trim() || defaultNote(to, { ...noteContext, actor }),
   };
+
+  // Maintain stage SLA deadlines automatically
+  const slaPatch: RowPatch = {};
+  if (to === "confirmed" && !set.sla_assign_due_at) {
+    slaPatch.sla_assign_due_at = new Date(now.getTime() + 15 * 60_000).toISOString();
+  }
+  if (to === "reporting" && !set.sla_report_due_at) {
+    slaPatch.sla_report_due_at = new Date(now.getTime() + 30 * 60_000).toISOString();
+  }
+
   const { data, error } = await supabaseAdmin()
     .from("bookings")
-    .update({ ...set, status: to, timeline: [...(booking.timeline ?? []), entry] })
+    .update({
+      ...slaPatch,
+      ...set,
+      status: to,
+      version: (booking.version ?? 1) + 1,
+      timeline: [...(booking.timeline ?? []), entry],
+    })
     .eq("id", booking.id)
     .eq("status", booking.status)
     .select("id");
@@ -91,7 +125,7 @@ export async function transition(
 export async function guardedSet(booking: Booking, statuses: BookingStatus[], set: RowPatch, action: string): Promise<Booking> {
   const { data, error } = await supabaseAdmin()
     .from("bookings")
-    .update(set)
+    .update({ ...set, version: (booking.version ?? 1) + 1 })
     .eq("id", booking.id)
     .in("status", statuses)
     .select("id");
@@ -171,9 +205,101 @@ export async function cancelBooking(bookingId: string, actor: Actor, reason?: st
 // Shared helpers for the /api/bookings route handlers
 // ---------------------------------------------------------------------------
 
-export const SERVICE_CODES = ["BP", "ECG", "SUGAR", "HR", "SPO2", "STETH", "CONSULT"] as const;
 export const RELATIONS = ["self", "parent", "spouse", "child", "other"] as const;
 export const PAYMENT_METHODS = ["upi", "card", "netbanking", "cash"] as const;
+export const PAYMENT_MODES = ["prepaid", "pay_at_visit"] as const;
+export const MAX_CONCURRENT_PAY_AT_VISIT = 2;
+export const PREPAID_HOLD_MINUTES = 15;
+
+/** Load active services map dynamically from DB (removes hardcoded 7-item restriction). */
+export async function loadActiveServicesMap(): Promise<Map<string, ServiceRow>> {
+  const { data, error } = await supabaseAdmin()
+    .from("services")
+    .select("*")
+    .eq("is_active", true)
+    .order("sort_order", { ascending: true });
+  if (error) throw error;
+  const map = new Map<string, ServiceRow>();
+  for (const s of (data ?? []) as ServiceRow[]) map.set(s.code, s);
+  return map;
+}
+
+/** Upsert a normalized `public.patients` row for a booking and return its id. */
+export async function upsertPatientForBooking(
+  accountUserId: string,
+  patient: Patient,
+  phone?: string | null,
+): Promise<string> {
+  const sb = supabaseAdmin();
+  const normalizedName = patient.name.trim();
+  const { data: existing, error: selErr } = await sb
+    .from("patients")
+    .select("id")
+    .eq("account_user_id", accountUserId)
+    .eq("relation", patient.relation)
+    .ilike("full_name", normalizedName)
+    .maybeSingle();
+  if (selErr) throw selErr;
+  if (existing?.id) {
+    await sb
+      .from("patients")
+      .update({ age: patient.age, gender: patient.gender, ...(phone ? { phone } : {}) })
+      .eq("id", existing.id);
+    return existing.id as string;
+  }
+
+  const { data: created, error: insErr } = await sb
+    .from("patients")
+    .insert({
+      account_user_id: accountUserId,
+      full_name: normalizedName,
+      age: patient.age,
+      gender: patient.gender,
+      relation: patient.relation,
+      phone: phone ?? null,
+    })
+    .select("id")
+    .single();
+  if (insErr) throw insErr;
+  return created.id as string;
+}
+
+/** Check if a nurse or doctor already has an active visit in the same date + slot (Bug #5 fix). */
+export async function checkStaffSlotConflict(params: {
+  bookingId: string;
+  scheduledDate: string;
+  slot: string;
+  nurseId: string;
+  doctorId: string;
+}): Promise<Array<{ role: "nurse" | "doctor"; staffId: string; bookingId: string; code: string; status: string }>> {
+  const { data, error } = await supabaseAdmin()
+    .from("bookings")
+    .select("id, code, status, nurse_id, doctor_id, payment_expires_at")
+    .eq("scheduled_date", params.scheduledDate)
+    .eq("slot", params.slot)
+    .neq("id", params.bookingId)
+    .in("status", ["assigned", "en_route", "arrived", "testing", "consult", "reporting"]);
+  if (error) throw error;
+
+  const conflicts: Array<{ role: "nurse" | "doctor"; staffId: string; bookingId: string; code: string; status: string }> = [];
+  for (const row of (data ?? []) as Array<{
+    id: string;
+    code: string;
+    status: string;
+    nurse_id: string | null;
+    doctor_id: string | null;
+    payment_expires_at?: string | null;
+  }>) {
+    if (!countsTowardSlotCapacity(row)) continue;
+    if (row.nurse_id === params.nurseId) {
+      conflicts.push({ role: "nurse", staffId: params.nurseId, bookingId: row.id, code: row.code, status: row.status });
+    }
+    if (row.doctor_id === params.doctorId) {
+      conflicts.push({ role: "doctor", staffId: params.doctorId, bookingId: row.id, code: row.code, status: row.status });
+    }
+  }
+  return conflicts;
+}
 
 /** Load a booking and ensure `user` may see it (403 `not_assigned` otherwise). */
 export async function loadForUser(user: Actor, id: string): Promise<Booking> {
@@ -217,24 +343,79 @@ export interface ListFilter {
   customerId?: string;
   nurseId?: string;
   doctorId?: string;
+  zoneId?: string;
   statuses?: BookingStatus[] | null;
   date?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  severity?: AlertSeverity;
+  search?: string;
+  page?: number;
+  limit?: number;
 }
 
-/** List bookings with people populated, sorted by scheduled_date, slot, created_at. Lite payloads by default. */
-export async function findBookings(filter: ListFilter, { lite = true } = {}): Promise<Booking[]> {
-  let q = supabaseAdmin().from("bookings").select(BOOKING_SELECT);
+/** List bookings with people populated + exact server count & pagination (fixes 1,000-row cap). */
+export async function findBookingsPaginated(
+  filter: ListFilter,
+  { lite = true } = {},
+): Promise<{ bookings: Booking[]; total: number; page: number; limit: number }> {
+  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
+  const page = Math.max(filter.page ?? 1, 1);
+  const from = (page - 1) * limit;
+  const to = from + limit - 1;
+
+  let q = supabaseAdmin().from("bookings").select(BOOKING_SELECT, { count: "exact" });
   if (filter.customerId) q = q.eq("customer_id", filter.customerId);
   if (filter.nurseId) q = q.eq("nurse_id", filter.nurseId);
   if (filter.doctorId) q = q.eq("doctor_id", filter.doctorId);
+  if (filter.zoneId) q = q.eq("zone_id", filter.zoneId);
   if (filter.statuses) q = q.in("status", filter.statuses);
   if (filter.date) q = q.eq("scheduled_date", filter.date);
-  const { data, error } = await q
+  if (filter.dateFrom) q = q.gte("scheduled_date", filter.dateFrom);
+  if (filter.dateTo) q = q.lte("scheduled_date", filter.dateTo);
+  if (filter.severity) q = q.eq("highest_alert_severity", filter.severity);
+  if (filter.search) {
+    const term = filter.search.replace(/[,%()]/g, "").trim();
+    if (term) {
+      const orParts = [
+        `code.ilike.%${term}%`,
+        `patient->>name.ilike.%${term}%`,
+        `address->>area.ilike.%${term}%`,
+      ];
+      const digits = term.replace(/\D/g, "");
+      if (digits.length >= 3) {
+        const { data: matchedProfiles } = await supabaseAdmin()
+          .from("profiles")
+          .select("id")
+          .ilike("phone", `%${digits}%`)
+          .limit(50);
+        const custIds = ((matchedProfiles ?? []) as Array<{ id: string }>).map((p) => p.id);
+        if (custIds.length) {
+          orParts.push(`customer_id.in.(${custIds.join(",")})`);
+        }
+      }
+      q = q.or(orParts.join(","));
+    }
+  }
+
+  const { data, count, error } = await q
     .order("scheduled_date", { ascending: true })
     .order("slot", { ascending: true })
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: true })
+    .range(from, to);
   if (error) throw error;
-  return ((data ?? []) as unknown as BookingRow[]).map((row) => bookingToApi(row, { lite }));
+  return {
+    bookings: ((data ?? []) as unknown as BookingRow[]).map((row) => bookingToApi(row, { lite })),
+    total: count ?? 0,
+    page,
+    limit,
+  };
+}
+
+/** Backwards-compatible wrapper returning array of bookings. */
+export async function findBookings(filter: ListFilter, { lite = true } = {}): Promise<Booking[]> {
+  const { bookings } = await findBookingsPaginated({ ...filter, limit: filter.limit ?? 200 }, { lite });
+  return bookings;
 }
 
 // Bangalore neighbourhood centroids (real coordinates), used as a geocode fallback for addresses
@@ -244,7 +425,7 @@ export const BANGALORE_CENTER: GeoPoint = { lat: 12.9716, lng: 77.5946 };
 export const AREAS: Record<string, GeoPoint & { pincode: string }> = {
   Indiranagar: { lat: 12.9719, lng: 77.6412, pincode: "560038" },
   Koramangala: { lat: 12.9352, lng: 77.6245, pincode: "560034" },
-  "HSR Layout": { lat: 12.9116, lng: 77.6474, pincode: "560102" },
+  "HSR Layout": { lat: 12.9121, lng: 77.6446, pincode: "560102" },
   Whitefield: { lat: 12.9698, lng: 77.75, pincode: "560066" },
   Jayanagar: { lat: 12.9308, lng: 77.5838, pincode: "560041" },
   "JP Nagar": { lat: 12.9063, lng: 77.5857, pincode: "560078" },

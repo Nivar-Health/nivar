@@ -67,6 +67,7 @@ export const addressInputSchema = z.object({
   label: trimmed(40).optional().default("Home"),
   line1: trimmed(300).min(1, "Address line is required"),
   area: trimmed(120).optional().default(""),
+  landmark: trimmed(160).optional(),
   city: trimmed(80).optional().default("Bangalore"),
   pincode: z
     .string()

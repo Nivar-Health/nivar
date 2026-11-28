@@ -121,13 +121,16 @@
   /* ---- The sheet, and room for the spine to rise 18px above and below the table ---- */
   .nv-cmp-sheet {
     padding: 0.75rem;
-    border-radius: 2rem;
+    border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+    border-radius: 1.5rem;
     background: #ffffff;
     box-shadow: 0 18px 40px -32px rgb(1 43 54 / 0.45);
   }
   @media (width >= 40rem) {
     .nv-cmp-sheet {
       padding: 1.5rem 2rem;
+      border: 0;
+      border-radius: 2rem;
     }
   }
   .nv-cmp-scroll {
@@ -331,7 +334,7 @@
   }
 
   /* ---- Below lg the column names stay in view while the rows scroll (D15): under the pill from 640px,
-     and near the top on phones mid-page, where the pill hides. Opaque, so the rows pass beneath; Nivar's
+     and flush below the persistent 60px app top bar on phones. Opaque, so the rows pass beneath; Nivar's
      name keeps the spine's jade and rounds its top once it rides above the sheet. Nothing between the
      header and the viewport may scroll or clip: from 640px nothing does, and on phones the :has() path
      keeps overflow visible. ---- */
@@ -360,8 +363,9 @@
     }
   }
   @media (width < 40rem) {
-    html[data-nv-zone="mid"]:not([data-nv-typing]) .nv-cmp-table thead :is(td, th) {
-      top: calc(env(safe-area-inset-top, 0px) + 8px);
+    /* Persistent mobile top app bar is 4rem (64px); + 0.5rem matches the 8px upward shadow band seamlessly. */
+    .nv-cmp-table thead :is(td, th) {
+      top: calc(4.5rem + env(safe-area-inset-top, 0px));
     }
   }
 

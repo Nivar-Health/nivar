@@ -1,13 +1,14 @@
-// Idempotent seed for the Supabase project (migration spec section 6, MVP spec section 8).
+// Idempotent seed for the Supabase project (migration spec section 6, MVP spec section 8 + Platform Upgrade).
 //   pnpm --filter web seed      (reads apps/web/.env.local)
 //
-// Catalogue rows are upserted (services by code, packages by slug with a uuid v5 id), demo users are
-// found by email or phone and reused so their ids never change, and bookings and leads are deleted
-// and regenerated. The generated data is deterministic (seeded PRNG) apart from "now".
+// Catalogue rows and service zones are upserted, demo users are found by email or phone and reused
+// so their ids never change, and bookings, patients, and leads are cleared and regenerated.
 import { pathToFileURL } from "node:url";
 import { createClient, type SupabaseClient, type User as AuthUser } from "@supabase/supabase-js";
 import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
-import type { Address, BookingStatus, Gender, Patient, PaymentMethod, Role, ServiceCode, SugarType } from "../src/lib/types";
+import { isNewSupabaseApiKey } from "../src/lib/supabase-keys";
+import type { Address, BookingStatus, DutyStatus, Gender, Patient, PaymentMethod, Role, ServiceCode, SugarType } from "../src/lib/types";
+import { FALLBACK_SERVICE_ZONES } from "../src/lib/zones";
 import { DEMO_OTP, DEMO_PASSWORD } from "../src/server/demo";
 import { SLOTS, addDays, istDateTime, istParts, slotStartMinutes } from "../src/server/time";
 import {
@@ -35,17 +36,19 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const CHUNK = 20;
 
-/** Fixed namespace for stable ids derived from natural keys (package slugs, seed addresses). */
+/** Fixed namespace for stable ids derived from natural keys (package slugs, seed addresses, zones). */
 const NIVAR_NAMESPACE = "6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03";
 const stableId = (key: string) => uuidv5(key, NIVAR_NAMESPACE);
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const iso = (d: Date) => d.toISOString();
 
-function env(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set. Add it to apps/web/.env.local (see .env.example).`);
-  return v;
+function env(...names: string[]): string {
+  for (const name of names) {
+    const v = process.env[name];
+    if (v) return v;
+  }
+  throw new Error(`${names[0]} is not set. Add it to apps/web/.env.local (see .env.example).`);
 }
 
 // ---------------------------------------------------------------------------
@@ -64,6 +67,10 @@ interface ProfileUpsert {
   qualifications: string | null;
   years_experience: number | null;
   registration_no: string | null;
+  council_name: string | null;
+  hpr_id: string | null;
+  duty_status: DutyStatus;
+  zone_ids: string[];
   base_location: { lat: number; lng: number; label: string } | null;
   is_active: boolean;
   created_at: string;
@@ -113,6 +120,8 @@ interface BookingDoc {
   id: string;
   code?: string;
   customer_id: string;
+  patient_id: string | null;
+  zone_id: string | null;
   patient: Patient;
   address: Address;
   package_id: string | null;
@@ -120,19 +129,25 @@ interface BookingDoc {
   scheduled_date: string;
   slot: string;
   amount: number;
-  payment: { status: "pending" | "paid" | "refunded"; method?: PaymentMethod; txnId?: string; paidAt?: string };
+  payment: { status: "pending" | "paid" | "refunded"; method?: PaymentMethod; mode?: "prepaid" | "pay_at_visit"; txnId?: string; paidAt?: string };
+  payment_mode: "prepaid" | "pay_at_visit";
+  payment_expires_at: string | null;
   status: BookingStatus;
   nurse_id: string | null;
   doctor_id: string | null;
   timeline: TimelineRow[];
   nurse_location: { lat: number; lng: number; updatedAt: string } | null;
   vitals: Vitals | null;
-  ecg: { samples: number[]; sampleRate: number; heartRate: number; rhythm: string; interpretation: string; capturedAt: string } | null;
+  ecg: { samples: number[]; sampleRate: number; heartRate: number; rhythm: string | null; interpretation: string | null; doctorSignedOff?: boolean; capturedAt: string } | null;
   stethoscope: { heartRate: number; findings: string; samples: number[]; capturedAt: string } | null;
-  report: ReportTemplate & { publishedAt: string } | null;
+  report: (ReportTemplate & { publishedAt: string }) | null;
   rating: { score: number; comment: string; ratedAt: string } | null;
   notes: string;
   cancel_reason: string | null;
+  follow_up_needed: boolean;
+  highest_alert_severity: "none" | "warning" | "critical";
+  news2_score: number | null;
+  telemed_consent: { granted: boolean; consentedBy: "patient" | "guardian_proxy"; language: string; method: "rn_assisted_verbal"; capturedAt: string } | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -171,10 +186,6 @@ async function findAuthUser(sb: SupabaseClient, match: { email?: string; phone?:
   }
 }
 
-/**
- * Resolve the auth user id for a demo account: the existing profile (by email or phone), else an
- * existing auth user, else a freshly created one. Ids therefore survive reseeds.
- */
 async function ensureAuthUser(
   sb: SupabaseClient,
   profilesByEmail: Map<string, string>,
@@ -192,7 +203,6 @@ async function ensureAuthUser(
   const { data, error } = await sb.auth.admin.createUser(attrs);
   if (!error && data.user) return data.user.id;
 
-  // The auth user exists without a profile (or with one under another key): reuse it.
   const found = await findAuthUser(sb, { email, phone: spec.phone ? `91${spec.phone}` : undefined });
   if (found) return found.id;
   return fail(`auth.admin.createUser ${email ?? spec.phone}`, error ?? new Error("no user returned"));
@@ -203,11 +213,52 @@ async function ensureAuthUser(
 // ---------------------------------------------------------------------------
 export async function runSeed({ log = console.log, now = new Date() }: { log?: (line: string) => void; now?: Date } = {}) {
   const url = env("NEXT_PUBLIC_SUPABASE_URL");
-  const sb = createClient(url, env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false, autoRefreshToken: false } });
+  const secretKey = env("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY");
+  const sb = createClient(url, secretKey, {
+    accessToken: async () => (isNewSupabaseApiKey(secretKey) ? "" : secretKey),
+  });
+  const sbAuth = createClient(url, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
 
   const rng = createRng(20261012);
   const { date: today, minutes: nowMin } = istParts(now);
   const tomorrow = addDays(today, 1);
+
+  // ---------- service zones ----------
+  const zoneIdBySlug = new Map<string, string>();
+  {
+    const { data: existingZones, error: loadZoneErr } = await sb.from("service_zones").select("id, slug");
+    if (loadZoneErr) fail("select service_zones", loadZoneErr);
+    for (const z of (existingZones ?? []) as { id: string; slug: string }[]) zoneIdBySlug.set(z.slug, z.id);
+    for (const z of FALLBACK_SERVICE_ZONES) {
+      const id = zoneIdBySlug.get(z.slug) ?? stableId(`zone:${z.slug}`);
+      const { error } = await sb.from("service_zones").upsert(
+        {
+          id,
+          slug: z.slug,
+          name: z.name,
+          city: z.city,
+          pincodes: z.pincodes,
+          match_mode: z.matchMode,
+          approved_localities: z.approvedLocalities,
+          center_lat: z.centerLat,
+          center_lng: z.centerLng,
+          radius_km: z.radiusKm,
+          is_active: z.isActive,
+          express_enabled: z.expressEnabled,
+          sort_order: z.sortOrder,
+        },
+        { onConflict: "slug" },
+      );
+      if (error) fail(`upsert service_zone ${z.slug}`, error);
+      zoneIdBySlug.set(z.slug, id);
+    }
+  }
+  const activeZoneIds = FALLBACK_SERVICE_ZONES.filter((z) => z.isActive)
+    .map((z) => zoneIdBySlug.get(z.slug))
+    .filter((id): id is string => Boolean(id));
+  const hsrZoneId = zoneIdBySlug.get("hsr-layout-core") ?? null;
 
   // ---------- catalog ----------
   {
@@ -220,12 +271,16 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       duration_min: s.durationMin,
       requires_device: s.requiresDevice,
       icon: s.icon,
+      category: s.category,
+      pricing_mode: s.pricingMode,
+      requires_rx: s.requiresRx,
+      is_active: s.isActive,
       sort_order: s.sortOrder,
     }));
     const { error } = await sb.from("services").upsert(rows, { onConflict: "code" });
     if (error) fail("upsert services", error);
   }
-  const priceOf = Object.fromEntries(SERVICES.map((s) => [s.code, s.price])) as Record<ServiceCode, number>;
+  const priceOf = Object.fromEntries(SERVICES.map((s) => [s.code, s.price])) as Record<string, number>;
 
   const packages: SeededPackage[] = [];
   {
@@ -233,7 +288,6 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
     if (error) fail("select packages", error);
     const idBySlug = new Map((existing ?? []).map((p: { id: string; slug: string }) => [p.slug, p.id]));
     for (const p of PACKAGES) {
-      // Id derives from the slug so a booking wizard opened before the seed keeps working.
       const id = idBySlug.get(p.slug) ?? stableId(`package:${p.slug}`);
       const row = {
         id,
@@ -269,7 +323,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   const staffCreated = iso(new Date(now.getTime() - 120 * DAY));
 
   async function seedStaff(u: SeedStaff, role: Role): Promise<SeededUser> {
-    const id = await ensureAuthUser(sb, profilesByEmail, profilesByPhone, { email: u.email, name: u.name, role });
+    const id = await ensureAuthUser(sbAuth, profilesByEmail, profilesByPhone, { email: u.email, name: u.name, role });
     profileUpserts.push({
       id,
       role,
@@ -283,6 +337,10 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       qualifications: u.qualifications ?? null,
       years_experience: u.yearsExperience ?? null,
       registration_no: u.registrationNo ?? null,
+      council_name: u.councilName ?? null,
+      hpr_id: u.hprId ?? null,
+      duty_status: u.dutyStatus ?? "available",
+      zone_ids: role === "nurse" ? activeZoneIds : [],
       base_location: u.baseLocation ?? null,
       is_active: true,
       created_at: staffCreated,
@@ -292,7 +350,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   }
 
   async function seedCustomer(c: SeedCustomer, daysAgo: number): Promise<SeededCustomer> {
-    const id = await ensureAuthUser(sb, profilesByEmail, profilesByPhone, { phone: c.phone, name: c.name, role: "customer" });
+    const id = await ensureAuthUser(sbAuth, profilesByEmail, profilesByPhone, { phone: c.phone, name: c.name, role: "customer" });
     const created = iso(new Date(now.getTime() - daysAgo * DAY));
     const addresses: Address[] = c.addresses.map((a, i) => ({ ...a, id: stableId(`address:${c.phone}:${i}`) }));
     profileUpserts.push({
@@ -308,6 +366,10 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       qualifications: null,
       years_experience: null,
       registration_no: null,
+      council_name: null,
+      hpr_id: null,
+      duty_status: "available",
+      zone_ids: [],
       base_location: null,
       is_active: true,
       created_at: created,
@@ -325,14 +387,80 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   const customers: SeededCustomer[] = [];
   for (const [i, c] of CUSTOMERS.entries()) customers.push(await seedCustomer(c, 60 - i * 4));
 
-  // Bookings reference profiles, so clear them before any profile row could conflict.
-  await deleteAll(sb, "bookings");
+  // Clear operational tables cleanly (using purge RPC when present so immutable signed clinical_reports cascade safely).
+  {
+    const { error } = await sb.rpc("purge_bookings_for_cleanup", { p_ids: null });
+    if (error) {
+      if (error.code === "PGRST202" || /purge_bookings_for_cleanup/i.test(error.message ?? "")) {
+        await deleteAll(sb, "bookings");
+      } else {
+        fail("rpc purge_bookings_for_cleanup", error);
+      }
+    }
+  }
   await deleteAll(sb, "leads");
+  await deleteAll(sb, "patients");
+  await deleteAll(sb, "file_objects");
 
   {
     const { error } = await sb.from("profiles").upsert(profileUpserts, { onConflict: "id" });
     if (error) fail("upsert profiles", error);
   }
+
+  // ---------- normalized patients ----------
+  const patientIdByKey = new Map<string, string>();
+  const patientRows: Record<string, unknown>[] = [];
+  for (const c of [rahul, ...customers]) {
+    const age = c.dob ? Math.floor((now.getTime() - c.dob.getTime()) / (365.25 * DAY)) : 35;
+    const pid = stableId(`patient:${c.phone}:self`);
+    patientIdByKey.set(`${c.id}|${c.name.toLowerCase()}|self`, pid);
+    patientRows.push({
+      id: pid,
+      account_user_id: c.id,
+      full_name: c.name,
+      dob: c.dob ? c.dob.toISOString().slice(0, 10) : null,
+      age,
+      gender: c.gender,
+      relation: "self",
+      phone: c.phone,
+      allergies: c.phone === RAHUL.phone ? [{ substance: "Penicillin", reaction: "Mild rash", severity: "moderate" }] : [],
+      chronic_conditions: c.phone === RAHUL.phone ? ["Essential Hypertension"] : [],
+      current_medications: c.phone === RAHUL.phone ? [{ medicine: "Telmisartan 40 mg", dosage: "1 tab", frequency: "OD morning" }] : [],
+    });
+  }
+  const rohan = customers.find((c) => c.name === "Rohan Gupta");
+  if (rohan) {
+    const pid = stableId(`patient:${rohan.phone}:parent:sunita`);
+    patientIdByKey.set(`${rohan.id}|sunita gupta|parent`, pid);
+    patientRows.push({
+      id: pid,
+      account_user_id: rohan.id,
+      full_name: "Sunita Gupta",
+      age: 62,
+      gender: "female",
+      relation: "parent",
+      chronic_conditions: ["Type 2 Diabetes"],
+      allergies: [],
+      current_medications: [{ medicine: "Metformin 500 mg", dosage: "1 tab", frequency: "BD" }],
+    });
+  }
+  const sneha = customers.find((c) => c.name === "Sneha Iyer");
+  if (sneha) {
+    const pid = stableId(`patient:${sneha.phone}:spouse:karthik`);
+    patientIdByKey.set(`${sneha.id}|karthik iyer|spouse`, pid);
+    patientRows.push({
+      id: pid,
+      account_user_id: sneha.id,
+      full_name: "Karthik Iyer",
+      age: 36,
+      gender: "male",
+      relation: "spouse",
+      allergies: [],
+      chronic_conditions: [],
+      current_medications: [],
+    });
+  }
+  await insertChunked(sb, "patients", patientRows);
 
   const [ananya, vikram] = doctors;
   const [priya, kavya, meera] = nurses;
@@ -415,10 +543,10 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       .join(" ");
   }
 
-  function rhythmFor(hr: number): { rhythm: string; interpretation: string } {
-    if (hr > 100) return { rhythm: "Sinus tachycardia", interpretation: `Sinus tachycardia at ${hr} bpm. Regular rhythm, normal axis, no acute ST-T changes.` };
-    if (hr < 60) return { rhythm: "Sinus bradycardia", interpretation: `Sinus bradycardia at ${hr} bpm. Regular rhythm, no acute ST-T changes.` };
-    return { rhythm: "Normal sinus rhythm", interpretation: `Normal sinus rhythm at ${hr} bpm. Normal axis, PR and QRS intervals normal, no ST-T changes.` };
+  function rhythmFor(hr: number): { rhythm: string; interpretation: string; doctorSignedOff: boolean } {
+    if (hr > 100) return { rhythm: "Sinus tachycardia", interpretation: `Sinus tachycardia at ${hr} bpm. Reviewed by doctor.`, doctorSignedOff: true };
+    if (hr < 60) return { rhythm: "Sinus bradycardia", interpretation: `Sinus bradycardia at ${hr} bpm. Reviewed by doctor.`, doctorSignedOff: true };
+    return { rhythm: "Normal sinus rhythm", interpretation: `Normal sinus rhythm at ${hr} bpm. Reviewed by doctor.`, doctorSignedOff: true };
   }
 
   type FinalStatus = "completed" | "cancelled" | "testing" | "assigned" | "confirmed" | "pending_payment";
@@ -438,27 +566,32 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
     ratingScore?: number;
   }
 
-  /** Build a booking row in memory (dates as Date for created_at/updated_at, ISO strings inside JSON). */
   function build({ customer, date, slot, finalStatus, nurse, doctor, purchase, profile, template, addressIndex = 0, createdAt, cancelFrom, ratingScore }: BuildOpts): BookingDoc {
     const address = customer.addresses[Math.min(addressIndex, customer.addresses.length - 1)];
     const { pkg, codes: rawCodes } = purchase ?? choosePurchase();
     const codes = pkg ? pkg.serviceCodes : (rawCodes as ServiceCode[]);
-    const amount = pkg ? pkg.price : codes.reduce((s, c) => s + priceOf[c], 0);
+    const amount = pkg ? pkg.price : codes.reduce((s, c) => s + (priceOf[c] ?? 0), 0);
     const slotStart = istDateTime(date, slot.slice(0, 5));
     const created = createdAt ?? new Date(Math.min(now.getTime() - 10 * MIN, slotStart.getTime() - rng.float(3 * HOUR, 40 * HOUR)));
     const method = rng.pick<PaymentMethod>(["upi", "upi", "upi", "card", "netbanking"]);
+    const patient = patientFor(customer);
+    const patientId = patientIdByKey.get(`${customer.id}|${patient.name.toLowerCase()}|${patient.relation}`) ?? null;
     const timeline: TimelineRow[] = [{ status: "pending_payment", at: iso(created), by: customer.name, note: "Booking placed" }];
     const doc: BookingDoc = {
       id: uuidv4(),
       customer_id: customer.id,
-      patient: patientFor(customer),
+      patient_id: patientId,
+      zone_id: address.pincode === "560102" ? hsrZoneId : null,
+      patient,
       address: { id: address.id, label: address.label, line1: address.line1, area: address.area, city: address.city, pincode: address.pincode, lat: address.lat, lng: address.lng },
       package_id: pkg?.id ?? null,
       service_codes: codes,
       scheduled_date: date,
       slot,
       amount,
-      payment: { status: "pending" },
+      payment: { status: "pending", mode: "prepaid" },
+      payment_mode: "prepaid",
+      payment_expires_at: finalStatus === "pending_payment" ? iso(new Date(created.getTime() + 15 * MIN)) : null,
       status: "pending_payment",
       nurse_id: null,
       doctor_id: null,
@@ -471,11 +604,14 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       rating: null,
       notes: rng.pick(SYMPTOM_NOTES),
       cancel_reason: null,
+      follow_up_needed: false,
+      highest_alert_severity: "none",
+      news2_score: 0,
+      telemed_consent: null,
       created_at: created,
       updated_at: created,
     };
     const step = (status: BookingStatus, rawAt: Date, by: string, note: string) => {
-      // Never write timeline entries in the future (relevant for today's in-progress visits).
       const at = new Date(Math.min(rawAt.getTime(), now.getTime() - MIN));
       timeline.push({ status, at: iso(at), by, note });
       doc.status = status;
@@ -488,7 +624,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
     }
 
     const paidAt = new Date(created.getTime() + rng.int(1, 4) * MIN);
-    doc.payment = { status: "paid", method, txnId: `NVPAY${paidAt.getTime().toString(36).toUpperCase()}${rng.int(100, 999)}`, paidAt: iso(paidAt) };
+    doc.payment = { status: "paid", method, mode: "prepaid", txnId: `NVPAY${paidAt.getTime().toString(36).toUpperCase()}${rng.int(100, 999)}`, paidAt: iso(paidAt) };
     const methodLabel: Record<string, string> = { upi: "UPI", card: "card", netbanking: "net banking" };
     step("confirmed", paidAt, customer.name, `Payment received via ${methodLabel[method]}`);
     if (finalStatus === "confirmed") return doc;
@@ -539,7 +675,6 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       };
     }
     if (finalStatus === "testing") {
-      // In-progress visit: only BP/HR captured so far.
       doc.vitals = { recordedAt: vitals.recordedAt, bpSystolic: vitals.bpSystolic, bpDiastolic: vitals.bpDiastolic, heartRate: hr };
       doc.ecg = null;
       doc.stethoscope = null;
@@ -547,6 +682,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
     }
 
     const consult = new Date(testing.getTime() + rng.int(16, 24) * MIN);
+    doc.telemed_consent = { granted: true, consentedBy: "patient", language: "English", method: "rn_assisted_verbal", capturedAt: iso(consult) };
     step("consult", consult, nurse.name, `Video consult started with ${doctor.name}`);
     const reporting = new Date(consult.getTime() + rng.int(9, 15) * MIN);
     step("reporting", reporting, doctor.name, `${doctor.name} is preparing your report`);
@@ -559,6 +695,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       followUp: tpl.followUp,
       publishedAt: iso(published),
     };
+    doc.follow_up_needed = Boolean(tpl.followUp && !/annual|6 months/i.test(tpl.followUp));
     step("completed", published, doctor.name, "Report published");
     const score = ratingScore ?? (rng.chance(0.78) ? rng.pick([5, 5, 5, 4, 4, 3]) : null);
     if (score) doc.rating = { score, comment: rng.pick(RATING_COMMENTS[score]), ratedAt: iso(new Date(published.getTime() + rng.int(30, 600) * MIN)) };
@@ -626,19 +763,16 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   const pastToday = SLOTS.filter((s) => slotStartMinutes(s) + 120 <= nowMin);
   const freeSlot = (date: string, candidates: string[], max = 1) => candidates.find((s) => load(date, s) < max);
 
-  // Completed earlier today (only if those slots really are in the past).
   if (pastToday.length >= 2) {
     add(build({ customer: customers[1], date: today, slot: pastToday[0], finalStatus: "completed", nurse: meera, doctor: vikram }));
     add(build({ customer: customers[4], date: today, slot: pastToday[Math.min(2, pastToday.length - 1)], finalStatus: "completed", nurse: kavya, doctor: ananya, purchase: { pkg: pkgBySlug["heart-check"] } }));
   }
 
-  // In progress right now (Kavya + Dr. Vikram), if within working hours.
   const currentSlot = SLOTS.find((s) => slotStartMinutes(s) <= nowMin && nowMin < slotStartMinutes(s) + 60);
   if (currentSlot) {
     add(build({ customer: customers[3], date: today, slot: currentSlot, finalStatus: "testing", nurse: kavya, doctor: vikram, purchase: { pkg: pkgBySlug["complete-home-checkup"] }, createdAt: new Date(now.getTime() - 26 * HOUR) }));
   }
 
-  // Priya + Dr. Ananya: two assigned visits later today (fall back to the last slots of the day).
   const priyaSlots =
     futureToday.length >= 2
       ? [futureToday[Math.min(1, futureToday.length - 1)], futureToday[futureToday.length - 1]]
@@ -648,7 +782,6 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   add(build({ customer: customers[0], date: today, slot: priyaSlots[0], finalStatus: "assigned", nurse: priya, doctor: ananya, purchase: { pkg: pkgBySlug["heart-check"] }, createdAt: new Date(now.getTime() - 20 * HOUR) }));
   add(build({ customer: customers[2], date: today, slot: priyaSlots[1], finalStatus: "assigned", nurse: priya, doctor: ananya, addressIndex: 1, purchase: { pkg: pkgBySlug["diabetes-care"] }, createdAt: new Date(now.getTime() - 9 * HOUR) }));
 
-  // Needs assignment: confirmed but unassigned, today (if a slot remains) and tomorrow.
   const unassignedToday = freeSlot(today, futureToday);
   add(
     build({
@@ -663,7 +796,6 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   );
   add(build({ customer: customers[3], date: tomorrow, slot: "08:00-09:00", finalStatus: "confirmed", addressIndex: 1, purchase: { pkg: pkgBySlug["heart-check"] }, createdAt: new Date(now.getTime() - 50 * MIN) }));
 
-  // Tomorrow: already assigned visit, and an abandoned checkout.
   add(build({ customer: customers[4], date: tomorrow, slot: "11:00-12:00", finalStatus: "assigned", nurse: meera, doctor: vikram, purchase: { pkg: pkgBySlug["diabetes-care"] }, createdAt: new Date(now.getTime() - 5 * HOUR) }));
   add(build({ customer: customers[5], date: tomorrow, slot: "17:00-18:00", finalStatus: "pending_payment", addressIndex: 1, purchase: { codes: ["BP", "SUGAR", "HR"] }, createdAt: new Date(now.getTime() - 35 * MIN) }));
 
@@ -679,7 +811,25 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   await insertChunked(
     sb,
     "leads",
-    LEADS.map((l, i) => ({ ...l, created_at: iso(new Date(now.getTime() - (i * 2 + 1) * DAY + rng.int(0, 600) * MIN)) })),
+    LEADS.map((l, i) => {
+      const createdAt = new Date(now.getTime() - (i * 2 + 1) * DAY + rng.int(0, 600) * MIN);
+      return {
+        name: l.name,
+        phone: l.phone,
+        city: l.city,
+        message: l.message,
+        status: l.status,
+        lead_type: l.leadType,
+        area: l.area ?? null,
+        pincode: l.pincode ?? null,
+        service_category: l.serviceCategory ?? null,
+        who_for: l.whoFor ?? null,
+        preferred_language: l.preferredLanguage ?? null,
+        sla_due_at: iso(new Date(createdAt.getTime() + 30 * MIN)),
+        created_at: iso(createdAt),
+        updated_at: iso(createdAt),
+      };
+    }),
   );
 
   // ---------- summary ----------
@@ -687,12 +837,12 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   for (const b of bookings) byStatus[b.status] = (byStatus[b.status] ?? 0) + 1;
   log("");
   log(`Seeded ${url}`);
-  log(`  ${SERVICES.length} services, ${packages.length} packages, ${bookings.length} bookings (${Object.entries(byStatus).map(([s, n]) => `${s}: ${n}`).join(", ")}), ${LEADS.length} leads`);
+  log(`  ${FALLBACK_SERVICE_ZONES.length} zones, ${SERVICES.length} services, ${packages.length} packages, ${bookings.length} bookings (${Object.entries(byStatus).map(([s, n]) => `${s}: ${n}`).join(", ")}), ${LEADS.length} leads`);
   log("");
   log("Demo credentials");
   log(`  Customer  Rahul Mehta   phone ${RAHUL.phone}   OTP ${DEMO_OTP}   (no active booking)`);
   log(`  Admin     ${ADMIN.email}   password ${DEMO_PASSWORD}`);
-  for (const d of DOCTORS) log(`  Doctor    ${d.email.padEnd(22)} password ${DEMO_PASSWORD}   ${d.name}, ${d.specialization}`);
+  for (const d of DOCTORS) log(`  Doctor    ${d.email.padEnd(22)} password ${DEMO_PASSWORD}   ${d.name}, ${d.qualifications} (${d.registrationNo})`);
   for (const n of NURSES) log(`  Nurse     ${n.email.padEnd(22)} password ${DEMO_PASSWORD}   ${n.name}, hub ${n.baseLocation?.label.replace("Nivar Hub, ", "")}`);
   log("");
   log(`  Today (${today}): Priya + Dr. Ananya have visits at ${priyaSlots.join(" and ")}; ${bookings.filter((b) => b.status === "confirmed").length} bookings need assignment.`);

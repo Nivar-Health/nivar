@@ -21,10 +21,10 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
     <div data-landing className="flex min-h-dvh flex-1 flex-col bg-background">
       {/* First, so <html> is marked as the site before anything paints. */}
       <SiteRoot />
-      {/* Appears just under the nav pill (h-16, capped at 1220px) and lines up with its left edge, so it covers none of the nav's targets. */}
+      {/* Appears just under the nav bar (h-16, capped at 1220px) and lines up with its left edge, so it covers none of the nav's targets. */}
       <a
         href="#main"
-        className="sr-only z-[60] rounded-full bg-primary text-sm font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-[calc(5.25rem+env(safe-area-inset-top))] focus:left-[max(0.75rem,env(safe-area-inset-left))] focus:px-4 focus:py-2.5 focus-ring sm:focus:top-[calc(5.5rem+env(safe-area-inset-top))] sm:focus:left-[max(1.25rem,env(safe-area-inset-left),calc((100%_-_1220px)/2))]"
+        className="sr-only z-[60] rounded-full bg-primary text-sm font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-[calc(4.75rem+env(safe-area-inset-top))] focus:left-[max(1.25rem,env(safe-area-inset-left))] focus:px-4 focus:py-2.5 focus-ring sm:focus:top-[calc(5.5rem+env(safe-area-inset-top))] sm:focus:left-[max(1.25rem,env(safe-area-inset-left),calc((100%_-_1220px)/2))]"
       >
         Skip to content
       </a>

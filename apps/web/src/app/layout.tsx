@@ -15,12 +15,20 @@ export const metadata: Metadata = {
   description:
     "A registered nurse at your home in HSR Layout, Bengaluru, for injections, IV drips, dressings, blood tests and check-ups. We tell you the price first.",
   applicationName: "Nivar Health",
+  appleWebApp: {
+    capable: true,
+    title: "Nivar Health",
+    statusBarStyle: "default",
+  },
   // iOS Safari would otherwise turn readings, booking codes and prices into tap-to-call links.
   formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f6fafb",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#ffffff",
   colorScheme: "light",
 };
 

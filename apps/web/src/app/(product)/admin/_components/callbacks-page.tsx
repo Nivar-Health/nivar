@@ -1,294 +1,692 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MapPin, MessageCircle, Phone, PhoneIncoming, RotateCw } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FileText,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  Phone,
+  PhoneIncoming,
+  RotateCw,
+  Save,
+  Sparkles,
+  StickyNote,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
+import { FilePreviewDialog } from "@/components/ops/authenticated-file";
+import { LeadStatusBadge, LeadTypeBadge } from "@/components/ops/ops-badges";
+import { SlaCountdown, useTicker } from "@/components/ops/sla-timer";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { dayLabel, formatDateTime, formatPhone, relative } from "@/lib/format";
+import { Textarea } from "@/components/ui/textarea";
+import { api, errorMessage, qs } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { formatDateTime, formatPhone, relative } from "@/lib/format";
 import { phoneDigits } from "@/lib/phone";
 import { SITE } from "@/lib/site-facts";
-import type { Lead } from "@/lib/types";
+import type { Lead, LeadStatus, LeadType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, PageHeader, SearchInput, TableSkeleton } from "./admin-ui";
-import { useAdminResource, useNow } from "./use-admin-data";
+import { ConvertLeadDrawer } from "./convert-lead-drawer";
+import { useAdminLeadsPage } from "./use-admin-data";
 
-/** New requests arrive without a live event, so the inbox asks again this often while it is on screen. */
-const REFRESH_MS = 60_000;
+const PAGE_SIZE = 25;
 
-const headCls = "text-xs font-medium text-muted-foreground";
-
-interface Request {
-  forWhom: string | null;
-  topic: string | null;
-  language: string | null;
-  note: string;
-}
-
-/**
- * The public callback form sends "For: …", "Asking about: …" and "Preferred language for the call: …"
- * as leading lines, then the visitor's own note. Only leading lines are read as labels, so a note can
- * say anything; an older free-text request is all note.
- */
-const LABELS: { prefix: RegExp; key: Exclude<keyof Request, "note"> }[] = [
-  { prefix: /^for:\s*/i, key: "forWhom" },
-  { prefix: /^asking about:\s*/i, key: "topic" },
-  { prefix: /^(preferred )?language( for the call)?:\s*/i, key: "language" },
+const STATUS_OPTIONS: { value: "all" | LeadStatus; label: string }[] = [
+  { value: "all", label: "All statuses" },
+  { value: "new", label: "New" },
+  { value: "contacted", label: "Contacted" },
+  { value: "follow_up", label: "Follow-up" },
+  { value: "converted", label: "Converted" },
+  { value: "outside_area", label: "Outside area" },
+  { value: "closed", label: "Closed" },
 ];
 
-function parseRequest(message: string | undefined): Request {
-  const out: Request = { forWhom: null, topic: null, language: null, note: "" };
-  const lines = (message ?? "").split("\n");
-  let i = 0;
-  for (; i < lines.length; i++) {
-    const line = lines[i].trim();
-    const label = LABELS.find((l) => l.prefix.test(line) && out[l.key] === null);
-    if (!label) break;
-    out[label.key] = line.replace(label.prefix, "").trim() || null;
-  }
-  out.note = lines.slice(i).join("\n").trim();
-  return out;
-}
+const TYPE_OPTIONS: { value: "all" | LeadType; label: string }[] = [
+  { value: "all", label: "All types" },
+  { value: "callback", label: "Callback" },
+  { value: "rx_quote", label: "Rx Quote" },
+  { value: "waitlist", label: "Waitlist" },
+  { value: "nri", label: "NRI / Family" },
+];
 
-/** "For a parent"; the form's "Myself" is the caller, so it reads "For themselves". */
-function forLabel(forWhom: string): string {
-  return /^myself$/i.test(forWhom) ? "For themselves" : `For ${forWhom.charAt(0).toLowerCase()}${forWhom.slice(1)}`;
-}
-
-const inArea = (city: string) => /^\s*(bengaluru|bangalore)/i.test(city);
-
-function Chip({ children, tone = "plain" }: { children: React.ReactNode; tone?: "plain" | "warn" }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex min-h-6 items-center gap-1 rounded-full px-2.5 py-0.5 text-[13px] font-medium",
-        tone === "plain" ? "bg-muted text-foreground" : "bg-background text-foreground ring-1 ring-saffron/50 ring-inset",
-      )}
-    >
-      {children}
-    </span>
-  );
-}
-
-function RequestChips({ lead, request }: { lead: Lead; request: Request }) {
-  const chips = [
-    request.forWhom && <Chip key="for">{forLabel(request.forWhom)}</Chip>,
-    request.language && <Chip key="lang">Call in {request.language}</Chip>,
-    lead.city && !inArea(lead.city) && (
-      <Chip key="city" tone="warn">
-        <MapPin className="size-3.5 text-saffron" aria-hidden /> Outside our area: {lead.city}
-      </Chip>
-    ),
-  ].filter(Boolean);
-  if (chips.length === 0) return null;
-  return <div className="flex flex-wrap gap-1.5">{chips}</div>;
-}
-
-function RequestNote({ request, className }: { request: Request; className?: string }) {
-  if (request.note) return <p className={cn("leading-relaxed whitespace-pre-line text-foreground/90", className)}>{request.note}</p>;
-  if (!request.topic && !request.forWhom) return <p className={cn("text-muted-foreground", className)}>No note</p>;
-  return null;
-}
-
-/** Call and WhatsApp, at a size a thumb can hit. Hidden when the number is not a usable mobile. */
-function ContactActions({ lead, className }: { lead: Lead; className?: string }) {
+function ContactButtons({ lead, compact = false }: { lead: Lead; compact?: boolean }) {
   const digits = phoneDigits(lead.phone);
-  if (digits.length !== 10) return null;
+  const [copied, setCopied] = useState(false);
+
+  const copyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(digits.length === 10 ? `+91 ${digits}` : lead.phone);
+      setCopied(true);
+      toast.success("Phone number copied");
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Couldn't copy phone number");
+    }
+  };
+
+  if (digits.length !== 10) {
+    return (
+      <Button type="button" size="sm" variant="outline" className="h-8 px-2.5 text-xs" onClick={copyPhone}>
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        Copy contact
+      </Button>
+    );
+  }
+
   return (
-    <div className={cn("grid grid-cols-2 gap-2", className)}>
+    <div className="flex flex-wrap items-center gap-1.5">
       <a
         href={`tel:+91${digits}`}
         aria-label={`Call ${lead.name} on ${formatPhone(digits)}`}
-        className={cn(buttonVariants({ size: "lg" }), "h-11 rounded-xl px-4 font-semibold")}
+        className={cn(buttonVariants({ size: "sm" }), compact ? "h-8 px-2.5 text-xs" : "h-9 px-3 text-xs")}
       >
-        <Phone /> Call
+        <Phone className="size-3.5" />
+        Call
       </a>
-      <a
-        href={`https://wa.me/91${digits}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`WhatsApp ${lead.name} on ${formatPhone(digits)} (opens WhatsApp)`}
-        className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 rounded-xl px-4 font-semibold")}
-      >
-        <MessageCircle /> WhatsApp
-      </a>
+      {SITE.whatsapp ? (
+        <a
+          href={`https://wa.me/91${digits}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`WhatsApp ${lead.name}`}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }), compact ? "h-8 px-2.5 text-xs" : "h-9 px-3 text-xs")}
+        >
+          <MessageCircle className="size-3.5" />
+          WhatsApp
+        </a>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={copyPhone}
+          className={compact ? "h-8 px-2.5 text-xs" : "h-9 px-3 text-xs"}
+        >
+          {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+          {copied ? "Copied" : "Copy #"}
+        </Button>
+      )}
     </div>
   );
 }
 
-function RequestCard({ lead }: { lead: Lead }) {
-  const request = parseRequest(lead.message);
+function NotesEditor({
+  lead,
+  onSave,
+  saving,
+}: {
+  lead: Lead;
+  onSave: (notes: string) => Promise<void>;
+  saving: boolean;
+}) {
+  const [open, setOpen] = useState(Boolean(lead.internalNotes));
+  const [draft, setDraft] = useState(lead.internalNotes ?? "");
+  const dirty = draft.trim() !== (lead.internalNotes ?? "").trim();
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+      >
+        <StickyNote className="size-3" />
+        Add internal note
+      </button>
+    );
+  }
+
   return (
-    <li className="flex flex-col gap-3 px-4 py-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="min-w-0 text-base font-semibold break-words">{lead.name}</p>
-        <time
-          dateTime={lead.createdAt}
-          title={formatDateTime(lead.createdAt)}
-          className="shrink-0 text-sm text-muted-foreground"
+    <div className="mt-2 flex flex-col gap-1.5">
+      <Textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="Internal coordinator note (not shown to patient)..."
+        className="min-h-16 bg-background text-xs"
+      />
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2.5 text-xs"
+          disabled={!dirty || saving}
+          onClick={() => void onSave(draft.trim())}
         >
-          {relative(lead.createdAt)}
-        </time>
+          {saving ? <Loader2 className="size-3 animate-spin" /> : <Save className="size-3" />}
+          Save note
+        </Button>
+        {!lead.internalNotes && (
+          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setOpen(false)}>
+            Hide
+          </Button>
+        )}
       </div>
-      {request.topic && (
-        <p className="text-[15px] leading-snug">
-          <span className="text-muted-foreground">Asking about </span>
-          <span className="font-semibold">{request.topic}</span>
-        </p>
-      )}
-      <RequestChips lead={lead} request={request} />
-      <RequestNote request={request} className="text-[15px]" />
-      <p className="text-sm text-muted-foreground tabular-nums">{formatPhone(lead.phone)}</p>
-      <ContactActions lead={lead} />
-    </li>
+    </div>
   );
 }
 
 export function CallbacksPage() {
-  const { data, error, reload, fetchedAt } = useAdminResource<{ leads: Lead[] }>("/admin/leads");
-  const [query, setQuery] = useState("");
-  useNow(REFRESH_MS);
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const { user } = useAuth();
+  const nowMs = useTicker(1_000);
 
-  // Ask again every minute while the page is visible, and as soon as it is shown again.
+  const statusFilter = (params.get("status") as "all" | LeadStatus) || "all";
+  const typeFilter = (params.get("leadType") as "all" | LeadType) || "all";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [queryInput, setQueryInput] = useState(params.get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(params.get("q") ?? "");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rxFile, setRxFile] = useState<{ fileId: string; name: string } | null>(null);
+  const [convertLead, setConvertLead] = useState<Lead | null>(null);
+
   useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === "visible") reload();
-    };
-    const id = window.setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [reload]);
+    const t = setTimeout(() => setDebouncedQuery(queryInput.trim()), 280);
+    return () => clearTimeout(t);
+  }, [queryInput]);
 
-  // Say when a request arrives that was not there before (never for the first load).
-  const seen = useRef<Set<string> | null>(null);
+  const queryString = qs({
+    status: statusFilter === "all" ? undefined : statusFilter,
+    leadType: typeFilter === "all" ? undefined : typeFilter,
+    search: debouncedQuery || undefined,
+    page,
+    limit: PAGE_SIZE,
+  });
+
+  const knownIds = useRef<Set<string> | null>(null);
+  const { data, error, loading, fetchedAt, reload } = useAdminLeadsPage(queryString, (incoming) => {
+    if (knownIds.current && !knownIds.current.has(incoming.id) && incoming.status === "new") {
+      toast(`New ${incoming.leadType === "rx_quote" ? "Rx quote" : "callback"} from ${incoming.name}`, {
+        description: incoming.area || incoming.city || undefined,
+      });
+    }
+  });
+
   useEffect(() => {
     if (!data) return;
-    const ids = new Set(data.leads.map((l) => l.id));
-    if (seen.current) {
-      const fresh = data.leads.filter((l) => !seen.current?.has(l.id));
-      if (fresh.length === 1) toast(`New callback request from ${fresh[0].name}`);
-      else if (fresh.length > 1) toast(`${fresh.length} new callback requests`);
-    }
-    seen.current = ids;
+    knownIds.current = new Set(data.leads.map((l) => l.id));
   }, [data]);
 
-  const all = data?.leads ?? [];
-  const q = query.trim().toLowerCase();
-  const qDigits = q.replace(/\D/g, "");
-  const rows = all.filter((l) => {
-    if (!q) return true;
-    if ([l.name, l.city, l.message].join(" ").toLowerCase().includes(q)) return true;
-    return qDigits.length >= 3 && l.phone.replace(/\D/g, "").includes(qDigits);
-  });
-  const todayCount = all.filter((l) => dayLabel(l.createdAt) === "Today").length;
+  const setParams = (patch: Record<string, string | null>) => {
+    const sp = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(patch)) {
+      if (!v || v === "all") sp.delete(k);
+      else sp.set(k, v);
+    }
+    if (!("page" in patch)) sp.delete("page");
+    const s = sp.toString();
+    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
+  };
+
+  const patchLead = async (id: string, body: Record<string, unknown>, successMsg: string) => {
+    setBusyId(id);
+    try {
+      await api.patch<{ lead: Lead }>(`/admin/leads/${id}`, body);
+      toast.success(successMsg);
+      reload();
+    } catch (err) {
+      toast.error("Couldn't update request", { description: errorMessage(err) });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const leads = data?.leads ?? [];
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const hasFilters = statusFilter !== "all" || typeFilter !== "all" || Boolean(debouncedQuery);
 
   return (
     <>
       <PageHeader
-        title="Callback requests"
-        description={
-          <>
-            {data && (
-              <span className="block">
-                {all.length} {all.length === 1 ? "request" : "requests"} · {todayCount} today
-              </span>
-            )}
-            <span className="block">
-              We call back within {SITE.callbackWithin}, {SITE.hours.inSentence}.
-            </span>
-          </>
-        }
+        title="Callbacks, Rx Quotes & Waitlist"
+        description={`Realtime CRM desk · 30-minute SLA (${SITE.hours.inSentence}) · 1-click convert to booking.`}
         actions={
           <>
             {fetchedAt && (
               <span className="text-xs text-muted-foreground" role="status">
-                Updated {relative(fetchedAt)}
+                Synced {relative(fetchedAt)}
               </span>
             )}
-            <Button variant="outline" onClick={reload} className="rounded-xl">
+            <Button variant="outline" size="sm" onClick={reload} className="h-9">
               <RotateCw /> Refresh
             </Button>
           </>
         }
       />
-      <SearchInput value={query} onChange={setQuery} placeholder="Search name, phone or message" className="mb-4 md:w-80" />
+
+      {/* Filter bar */}
+      <div className="mb-4 flex flex-col gap-2.5 lg:flex-row lg:items-center">
+        <SearchInput
+          value={queryInput}
+          onChange={(v) => {
+            setQueryInput(v);
+            if (page !== 1) setParams({ page: null });
+          }}
+          placeholder="Search caller, phone, area, or note"
+          className="lg:w-80"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={statusFilter} onValueChange={(v) => setParams({ status: (v as string) ?? "all" })}>
+            <SelectTrigger className="h-9 min-w-40 bg-card" aria-label="Filter by status">
+              <SelectValue>
+                {(v: string) => STATUS_OPTIONS.find((o) => o.value === v)?.label ?? "All statuses"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select value={typeFilter} onValueChange={(v) => setParams({ leadType: (v as string) ?? "all" })}>
+            <SelectTrigger className="h-9 min-w-36 bg-card" aria-label="Filter by type">
+              <SelectValue>
+                {(v: string) => TYPE_OPTIONS.find((o) => o.value === v)?.label ?? "All types"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {TYPE_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {hasFilters && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 text-muted-foreground"
+              onClick={() => {
+                setQueryInput("");
+                setDebouncedQuery("");
+                router.replace(pathname, { scroll: false });
+              }}
+            >
+              <X /> Clear
+            </Button>
+          )}
+        </div>
+      </div>
+
       {error && (
         <div className="mb-4">
           <ErrorState message={error} onRetry={reload} />
         </div>
       )}
+
       <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-soft">
-        {!data ? (
-          <TableSkeleton rows={6} cols={4} />
-        ) : rows.length === 0 ? (
+        {loading && !data ? (
+          <TableSkeleton rows={8} cols={5} />
+        ) : leads.length === 0 ? (
           <EmptyState
             icon={<PhoneIncoming />}
-            title={q ? "No requests match" : "No callback requests yet"}
-            body={q ? undefined : "Requests from the website's callback form appear here."}
+            title={hasFilters ? "No requests match these filters" : "No callback or Rx requests yet"}
+            body={hasFilters ? "Try broadening status, type, or search." : "Incoming callback, Rx quote, and waitlist leads stream in live here."}
             className="py-14"
           />
         ) : (
           <>
-            {/* Phones: one card per request, the call one tap away. */}
-            <ul className="divide-y divide-border/70 md:hidden">
-              {rows.map((l) => (
-                <RequestCard key={l.id} lead={l} />
-              ))}
+            {/* Mobile / tablet card view */}
+            <ul className="divide-y divide-border/70 lg:hidden">
+              {leads.map((lead) => {
+                const status: LeadStatus = lead.status ?? "new";
+                const slaDue = lead.slaDueAt || new Date(Date.parse(lead.createdAt) + 30 * 60_000).toISOString();
+                const isClaimedByMe = Boolean(user && lead.assignedTo === user.id);
+                return (
+                  <li key={lead.id} className="flex flex-col gap-3 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[15px] font-semibold">{lead.name}</span>
+                          <LeadTypeBadge type={lead.leadType} />
+                          <LeadStatusBadge status={status} />
+                        </div>
+                        <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                          {formatPhone(lead.phone)} · {relative(lead.createdAt)}
+                        </div>
+                      </div>
+                      {status === "new" && (
+                        <SlaCountdown dueAt={slaDue} warnRemainingMin={12} label="30m" nowMs={nowMs} compact />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      {lead.serviceCategory && (
+                        <span className="rounded-full bg-muted px-2 py-0.5 font-medium">{lead.serviceCategory}</span>
+                      )}
+                      {lead.whoFor && (
+                        <span className="rounded-full bg-muted px-2 py-0.5">For: {lead.whoFor}</span>
+                      )}
+                      {lead.preferredLanguage && (
+                        <span className="rounded-full bg-muted px-2 py-0.5">{lead.preferredLanguage}</span>
+                      )}
+                      {(lead.area || lead.pincode || lead.city) && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5">
+                          <MapPin className="size-3 text-muted-foreground" />
+                          {[lead.area, lead.pincode, lead.city].filter(Boolean).join(" · ")}
+                        </span>
+                      )}
+                    </div>
+
+                    {lead.message && (
+                      <p className="text-xs leading-relaxed whitespace-pre-line text-foreground/90">{lead.message}</p>
+                    )}
+
+                    {lead.prescriptionFileId && (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 gap-1.5 border-primary/40 bg-aqua/50 text-xs text-primary"
+                          onClick={() => setRxFile({ fileId: lead.prescriptionFileId!, name: lead.name })}
+                        >
+                          <FileText className="size-3.5" />
+                          View attached prescription
+                        </Button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ContactButtons lead={lead} compact />
+                      <Select
+                        value={status}
+                        disabled={busyId === lead.id}
+                        onValueChange={(v) =>
+                          v && void patchLead(lead.id, { status: v }, `Marked ${lead.name} as ${v.replace("_", " ")}`)
+                        }
+                      >
+                        <SelectTrigger className="h-8 w-36 bg-background text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {STATUS_OPTIONS.filter((o) => o.value !== "all").map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {!lead.assignedTo && user && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          disabled={busyId === lead.id}
+                          onClick={() => void patchLead(lead.id, { assignedTo: user.id }, `Claimed ${lead.name}`)}
+                        >
+                          <UserCheck className="size-3.5" /> Claim
+                        </Button>
+                      )}
+                      {isClaimedByMe && (
+                        <span className="rounded-full bg-aqua px-2 py-0.5 text-[11px] font-medium text-primary">
+                          Claimed by you
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                      {lead.convertedBookingId ? (
+                        <Link
+                          href={`/admin/bookings/${lead.convertedBookingId}`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-success hover:underline"
+                        >
+                          <ExternalLink className="size-3.5" />
+                          View converted booking
+                        </Link>
+                      ) : (
+                        <Button size="sm" className="h-8 text-xs" onClick={() => setConvertLead(lead)}>
+                          <Sparkles className="size-3.5" />
+                          Convert to Booking
+                        </Button>
+                      )}
+                    </div>
+
+                    <NotesEditor
+                      lead={lead}
+                      saving={busyId === lead.id}
+                      onSave={(internalNotes) => patchLead(lead.id, { internalNotes }, "Saved internal note")}
+                    />
+                  </li>
+                );
+              })}
             </ul>
-            <Table className="hidden md:table">
+
+            {/* Desktop high-density CRM table */}
+            <Table className="hidden min-w-[980px] lg:table">
               <TableHeader className="bg-muted/40 [&_tr]:border-border/70">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className={cn(headCls, "pl-5")}>Name</TableHead>
-                  <TableHead className={headCls}>Request</TableHead>
-                  <TableHead className={headCls}>Received</TableHead>
-                  <TableHead className={cn(headCls, "pr-5")}>
-                    <span className="sr-only">Contact</span>
-                  </TableHead>
+                  <TableHead className="pl-5 text-xs font-medium text-muted-foreground">Caller & SLA</TableHead>
+                  <TableHead className="text-xs font-medium text-muted-foreground">Type & Request Details</TableHead>
+                  <TableHead className="text-xs font-medium text-muted-foreground">Disposition & Notes</TableHead>
+                  <TableHead className="pr-5 text-right text-xs font-medium text-muted-foreground">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((l) => {
-                  const request = parseRequest(l.message);
+                {leads.map((lead) => {
+                  const status: LeadStatus = lead.status ?? "new";
+                  const slaDue = lead.slaDueAt || new Date(Date.parse(lead.createdAt) + 30 * 60_000).toISOString();
+                  const isClaimedByMe = Boolean(user && lead.assignedTo === user.id);
+
                   return (
-                    <TableRow key={l.id} className="border-border/70 align-top hover:bg-muted/30">
-                      <TableCell className="py-3.5 pl-5">
-                        <span className="block text-sm font-semibold">{l.name}</span>
-                        <span className="block text-[13px] text-muted-foreground tabular-nums">{formatPhone(l.phone)}</span>
-                      </TableCell>
-                      <TableCell className="py-3.5 whitespace-normal">
-                        <div className="flex max-w-xl flex-col gap-2 text-sm">
-                          {request.topic && (
-                            <p>
-                              <span className="text-muted-foreground">Asking about </span>
-                              <span className="font-semibold">{request.topic}</span>
-                            </p>
+                    <TableRow key={lead.id} className="border-border/70 align-top hover:bg-muted/25">
+                      <TableCell className="w-60 py-3.5 pl-5 whitespace-normal">
+                        <div className="font-semibold text-foreground">{lead.name}</div>
+                        <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">{formatPhone(lead.phone)}</div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {status === "new" ? (
+                            <SlaCountdown dueAt={slaDue} warnRemainingMin={12} label="30m" nowMs={nowMs} compact />
+                          ) : (
+                            <LeadStatusBadge status={status} />
                           )}
-                          <RequestChips lead={l} request={request} />
-                          <RequestNote request={request} />
+                        </div>
+                        <div className="mt-1.5 text-[11px] text-muted-foreground" title={formatDateTime(lead.createdAt)}>
+                          Received {relative(lead.createdAt)}
                         </div>
                       </TableCell>
-                      <TableCell className="py-3.5 text-[13px] text-muted-foreground">
-                        <time dateTime={l.createdAt} title={formatDateTime(l.createdAt)}>
-                          {relative(l.createdAt)}
-                        </time>
+
+                      <TableCell className="max-w-md py-3.5 whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <LeadTypeBadge type={lead.leadType} />
+                          {lead.serviceCategory && (
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">
+                              {lead.serviceCategory}
+                            </span>
+                          )}
+                          {lead.whoFor && (
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">For: {lead.whoFor}</span>
+                          )}
+                          {lead.preferredLanguage && (
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{lead.preferredLanguage}</span>
+                          )}
+                        </div>
+
+                        {(lead.area || lead.pincode || lead.city) && (
+                          <div className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
+                            <MapPin className="size-3 shrink-0" />
+                            <span>{[lead.area, lead.pincode, lead.city].filter(Boolean).join(" · ")}</span>
+                          </div>
+                        )}
+
+                        {lead.message && (
+                          <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed whitespace-pre-line text-foreground/90">
+                            {lead.message}
+                          </p>
+                        )}
+
+                        {lead.prescriptionFileId && (
+                          <div className="mt-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1.5 border-primary/40 bg-aqua/50 px-2.5 text-xs text-primary hover:bg-aqua"
+                              onClick={() => setRxFile({ fileId: lead.prescriptionFileId!, name: lead.name })}
+                            >
+                              <FileText className="size-3.5" />
+                              Preview Prescription
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
-                      <TableCell className="py-3 pr-5">
-                        <ContactActions lead={l} className="w-60" />
+
+                      <TableCell className="w-72 py-3.5 whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Select
+                            value={status}
+                            disabled={busyId === lead.id}
+                            onValueChange={(v) =>
+                              v && void patchLead(lead.id, { status: v }, `Status updated to ${v.replace("_", " ")}`)
+                            }
+                          >
+                            <SelectTrigger className="h-8 w-36 bg-card text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {STATUS_OPTIONS.filter((o) => o.value !== "all").map((o) => (
+                                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+
+                          {lead.assignedTo ? (
+                            <button
+                              type="button"
+                              disabled={busyId === lead.id}
+                              onClick={() =>
+                                isClaimedByMe &&
+                                void patchLead(lead.id, { assignedTo: null }, `Released ${lead.name}`)
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                                isClaimedByMe
+                                  ? "border-primary/40 bg-aqua text-primary hover:bg-aqua-2"
+                                  : "border-border bg-muted text-muted-foreground",
+                              )}
+                              title={isClaimedByMe ? "Click to unclaim" : "Assigned to coordinator"}
+                            >
+                              <UserCheck className="size-3" />
+                              {isClaimedByMe ? "Claimed (you)" : "Assigned"}
+                            </button>
+                          ) : (
+                            user && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                disabled={busyId === lead.id}
+                                onClick={() => void patchLead(lead.id, { assignedTo: user.id }, `Claimed ${lead.name}`)}
+                              >
+                                <UserCheck className="size-3.5" />
+                                Claim
+                              </Button>
+                            )
+                          )}
+                        </div>
+
+                        <NotesEditor
+                          lead={lead}
+                          saving={busyId === lead.id}
+                          onSave={(internalNotes) => patchLead(lead.id, { internalNotes }, "Saved internal note")}
+                        />
+                      </TableCell>
+
+                      <TableCell className="w-56 py-3.5 pr-5 text-right whitespace-normal">
+                        <div className="flex flex-col items-end gap-2">
+                          <ContactButtons lead={lead} compact />
+                          {lead.convertedBookingId ? (
+                            <Link
+                              href={`/admin/bookings/${lead.convertedBookingId}`}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-success/40 bg-success-bg px-2.5 text-xs font-semibold text-success hover:bg-success/15"
+                            >
+                              <ExternalLink className="size-3.5" />
+                              Open Booking
+                            </Link>
+                          ) : (
+                            <Button
+                              size="sm"
+                              className="h-8 px-3 text-xs"
+                              onClick={() => setConvertLead(lead)}
+                            >
+                              <Sparkles className="size-3.5" />
+                              Convert to Booking
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
                 })}
               </TableBody>
             </Table>
-            <div className="border-t border-border/70 px-5 py-3 text-xs text-muted-foreground tabular">
-              {rows.length === all.length ? `${all.length} requests` : `${rows.length} of ${all.length} requests`}
+
+            {/* Pagination Footer */}
+            <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total} requests
+              </span>
+              {pages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Previous page"
+                    disabled={page <= 1}
+                    onClick={() => setParams({ page: String(page - 1) })}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <span className="px-1.5 font-medium text-foreground tabular-nums">
+                    {page} / {pages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Next page"
+                    disabled={page >= pages}
+                    onClick={() => setParams({ page: String(page + 1) })}
+                  >
+                    <ChevronRight />
+                  </Button>
+                </div>
+              )}
             </div>
           </>
         )}
       </div>
+
+      <FilePreviewDialog
+        fileId={rxFile?.fileId ?? null}
+        open={Boolean(rxFile)}
+        onOpenChange={(o) => {
+          if (!o) setRxFile(null);
+        }}
+        title={rxFile ? `Prescription · ${rxFile.name}` : "Prescription"}
+      />
+
+      <ConvertLeadDrawer
+        lead={convertLead}
+        open={Boolean(convertLead)}
+        onOpenChange={(o) => {
+          if (!o) setConvertLead(null);
+        }}
+        onConverted={() => reload()}
+      />
     </>
   );
 }

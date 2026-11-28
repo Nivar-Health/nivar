@@ -75,9 +75,16 @@ test("customer cannot assign; nurse/doctor not assigned get 403; invalid transit
   assert.equal((await as(ananya.token).post(`/api/bookings/${bookingId}/status`, { status: "en_route" })).status, 403);
 
   assert.equal((await n.post(`/api/bookings/${bookingId}/status`, { status: "en_route" })).status, 200);
-  // Re-assign is only possible while "assigned"
-  assert.equal((await a.post(`/api/bookings/${bookingId}/assign`, { nurseId: kavya.user.id, doctorId: vikram.user.id })).status, 409);
+  // Bug #5 fix: Ops may reassign while en_route (returns to assigned), then restore back to Priya & Ananya
+  const reassignedEnRoute = await a.post(`/api/bookings/${bookingId}/assign`, { nurseId: kavya.user.id, doctorId: vikram.user.id });
+  assert.equal(reassignedEnRoute.status, 200, JSON.stringify(reassignedEnRoute.body));
+  assert.equal(reassignedEnRoute.body.booking.status, "assigned");
+  const restoredAssign = await a.post(`/api/bookings/${bookingId}/assign`, { nurseId: priya.user.id, doctorId: ananya.user.id });
+  assert.equal(restoredAssign.status, 200);
+  assert.equal((await n.post(`/api/bookings/${bookingId}/status`, { status: "en_route" })).status, 200);
   assert.equal((await n.post(`/api/bookings/${bookingId}/status`, { status: "arrived" })).status, 200);
+  // Re-assign after arrival is a 409
+  assert.equal((await a.post(`/api/bookings/${bookingId}/assign`, { nurseId: kavya.user.id, doctorId: vikram.user.id })).status, 409);
 
   // Cancel after arrival is a 409
   const cancel = await c.post(`/api/bookings/${bookingId}/cancel`, { reason: "Changed my mind" });

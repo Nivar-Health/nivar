@@ -1,18 +1,19 @@
-import type { Metadata } from "next";
-import { BookWizard } from "../_components/book-wizard";
-
-export const metadata: Metadata = { title: "Book a check-up" };
+import { redirect } from "next/navigation";
 
 /**
- * `?package=` (a package id or slug) and `?test=` (one test code) open the booking with a check-up
- * already chosen, as Home's package tiles do. "Book again" adds `?services=` (bookAgainHref in
- * _components/shared.tsx), which the wizard reads from the URL itself; it is part of the key so a
- * second "Book again" starts a fresh wizard.
+ * Legacy authenticated `/app/book` route cleanly redirects to the unified guest-first `/book`
+ * flow while preserving every query parameter (`package`, `service`, `test`, `services`, `mode`, etc.).
  */
-export default async function BookPage({ searchParams }: PageProps<"/app/book">) {
+export default async function LegacyAppBookRedirect({ searchParams }: PageProps<"/app/book">) {
   const sp = await searchParams;
-  const pkg = typeof sp.package === "string" ? sp.package : null;
-  const test = typeof sp.test === "string" ? sp.test.toUpperCase() : null;
-  const services = typeof sp.services === "string" ? sp.services.toUpperCase() : "";
-  return <BookWizard key={`${pkg ?? ""}|${test ?? ""}|${services}`} initialPackage={pkg} initialTest={test} />;
+  const next = new URLSearchParams();
+  for (const [key, value] of Object.entries(sp)) {
+    if (Array.isArray(value)) {
+      for (const v of value) next.append(key, v);
+    } else if (typeof value === "string") {
+      next.set(key, value);
+    }
+  }
+  const qs = next.toString();
+  redirect(qs ? `/book?${qs}` : "/book");
 }

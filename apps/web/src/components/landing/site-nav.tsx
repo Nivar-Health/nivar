@@ -1,9 +1,9 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { X } from "lucide-react";
+import { CalendarCheck2, MapPin, X } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -38,9 +38,11 @@ import { Pearl } from "./take-a-minute/pearl";
 import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./site-nav.css";
 
-type Item = { id: string; label: string };
+type SectionItem = { id: string; label: string; route?: undefined };
+type RouteItem = { route: string; label: string; id?: undefined };
+type SheetItem = SectionItem | RouteItem;
 
-const LINKS: readonly Item[] = [
+const LINKS: readonly SectionItem[] = [
   { id: "services", label: "Services" },
   { id: "how-it-works", label: "How it works" },
   { id: "nurses", label: "Your nurse" },
@@ -48,18 +50,18 @@ const LINKS: readonly Item[] = [
   { id: "faq", label: "Questions" },
 ];
 
-/** The sheet has room for every section, in the page's own order and by the names their headings use. */
-const SHEET_LINKS: readonly Item[] = [
+/** The sheet has room for every section in the page's order plus the dedicated Health guide route. */
+const SHEET_LINKS: readonly SheetItem[] = [
   { id: "services", label: "Services" },
   { id: "how-it-works", label: "How it works" },
   { id: "nurses", label: "Your nurse" },
   { id: "compare", label: "How we compare" },
   { id: "check-ups", label: "Check-ups" },
   { id: "faq", label: "Questions" },
-  { id: "health-tips", label: "Health tips" },
+  { route: "/health-guide", label: "Health guide" },
 ];
 
-/** The desktop link each section marks. Compare is the second half of "Your nurse"; the hero, Small habits and the form mark none. */
+/** The desktop link each section marks. Compare is the second half of "Your nurse". */
 const LINK_FOR: Readonly<Record<string, string>> = {
   services: "services",
   "how-it-works": "how-it-works",
@@ -77,34 +79,25 @@ const MINUTE_NAME = `Take a minute: ${TOOL_ORDER.filter((id) => TOOL_ENABLED[id]
 /** Input that means the visitor has taken the scroll back. */
 const TAKEOVER = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
-/**
- * Marks `id` and holds it while the page glides past the sections between. `onSettled` runs once, at
- * the first of: a scrollend for which `arrived()` holds, 250ms without a scroll, or the 2.5s cap. It is
- * skipped when the visitor takes over: they have moved on, and focus stays where they put it.
- */
 type Hold = (id: string, onSettled?: () => void, arrived?: () => boolean) => void;
 
-/**
- * The section crossing a thin band 40–45% down the screen, or null, and `jumpTo` for the bar and the
- * sheet. One IntersectionObserver over `main > section[id]`, collected again if main's children
- * change. An in-page link marks its section at once and holds it while the page travels past the ones
- * between, so the mark goes straight there; a long trip, whoever starts it, takes the short way
- * (hopTowards, page-history.ts).
- */
-function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${string}`) => boolean } {
-  const [current, setCurrent] = useState<string | null>(null);
+function useCurrentSection(isHome: boolean): { current: string | null; jumpTo: (hash: `#${string}`) => boolean } {
+  const [current, setCurrent] = useState<string | null>(isHome ? "top" : null);
   const holdRef = useRef<Hold>(() => {});
 
   useEffect(() => {
+    if (!isHome) return;
     keepRouterState();
     const main = document.getElementById("main");
     if (!main || typeof IntersectionObserver === "undefined") return;
     let sections: HTMLElement[] = [];
     const inBand = new Set<Element>();
-    const pick = () => sections.find((s) => inBand.has(s))?.id ?? null;
-    // The same band, measured now: when a hold ends right after an instant jump, the observer has not
-    // reported the new place yet.
+    const pick = () => {
+      if (window.scrollY < 40) return "top";
+      return sections.find((s) => inBand.has(s))?.id ?? null;
+    };
     const pickNow = () => {
+      if (window.scrollY < 40) return "top";
       const top = window.innerHeight * 0.4;
       const bottom = window.innerHeight * 0.45;
       return (
@@ -159,11 +152,9 @@ function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${strin
         takeOver();
         onSettled?.();
       };
-      // Chrome fires a scrollend just after the instant hop of a long jump, before the glide ends.
       const onScrollEnd = () => {
         if (arrived?.() ?? true) end();
       };
-      // Without scrollend (or with nothing to scroll), let go once the page has been still a moment.
       const settle = () => {
         window.clearTimeout(idle);
         idle = window.setTimeout(end, 250);
@@ -177,11 +168,6 @@ function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${strin
     };
     holdRef.current = hold;
 
-    // Any other plain click on an in-page link: the logo, the desktop links, the hero's button, a card's
-    // call to action, the footer. The bar and the sheet jump themselves (preventDefault), so they are
-    // skipped here. The link stays the browser's: nothing is prevented, so its hash, its history entry
-    // and the position Back returns to are written as ever. One frame later, with that jump under way,
-    // a long one is cut short.
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || modified(e) || !(e.target instanceof Element)) return;
       const link = e.target.closest<HTMLAnchorElement>('a[href^="#"]');
@@ -201,31 +187,36 @@ function useCurrentSection(): { current: string | null; jumpTo: (hash: `#${strin
       mo.disconnect();
       io.disconnect();
     };
-  }, []);
+  }, [isHome]);
 
-  /**
-   * The bar's and the sheet's jump: replaces the hash (Back still leaves the page), holds the mark,
-   * and focuses the landing's heading once the scroll settles. False when the target is missing.
-   */
   const jumpTo = useCallback((hash: `#${string}`): boolean => {
     const target = document.getElementById(hash.slice(1));
     if (!target) return false;
     const section = target.closest<HTMLElement>("main > section[id]");
+    const isTop = hash === "#top";
     const settled = () => {
-      // Next's router writes the URL of the entry the sheet stepped back to once its own update commits,
-      // which can land after the jump began; the address should name where the visitor arrived.
       if (location.hash !== hash) replaceHash(hash);
       focusLanding(target);
     };
-    if (section) holdRef.current(section.id, settled, () => arrivedAt(target));
+    if (section) holdRef.current(section.id, settled, () => (isTop ? window.scrollY <= 2 : arrivedAt(target)));
     replaceHash(hash);
-    // A short trip glides by CSS scroll-behavior; reduced motion and the visitor's pause jump at once.
-    if (!hopTowards(target)) target.scrollIntoView({ block: "start", behavior: motionOff() ? "instant" : "auto" });
+    if (isTop) {
+      if (motionOff()) {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      } else if (window.scrollY > window.innerHeight * 1.5) {
+        window.scrollTo({ top: 120, behavior: "instant" });
+        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    } else if (!hopTowards(target)) {
+      target.scrollIntoView({ block: "start", behavior: motionOff() ? "instant" : "auto" });
+    }
     if (!section) requestAnimationFrame(settled);
     return true;
   }, []);
 
-  return { current, jumpTo };
+  return { current: isHome ? current : null, jumpTo };
 }
 
 /** The links' inline padding: the bar spans the label, not the pill. */
@@ -233,10 +224,6 @@ const LINK_PAD = 14;
 /** Where the desktop links show (lg:block below). */
 const DESKTOP_LINKS = "(min-width: 64rem)";
 
-/**
- * Moves the one indicator under `id`'s link, or fades it out. Coming back from hidden, or after a
- * resize, it jumps into place instead of sliding from where it was.
- */
 function placeIndicator(nav: HTMLElement, bar: HTMLElement, id: string | null, jump: boolean) {
   const link = id ? nav.querySelector<HTMLElement>(`a[href="#${id}"]`) : null;
   if (!link || !link.offsetWidth) {
@@ -249,25 +236,22 @@ function placeIndicator(nav: HTMLElement, bar: HTMLElement, id: string | null, j
   bar.style.setProperty("--s", String(Math.max(link.offsetWidth - LINK_PAD * 2, 0) / 100));
   bar.setAttribute("data-on", "");
   if (snap) {
-    bar.getBoundingClientRect(); // commit the new place before transitions come back
+    bar.getBoundingClientRect();
     bar.removeAttribute("data-jump");
   }
 }
 
-function DesktopLinks({ active }: { active: string | null }) {
+function DesktopLinks({ active, isHome }: { active: string | null; isHome: boolean }) {
   const navRef = useRef<HTMLElement>(null);
   const barRef = useRef<HTMLSpanElement>(null);
   const activeRef = useRef(active);
 
   useLayoutEffect(() => {
     activeRef.current = active;
-    // Below lg the links are not displayed: measuring them would only force a style and layout pass on
-    // every section change while a phone scrolls. The ResizeObserver places the bar when they appear.
     if (!window.matchMedia(DESKTOP_LINKS).matches) return;
     if (navRef.current && barRef.current) placeIndicator(navRef.current, barRef.current, active, false);
   }, [active]);
 
-  // Fonts arriving, the window resizing or the links first showing at lg move them: follow without sliding.
   useEffect(() => {
     const nav = navRef.current;
     const bar = barRef.current;
@@ -282,13 +266,19 @@ function DesktopLinks({ active }: { active: string | null }) {
       <ul className="flex items-center gap-2">
         {LINKS.map((l) => (
           <li key={l.id}>
-            <a
-              href={`#${l.id}`}
-              aria-current={active === l.id ? "location" : undefined}
-              className="nv-nav-link focus-ring"
-            >
-              {l.label}
-            </a>
+            {isHome ? (
+              <a
+                href={`#${l.id}`}
+                aria-current={active === l.id ? "location" : undefined}
+                className="nv-nav-link focus-ring"
+              >
+                {l.label}
+              </a>
+            ) : (
+              <Link href={`/#${l.id}`} className="nv-nav-link focus-ring">
+                {l.label}
+              </Link>
+            )}
           </li>
         ))}
       </ul>
@@ -297,11 +287,6 @@ function DesktopLinks({ active }: { active: string | null }) {
   );
 }
 
-/**
- * Mounts the chrome signals store (chrome-signals.ts), which writes the zone, hero-CTA and typing
- * attributes on <html> that the pill, the bar and the corner follow in CSS. A leaf of its own, so a
- * zone change re-renders nothing visible.
- */
 function ChromeSignalsStore() {
   useChromeSignals();
   return null;
@@ -311,21 +296,21 @@ type Pending = { kind: "section"; hash: `#${string}` } | { kind: "minute" };
 
 const MENU_MARK = "nvMenu";
 
-/** The current history entry is the one the open sheet pushed. */
 function isMenuEntry(): boolean {
   const state: unknown = window.history.state;
   return typeof state === "object" && state !== null && (state as Record<string, unknown>)[MENU_MARK] === 1;
 }
 
 /**
- * The fixed chrome: a floating pill with in-page links (lg), Log in while booking is live, and the one
- * accent action; below lg a menu button opens a sheet with every section, Take a minute and the
- * callback; below 640px a bottom bar (bottom-bar.tsx) whose Menu opens the same sheet. Which of the
- * pill, its action and the bar shows is CSS on the chrome signals. Links are plain `#id` anchors, so
- * they work without JS and keep any query string.
+ * Airy Nivar Teal fixed header:
+ * - Mobile (< 640px): Nivar Logo + crisp static HSR Layout clinical badge on the left; accessible
+ *   Book pill (/book) + clean Menu button on the right (no fake dropdown, no heavy dark circle).
+ * - Desktop (>= 640px): Frosted floating pill with scroll-spy links, Log in, and Book a visit (/book).
  */
 export function SiteNav() {
-  const { current, jumpTo } = useCurrentSection();
+  const pathname = usePathname();
+  const isHome = pathname === "/";
+  const { current, jumpTo } = useCurrentSection(isHome);
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
@@ -333,20 +318,12 @@ export function SiteNav() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  // The trigger that opened the sheet (the pill's menu button or the bar's Menu tab): focus returns to
-  // it, and Take a minute's orb rises from it.
   const openerRef = useRef<HTMLElement | null>(null);
   const landingRef = useRef<HTMLElement | null>(null);
-  // The sheet locks page scroll and restores it on close, which would undo a jump made while it is
-  // open. So a choice closes it first; the jump (or Take a minute) happens once it has closed.
   const pending = useRef<Pending | null>(null);
-  // Back closes the sheet, as it closes Take a minute: opening pushes one entry (no URL; Next copies
-  // its own state into it), and a close from the sheet's UI steps back over it. This settles once
-  // that step has landed.
   const stepBack = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
-    // Portal into the landing root, so the sheet and its dim resolve the teal tokens.
     landingRef.current = headerRef.current?.closest<HTMLElement>("[data-landing]") ?? null;
     const onScroll = () => setScrolled(window.scrollY > 4);
     onScroll();
@@ -355,9 +332,6 @@ export function SiteNav() {
   }, []);
 
   useEffect(() => {
-    // WCAG 2.4.11: Chrome leaves a focused text field where it is once part of it shows,
-    // ignoring its scroll-margin, so Shift+Tab can park the phone or Name field under the pill. A stop
-    // wholly above the screen is left to Chrome, which centres it.
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target;
       const header = headerRef.current;
@@ -371,7 +345,6 @@ export function SiteNav() {
     return () => document.removeEventListener("focusin", onFocusIn);
   }, []);
 
-  /** Closes the sheet from its own UI, stepping back over its history entry. */
   const close = useCallback(() => {
     setOpen(false);
     if (!isMenuEntry()) return;
@@ -394,14 +367,13 @@ export function SiteNav() {
     const onPop = () => {
       if (!isMenuEntry()) setOpen(false);
     };
-    // A close that is still stepping back over the previous entry lands first.
     void stepBack.current.then(() => {
       if (!live) return;
       if (!isMenuEntry()) {
         try {
           window.history.pushState({ [MENU_MARK]: 1 }, "");
         } catch {
-          // A sandboxed frame can refuse history writes; Back then simply leaves the page as before.
+          // Sandboxed frame fallback
         }
       }
       window.addEventListener("popstate", onPop);
@@ -412,7 +384,6 @@ export function SiteNav() {
     };
   }, [open]);
 
-  // At lg the menu button goes away, so an open sheet closes.
   useEffect(() => {
     if (!open) return;
     const wide = window.matchMedia("(min-width: 64rem)");
@@ -425,7 +396,10 @@ export function SiteNav() {
 
   const choose = (e: ReactMouseEvent<HTMLAnchorElement>) => {
     const { hash } = e.currentTarget;
-    if (!hash) return;
+    if (!isHome || !hash) {
+      setOpen(false);
+      return;
+    }
     e.preventDefault();
     pending.current = { kind: "section", hash: hash as `#${string}` };
     close();
@@ -436,13 +410,11 @@ export function SiteNav() {
     close();
   };
 
-  // Log in leaves through the sheet's own entry, so Back from it returns to this page, not to a
-  // closed sheet. A new-tab click leaves the sheet as it is.
-  const logIn = (e: ReactMouseEvent<HTMLAnchorElement>) => {
+  const navigateRoute = (href: string) => (e: ReactMouseEvent<HTMLAnchorElement>) => {
     if (modified(e)) return;
     if (isMenuEntry()) {
       e.preventDefault();
-      router.replace("/login");
+      router.replace(href);
     }
     setOpen(false);
   };
@@ -451,21 +423,18 @@ export function SiteNav() {
     const next = pending.current;
     if (isOpen || !next) return;
     pending.current = null;
-    // Only once the step back has landed: it would undo a jump made before it, and Take a minute's
-    // own history entry must come after it.
     void stepBack.current.then(() => {
       if (next.kind === "minute") {
         openTakeAMinute("", openerRef.current);
         return;
       }
-      // The scroll lock lets go in the same tick that reports the close as complete.
       requestAnimationFrame(() => {
         if (!jumpTo(next.hash)) openerRef.current?.focus();
       });
     });
   };
 
-  const desktopActive = current ? (LINK_FOR[current] ?? null) : null;
+  const desktopActive = isHome && current ? (LINK_FOR[current] ?? null) : null;
   const wa = whatsappHref();
 
   return (
@@ -480,33 +449,66 @@ export function SiteNav() {
       onOpenChangeComplete={afterClose}
     >
       <header ref={headerRef} className="nv-nav" data-scrolled={scrolled ? "" : undefined}>
-        {/* The links sit at the pill's true centre from xl; at lg the three groups simply spread out. */}
-        <div className="nv-nav-bar mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-2 pr-2 pl-5 xl:grid xl:grid-cols-[1fr_auto_1fr]">
-          <a
-            href="#top"
-            aria-label="Nivar home"
-            className="nv-nav-logo -mx-1 -my-2 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
-          >
-            <Logo size="sm" />
-          </a>
+        <div className="nv-nav-bar mx-auto flex h-16 max-w-[1220px] items-center justify-between gap-2 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] sm:pr-2 sm:pl-5 xl:grid xl:grid-cols-[1fr_auto_1fr]">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            {isHome ? (
+              <a
+                href="#top"
+                aria-label="Nivar home"
+                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+              >
+                <Logo size="sm" />
+              </a>
+            ) : (
+              <Link
+                href="/"
+                aria-label="Nivar home"
+                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+              >
+                <Logo size="sm" />
+              </Link>
+            )}
+            {/* Crisp static Nivar Teal area badge on mobile — honest about single HSR Layout service zone, never a fake dropdown. */}
+            <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-primary/12 bg-aqua/75 px-2.5 py-1 text-[0.75rem] leading-none font-medium text-primary max-[359px]:hidden sm:hidden">
+              <MapPin aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
+              <span className="truncate">HSR Layout</span>
+            </span>
+          </div>
 
-          <DesktopLinks active={desktopActive} />
+          <DesktopLinks active={desktopActive} isHome={isHome} />
 
           <div className="nv-nav-end">
+            {/* Mobile (< 640px): airy Nivar Teal Book pill + subtle Menu trigger */}
+            <Link
+              href="/book"
+              className={buttonClass(
+                "accent",
+                "h-10 px-3.5 text-[0.875rem] shadow-xs sm:hidden",
+                "sm",
+              )}
+            >
+              <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
+              Book
+            </Link>
+            <Dialog.Trigger
+              aria-label="Open menu"
+              className="nv-nav-menu inline-flex size-11 items-center justify-center rounded-full bg-wash/85 p-0 text-ink focus-ring sm:hidden"
+            >
+              <MenuGlyph />
+            </Dialog.Trigger>
+
             {bookingEnabled && (
               <Link href="/login" className={buttonClass("ghost", "hidden hover:bg-aqua/70 sm:inline-flex", "sm")}>
                 Log in
               </Link>
             )}
-            {/* On phones it shows only while the hero's own button is below the fold, and the menu button
-                beside it is then its glyph alone; from 640px it turns quiet at the form and the footer
-                (site-nav.css). Its box always stays. */}
-            <a href="#callback" className={buttonClass("accent", "nv-nav-cta", "sm")}>
-              Request a callback
-            </a>
+            <Link href="/book" className={buttonClass("accent", "nv-nav-cta max-sm:hidden", "sm")}>
+              <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
+              Book a visit
+            </Link>
 
-            {/* The word and the bar's own glyph: this and the bar's Menu tab are one control in two places. */}
-            <Dialog.Trigger ref={triggerRef} aria-label="Open menu" className="nv-nav-menu focus-ring lg:hidden">
+            {/* Tablet (sm..lg) menu button */}
+            <Dialog.Trigger ref={triggerRef} aria-label="Open menu" className="nv-nav-menu focus-ring max-sm:hidden lg:hidden">
               <span>Menu</span>
               <MenuGlyph />
             </Dialog.Trigger>
@@ -521,21 +523,30 @@ export function SiteNav() {
           data-landing=""
           aria-modal="true"
           className="nv-nav-sheet"
-          // A tap focuses the sheet itself (no keyboard, no ring); a key or click lands on Close, where
-          // the menu button was.
           initialFocus={(type) => (type === "touch" ? popupRef.current : closeRef.current)}
           finalFocus={() => pending.current?.kind !== "section"}
         >
           <div className="nv-nav-sheet-head">
-            <div className="flex h-16 items-center justify-between pr-2 pl-5">
-              <a
-                href="#top"
-                aria-label="Nivar home"
-                onClick={choose}
-                className="nv-nav-logo -mx-1 -my-2 inline-flex h-11 min-w-11 items-center justify-start overflow-hidden rounded-full px-1 py-2 focus-ring"
-              >
-                <Logo size="sm" />
-              </a>
+            <div className="flex h-16 items-center justify-between pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-2 sm:pl-5">
+              {isHome ? (
+                <a
+                  href="#top"
+                  aria-label="Nivar home"
+                  onClick={choose}
+                  className="nv-nav-logo -mx-1 -my-2 inline-flex h-11 min-w-11 items-center justify-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+                >
+                  <Logo size="sm" />
+                </a>
+              ) : (
+                <Link
+                  href="/"
+                  aria-label="Nivar home"
+                  onClick={navigateRoute("/")}
+                  className="nv-nav-logo -mx-1 -my-2 inline-flex h-11 min-w-11 items-center justify-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+                >
+                  <Logo size="sm" />
+                </Link>
+              )}
               <Dialog.Close ref={closeRef} aria-label="Close menu" className="nv-nav-menu focus-ring">
                 <span>Close</span>
                 <X aria-hidden />
@@ -544,51 +555,101 @@ export function SiteNav() {
           </div>
           <Dialog.Title className="sr-only">Menu</Dialog.Title>
           <Dialog.Description className="sr-only">
-            The sections of this page, Take a minute and the callback form.
+            Site sections, Health guide, Take a minute, and booking actions.
           </Dialog.Description>
 
           <nav aria-label="Sections">
             <ul className="nv-nav-rows">
-              {SHEET_LINKS.map((l, i) => (
-                <li
-                  key={l.id}
-                  className="nv-nav-stagger"
-                  style={{ "--i": i } as CSSProperties}
-                  data-on={current === l.id ? "" : undefined}
-                >
-                  <a
-                    href={`#${l.id}`}
-                    onClick={choose}
-                    aria-current={current === l.id ? "location" : undefined}
-                    className="nv-nav-row focus-ring"
+              {SHEET_LINKS.map((l, i) => {
+                if ("route" in l && l.route) {
+                  const active = pathname === l.route;
+                  return (
+                    <li
+                      key={l.route}
+                      className="nv-nav-stagger"
+                      style={{ "--i": i } as CSSProperties}
+                      data-on={active ? "" : undefined}
+                    >
+                      <Link
+                        href={l.route}
+                        onClick={navigateRoute(l.route)}
+                        aria-current={active ? "page" : undefined}
+                        className="nv-nav-row focus-ring"
+                      >
+                        {l.label}
+                      </Link>
+                    </li>
+                  );
+                }
+                const sectionId = l.id!;
+                const active = isHome && current === sectionId;
+                return (
+                  <li
+                    key={sectionId}
+                    className="nv-nav-stagger"
+                    style={{ "--i": i } as CSSProperties}
+                    data-on={active ? "" : undefined}
                   >
-                    {l.label}
-                  </a>
-                </li>
-              ))}
+                    {isHome ? (
+                      <a
+                        href={`#${sectionId}`}
+                        onClick={choose}
+                        aria-current={active ? "location" : undefined}
+                        className="nv-nav-row focus-ring"
+                      >
+                        {l.label}
+                      </a>
+                    ) : (
+                      <Link
+                        href={`/#${sectionId}`}
+                        onClick={navigateRoute(`/#${sectionId}`)}
+                        className="nv-nav-row focus-ring"
+                      >
+                        {l.label}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </nav>
 
-          {/* A setting, not a place: quieter than the rows. Empty (and gone) when the OS already asks for less motion. */}
           <div className="nv-nav-quiet nv-nav-stagger" style={{ "--i": SHEET_LINKS.length } as CSSProperties}>
             <MotionToggle className="nv-nav-pause" />
           </div>
 
-          {/* The dock arrives with the first row: its callback is what most visitors opened the menu for. */}
           <div className="nv-nav-dock nv-nav-stagger">
+            <Link
+              href="/book"
+              onClick={navigateRoute("/book")}
+              className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
+            >
+              <CalendarCheck2 aria-hidden className="size-5!" />
+              Book a home visit
+            </Link>
+            {isHome ? (
+              <a
+                href="#callback"
+                onClick={choose}
+                className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
+              >
+                Request a callback
+              </a>
+            ) : (
+              <Link
+                href="/#callback"
+                onClick={navigateRoute("/#callback")}
+                className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
+              >
+                Request a callback
+              </Link>
+            )}
             {wa && (
-              <WhatsAppLink href={wa} className={buttonClass("whatsapp", "h-14 text-[1.0625rem]", "lg")}>
-                <WhatsAppIcon className="size-5!" />
-                WhatsApp us
+              <WhatsAppLink href={wa} className={buttonClass("whatsapp", "h-12 text-[0.9375rem]", "md")}>
+                <WhatsAppIcon className="size-4.5!" />
+                Prefer WhatsApp? Chat now
               </WhatsAppLink>
             )}
-            <a
-              href="#callback"
-              onClick={choose}
-              className={buttonClass(wa ? "secondary" : "accent", "h-14 text-[1.0625rem]", "lg")}
-            >
-              Request a callback
-            </a>
             <button
               type="button"
               aria-haspopup="dialog"
@@ -602,11 +663,10 @@ export function SiteNav() {
               Take a minute
             </button>
             {bookingEnabled && (
-              <Link href="/login" onClick={logIn} className={buttonClass("secondary", "nv-nav-dock-half px-2.5")}>
+              <Link href="/login" onClick={navigateRoute("/login")} className={buttonClass("secondary", "nv-nav-dock-half px-2.5")}>
                 Log in
               </Link>
             )}
-            {/* On phones a second Close sits under the thumb, below where the bar's Menu tab is. */}
             <div className="nv-nav-dock-end">
               <EmergencyLine />
               <Dialog.Close aria-label="Close menu" className="nv-nav-close focus-ring">

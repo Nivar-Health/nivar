@@ -78,7 +78,7 @@ export function Programmes({ packages, after }: { packages: Package[]; after?: R
   return (
     <ul
       className={cn(
-        "nv-disc-group nv-chk-list mt-7 sm:mt-12 sm:grid sm:grid-cols-2 sm:gap-5 lg:mt-14",
+        "nv-disc-group nv-chk-list mt-5 sm:mt-12 sm:grid sm:grid-cols-2 sm:gap-5 lg:mt-14",
         LG_COLS[packages.length] ?? "lg:grid-cols-3",
       )}
       {...revealProps()}
@@ -133,7 +133,9 @@ function PackageRow({ pkg: p }: { pkg: Package }) {
           name={p.name}
           ask={`the ${p.name} package`}
           from={p.price}
+          bookHref={`/book?package=${p.slug}`}
           priceLabel={price}
+          label="Book check-up"
           className="nv-chk-cta max-sm:h-12 max-sm:w-full"
         />
       </Disclosure>

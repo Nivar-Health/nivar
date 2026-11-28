@@ -343,11 +343,15 @@ function keepAboveKeyboard(field: HTMLElement, from: HTMLElement, to: HTMLElemen
   if (!vv) return () => {};
   const place = () => {
     if (document.activeElement !== field) return;
+    const header = document.querySelector<HTMLElement>("[data-landing] > header");
+    const navBottom =
+      header && getComputedStyle(header).visibility === "visible" ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
     const top = from.getBoundingClientRect().top;
     const bottom = to.getBoundingClientRect().bottom;
-    const visTop = vv.offsetTop;
+    const visTop = Math.max(vv.offsetTop, navBottom);
     const visBottom = vv.offsetTop + vv.height;
-    if (bottom - top <= vv.height - 24) {
+    const available = visBottom - visTop;
+    if (bottom - top <= available - 24) {
       if (top >= visTop + 8 && bottom <= visBottom - 8) return;
       window.scrollBy({ top: top - (visTop + 12), behavior: "instant" });
     } else {
@@ -382,17 +386,17 @@ function settle(el: Element | null | undefined, delay = 0) {
 }
 
 const FIELD =
-  "h-13 w-full scroll-mt-28 rounded-xl border border-input bg-white px-4 text-base text-foreground transition-[border-color,background-color] duration-160 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-solid focus-visible:outline-transparent hover:border-input-hover focus-visible:border-primary focus-visible:shadow-[0_0_0_1px_var(--primary),0_0_0_5px_color-mix(in_oklab,var(--primary)_14%,transparent)] aria-invalid:border-danger aria-invalid:bg-danger-bg aria-invalid:focus-visible:shadow-[0_0_0_1px_var(--danger),0_0_0_5px_color-mix(in_oklab,var(--danger)_14%,transparent)]";
+  "h-13 w-full scroll-mt-28 scroll-mb-24 rounded-xl border border-input bg-white px-4 text-base text-foreground transition-[border-color,background-color] duration-160 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-solid focus-visible:outline-transparent hover:border-input-hover focus-visible:border-primary focus-visible:shadow-[0_0_0_1px_var(--primary),0_0_0_5px_color-mix(in_oklab,var(--primary)_14%,transparent)] aria-invalid:border-danger aria-invalid:bg-danger-bg aria-invalid:focus-visible:shadow-[0_0_0_1px_var(--danger),0_0_0_5px_color-mix(in_oklab,var(--danger)_14%,transparent)]";
 
 /**
- * 44px pills; pressed: a tint and, with motion, a 0.98 scale (90 ms in, 180 ms out). The chosen pill
+ * 48px pills on phones (44px from sm); pressed: a tint and, with motion, a 0.98 scale (90 ms in, 180 ms out). The chosen pill
  * shows a check as well as its fill, so the state never rests on colour. In forced colours it keeps its
  * own Highlight fill: without forced-color-adjust:none the browser would paint a Canvas backplate behind
  * HighlightText and the label would vanish. In the two-by-two grid the sides are 6px and the check sits
  * 2px from the words, so "Someone else" with its check keeps one line in a 128px cell at 360.
  */
 const RADIO_PILL =
-  "relative inline-flex h-11 cursor-pointer items-center justify-center gap-1 rounded-full border border-input bg-card px-4 whitespace-nowrap min-[22.5rem]:max-[32rem]:gap-0.5 min-[22.5rem]:max-[32rem]:px-1.5 text-[0.9375rem] font-medium text-foreground transition-[background-color,border-color,color,transform] duration-180 ease-standard select-none hover:bg-muted active:bg-aqua-2/60 active:duration-90 motion-safe:active:scale-[0.98] has-[:checked]:border-primary has-[:checked]:bg-aqua has-[:checked]:text-primary has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-ring forced-colors:has-[:checked]:border-[Highlight] forced-colors:has-[:checked]:bg-[Highlight] forced-colors:has-[:checked]:text-[HighlightText] forced-colors:has-[:checked]:forced-color-adjust-none forced-colors:has-[:checked]:outline-[CanvasText]";
+  "relative inline-flex h-12 sm:h-11 cursor-pointer items-center justify-center gap-1 rounded-full border border-input bg-card px-4 whitespace-nowrap min-[22.5rem]:max-[32rem]:gap-0.5 min-[22.5rem]:max-[32rem]:px-1.5 text-[0.9375rem] font-medium text-foreground transition-[background-color,border-color,color,transform] duration-180 ease-standard select-none hover:bg-muted active:bg-aqua-2/60 active:duration-90 motion-safe:active:scale-[0.98] has-[:checked]:border-primary has-[:checked]:bg-aqua has-[:checked]:text-primary has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-ring forced-colors:has-[:checked]:border-[Highlight] forced-colors:has-[:checked]:bg-[Highlight] forced-colors:has-[:checked]:text-[HighlightText] forced-colors:has-[:checked]:forced-color-adjust-none forced-colors:has-[:checked]:outline-[CanvasText]";
 
 /**
  * Text button in the success state. Text flows inline; the outline hugs the text and ::before makes
@@ -613,6 +617,14 @@ export function CallbackForm() {
       if (errors.message) setErrors((e) => ({ ...e, message: undefined }));
     }
     if (need || label) setTopic(label);
+
+    // A link inside a closing dialog (e.g. Quick Book sheet) handles its own scroll and landing focus
+    // once Base UI unlocks scroll on close; skip afterJump here so we never fight the dialog's scroll lock.
+    if (link.closest('[role="dialog"]')) {
+      cancelJump.current?.();
+      cancelJump.current = null;
+      return;
+    }
 
     const reduced = prefersReducedMotion();
     const section = document.getElementById("callback");
@@ -839,7 +851,7 @@ export function CallbackForm() {
             <FileText aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
             <span>
               Keep the prescription ready if you have one.{" "}
-              <a href="#visit-prep" className={cn(SUCCESS_ACTION, "font-semibold whitespace-nowrap text-primary decoration-primary/40")}>
+              <a href="/health-guide#visit-prep" className={cn(SUCCESS_ACTION, "font-semibold whitespace-nowrap text-primary decoration-primary/40")}>
                 See what to keep ready
               </a>
             </span>
@@ -916,7 +928,7 @@ export function CallbackForm() {
 
         <fieldset>
           <legend className="flex w-full items-baseline justify-between gap-x-1.5 text-[0.9375rem] font-medium text-balance text-foreground">
-            Who is the visit for? <span className="text-sm font-normal text-muted-foreground">Optional</span>
+            Who is it for? <span className="text-sm font-normal text-muted-foreground">Optional</span>
           </legend>
           {/* 360 to 511px: two by two, never 3 + 1. Narrower they wrap 2 + 2 anyway; wider all four fit one row. */}
           <div
@@ -972,7 +984,7 @@ export function CallbackForm() {
       <Field
         label="Mobile number"
         htmlFor={id("phone")}
-        hint="We use your name and number only to contact you about this request."
+        hint="Used only for this callback."
         hintId={id("phone-hint")}
         error={errors.phone}
         errorId={id("phone-error")}
@@ -1010,15 +1022,11 @@ export function CallbackForm() {
         </div>
       </Field>
 
-      {/* The area, said once; the request still carries the city (CITY). */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         <p className="flex items-start gap-2 text-small text-pretty text-ink-2">
           <MapPin aria-hidden className="mt-1 size-4 shrink-0 text-primary" />
-          <span>
-            We visit homes in {SITE.area}, {SITE.city}. A little further away? Ask us anyway.
-          </span>
+          <span>HSR Layout &amp; nearby · Outside HSR or abroad? Add a note.</span>
         </p>
-        {/* The number field takes Indian mobiles only; from abroad, WhatsApp is the way in. */}
         {wa && (
           <p className="pl-6 text-small text-pretty text-ink-2">
             Outside India?{" "}
@@ -1044,7 +1052,7 @@ export function CallbackForm() {
           id="callback-more"
           ref={noteRef}
           className="nv-disc--quiet"
-          title="Add a note or preferred language"
+          title="Note or call language"
           meta={noteMeta}
           onToggle={(e) => setNoteOpen(e.currentTarget.open)}
           bodyClassName="flex flex-col gap-6 pt-1"
@@ -1156,7 +1164,7 @@ export function CallbackForm() {
           className={buttonClass(
             "accent",
             // Not ready yet looks the same: it lasts a moment, and a grey flash on every visit would read as broken.
-            "h-14 w-full text-[1.0625rem] duration-180 active:bg-marigold-hover active:duration-90 disabled:opacity-100 motion-safe:active:scale-[0.97] motion-reduce:active:scale-100 sm:h-13",
+            "h-14 w-full scroll-mb-24 text-[1.0625rem] duration-180 active:bg-marigold-hover active:duration-90 disabled:opacity-100 motion-safe:active:scale-[0.97] motion-reduce:active:scale-100 sm:h-13",
             "lg",
           )}
         >
