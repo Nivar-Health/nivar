@@ -387,10 +387,16 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   const customers: SeededCustomer[] = [];
   for (const [i, c] of CUSTOMERS.entries()) customers.push(await seedCustomer(c, 60 - i * 4));
 
-  // Clear operational tables cleanly (using purge RPC so immutable signed clinical_reports cascade safely during reseed).
+  // Clear operational tables cleanly (using purge RPC when present so immutable signed clinical_reports cascade safely).
   {
     const { error } = await sb.rpc("purge_bookings_for_cleanup", { p_ids: null });
-    if (error) fail("rpc purge_bookings_for_cleanup", error);
+    if (error) {
+      if (error.code === "PGRST202" || /purge_bookings_for_cleanup/i.test(error.message ?? "")) {
+        await deleteAll(sb, "bookings");
+      } else {
+        fail("rpc purge_bookings_for_cleanup", error);
+      }
+    }
   }
   await deleteAll(sb, "leads");
   await deleteAll(sb, "patients");
