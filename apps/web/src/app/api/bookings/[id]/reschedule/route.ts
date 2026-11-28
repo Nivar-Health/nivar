@@ -6,6 +6,7 @@ import { withAuth } from "@/server/auth";
 import { idOf, roleLabel } from "@/server/booking-status";
 import { checkStaffSlotConflict, loadForUser, publishBooking } from "@/server/bookings";
 import { badRequest, conflict, json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { notifyAdmins, notifyUsers } from "@/server/realtime";
 import { SLOT_CAPACITY, countsTowardSlotCapacity, slotAvailability } from "@/server/slots";
 import { supabaseAdmin } from "@/server/supabase";
@@ -132,7 +133,7 @@ export const POST = withAuth<{ id: string }>(
         : Promise.resolve(),
     ]);
 
-    return json({ booking: payload });
+    return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
   },
   { roles: ["customer", "admin"] },
 );

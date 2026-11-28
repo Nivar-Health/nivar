@@ -498,7 +498,7 @@ function ClinicalRecordSection({
                 <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                   <span>Smart ECG</span>
                   <span className="text-xs font-normal text-muted-foreground">
-                    {ecg.rhythm || "Rhythm pending MD review"}
+                    {ecg.rhythm || "Rhythm pending doctor review"}
                     {ecg.heartRate ? ` · ${Math.round(ecg.heartRate)} bpm` : ""}
                   </span>
                   <span

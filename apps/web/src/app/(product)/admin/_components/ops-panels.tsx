@@ -271,7 +271,7 @@ export function LiveOperations({
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:flex-col md:items-end">
                     <StatusBadge status={b.status} size="sm" />
                     {b.status === "consult" && since && (
-                      <ElapsedSlaTimer since={since} warnMin={3} breachMin={5} prefix="MD" nowMs={nowMs} compact />
+                      <ElapsedSlaTimer since={since} warnMin={3} breachMin={5} prefix="Dr" nowMs={nowMs} compact />
                     )}
                     {b.status === "en_route" && (
                       b.slaArrivalDueAt ? (

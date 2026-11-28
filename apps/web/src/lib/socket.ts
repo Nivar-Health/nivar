@@ -16,6 +16,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { bookingPathForRole, useAuth } from "@/lib/auth";
+import { mergeBooking } from "@/lib/booking-merge";
 import { getSupabase } from "@/lib/supabase";
 import type {
   Booking,
@@ -455,30 +456,6 @@ export function useSignalling(): Signalling | null {
 // Booking
 // ---------------------------------------------------------------------------
 
-/**
- * Broadcast payloads may carry bare ids for customer / nurse / doctor. Keep the
- * populated object we already have when the id is unchanged.
- */
-function mergeBooking(prev: Booking | null, next: Booking): { booking: Booking; stale: boolean } {
-  if (!prev || prev.id !== next.id) {
-    return { booking: next, stale: typeof next.customer === "string" };
-  }
-  let stale = false;
-  const merged: Booking = { ...next };
-  for (const key of ["customer", "nurse", "doctor"] as const) {
-    const incoming = next[key];
-    const existing = prev[key];
-    if (typeof incoming === "string") {
-      if (existing && typeof existing === "object" && existing.id === incoming) {
-        (merged as unknown as Record<string, unknown>)[key] = existing;
-      } else {
-        stale = true;
-      }
-    }
-  }
-  return { booking: merged, stale };
-}
-
 interface BookingState {
   id: string | null;
   booking: Booking | null;
@@ -497,10 +474,13 @@ export interface UseBookingResult {
 }
 
 /**
- * Loads GET /bookings/:id, joins the booking channel and keeps the booking live
- * via `booking:updated`. Refetches after the channel resubscribes to catch up.
+ * Loads GET /bookings/:id, subscribes to live `booking:updated` updates, and refetches after
+ * reconnect to catch up. For Admins (Decision D6), listens ONLY to the PHI-masked `admin` topic
+ * instead of joining unmasked `booking:<id>`, preventing Tier-2 PHI wire leaks without Break-Glass.
  */
 export function useBooking(bookingId: string | null | undefined): UseBookingResult {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [state, setState] = useState<BookingState>({
     id: null,
     booking: null,
@@ -509,7 +489,8 @@ export function useBooking(bookingId: string | null | undefined): UseBookingResu
   });
   const [nonce, setNonce] = useState(0);
 
-  useBookingRoom(bookingId);
+  // Admins listen on their already-joined PHI-masked `admin` channel instead of unmasked `booking:<id>`.
+  useBookingRoom(isAdmin ? null : bookingId);
 
   useEffect(() => {
     if (!bookingId) return;
@@ -544,7 +525,7 @@ export function useBooking(bookingId: string | null | undefined): UseBookingResu
     [],
   );
 
-  // Live updates from the booking channel itself (the user channel copy is for lists).
+  // Live updates: participants listen on `booking:<id>`; admins listen on PHI-masked `admin`.
   const onUpdated = useEffectEvent((payload: { booking: Booking }) => {
     const next = payload?.booking;
     if (!next || next.id !== bookingId) return;
@@ -554,16 +535,18 @@ export function useBooking(bookingId: string | null | undefined): UseBookingResu
   });
   useEffect(() => {
     if (!bookingId) return;
-    return addBinding("booking:updated", { topic: topics.booking(bookingId) }, (payload) =>
+    const topic = isAdmin ? topics.admin : topics.booking(bookingId);
+    return addBinding("booking:updated", { topic }, (payload) =>
       onUpdated(payload as { booking: Booking }),
     );
-  }, [bookingId]);
+  }, [bookingId, isAdmin]);
 
   // Catch up on anything missed while the channel was down.
   useEffect(() => {
     if (!bookingId) return;
+    const topic = isAdmin ? topics.admin : topics.booking(bookingId);
     let wasDown = false;
-    return onTopicStatus(topics.booking(bookingId), (status) => {
+    return onTopicStatus(topic, (status) => {
       if (status === "closed" || status === "error") {
         wasDown = true;
       } else if (status === "subscribed" && wasDown) {
@@ -571,7 +554,7 @@ export function useBooking(bookingId: string | null | undefined): UseBookingResu
         reload();
       }
     });
-  }, [bookingId, reload]);
+  }, [bookingId, isAdmin, reload]);
 
   const current = bookingId && state.id === bookingId ? state : null;
   return {

@@ -30,7 +30,7 @@ const DEFAULT_LOOK = { icon: Activity, tone: "bg-aqua text-primary" };
  */
 export function SingleChecks({ services }: { services: Service[] }) {
   const checks = services
-    .filter((s) => s.code !== "CONSULT")
+    .filter((s) => s.code !== "CONSULT" && s.pricingMode !== "quote_required" && s.price > 0)
     .sort((a, b) => (a.code === "ECG" ? -1 : b.code === "ECG" ? 1 : 0));
   if (checks.length === 0) return null;
   const n = checks.length;

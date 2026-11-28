@@ -3,6 +3,7 @@ import { createAdminBooking } from "@/server/admin-bookings";
 import { withAuth } from "@/server/auth";
 import { PAYMENT_METHODS, PAYMENT_MODES, RELATIONS } from "@/server/bookings";
 import { json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { addressInputSchema, dateSchema, genderSchema, parseBody, phoneSchema, slotSchema, uuidSchema } from "@/server/validate";
 
 const schema = z
@@ -45,7 +46,7 @@ export const POST = withAuth(
       actor: { id: user.id, role: "admin", name: user.name },
       ...body,
     });
-    return json({ booking }, 201);
+    return json({ booking: maskBookingForAdmin(booking) }, 201);
   },
   { roles: ["admin"] },
 );

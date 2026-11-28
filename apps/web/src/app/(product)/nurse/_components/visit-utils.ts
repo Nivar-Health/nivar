@@ -38,6 +38,14 @@ export function getTestMeta(code: ServiceCode): { label: string; short: string; 
   return { label, short: label, icon: Activity };
 }
 
+/** Bedside nursing / lab procedure codes that are performed clinically rather than recorded as numeric vitals. */
+export const PROCEDURE_CODES = new Set<ServiceCode>(["INJECTION", "IV_DRIP", "WOUND_CARE", "BLOOD_TEST"]);
+
+/** True for diagnostic vitals/device readings that require numeric or waveform capture before consult. */
+export function isVitalReadingCode(code: ServiceCode): boolean {
+  return code !== "CONSULT" && !PROCEDURE_CODES.has(code);
+}
+
 /** Tests the nurse performs (everything except the doctor consult). */
 export function nurseTests(codes: ServiceCode[]): ServiceCode[] {
   return codes.filter((c) => c !== "CONSULT");

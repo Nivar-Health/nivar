@@ -39,15 +39,19 @@ function buildStructuredData(
     url: `${origin}/book?package=${encodeURIComponent(pkg.slug)}`,
   }));
 
-  const serviceOffers = services.map((svc) => ({
-    "@type": "Offer",
-    name: svc.name,
-    description: svc.description,
-    price: svc.price,
-    priceCurrency: "INR",
-    availability: "https://schema.org/InStock",
-    url: `${origin}/book?service=${encodeURIComponent(svc.code)}`,
-  }));
+  const serviceOffers = services.map((svc) => {
+    const isQuote = svc.pricingMode === "quote_required" || svc.price <= 0;
+    return {
+      "@type": "Offer",
+      name: svc.name,
+      description: svc.description,
+      ...(isQuote ? {} : { price: svc.price, priceCurrency: "INR" }),
+      availability: "https://schema.org/InStock",
+      url: isQuote
+        ? `${origin}/book?mode=rx`
+        : `${origin}/book?service=${encodeURIComponent(svc.code)}`,
+    };
+  });
 
   return {
     "@context": "https://schema.org",

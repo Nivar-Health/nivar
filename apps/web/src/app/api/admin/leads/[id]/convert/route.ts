@@ -4,6 +4,7 @@ import { withAuth } from "@/server/auth";
 import { PAYMENT_METHODS, PAYMENT_MODES, RELATIONS } from "@/server/bookings";
 import { conflict, json, notFound } from "@/server/errors";
 import { leadToApi, type LeadRow } from "@/server/mappers";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { emitLeadUpdated } from "@/server/realtime";
 import { supabaseAdmin } from "@/server/supabase";
 import { addressInputSchema, dateSchema, genderSchema, parseBody, slotSchema, uuidSchema } from "@/server/validate";
@@ -96,7 +97,7 @@ export const POST = withAuth<{ id: string }>(
 
     const apiLead = leadToApi(updatedLead as LeadRow);
     await emitLeadUpdated(apiLead);
-    return json({ booking, lead: apiLead }, 201);
+    return json({ booking: maskBookingForAdmin(booking), lead: apiLead }, 201);
   },
   { roles: ["admin"] },
 );

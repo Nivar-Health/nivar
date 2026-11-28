@@ -12,6 +12,7 @@ import {
   transition,
 } from "@/server/bookings";
 import { badRequest, conflict, json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { emitBookingRemoved, notifyUsers } from "@/server/realtime";
 import { parseBody, uuidSchema } from "@/server/validate";
 
@@ -118,7 +119,7 @@ export const POST = withAuth<{ id: string }>(
       }),
     ]);
 
-    return json({ booking: payload });
+    return json({ booking: maskBookingForAdmin(payload) });
   },
   { roles: ["admin"] },
 );

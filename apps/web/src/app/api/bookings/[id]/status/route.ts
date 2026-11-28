@@ -4,6 +4,7 @@ import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { cancelBooking, loadForUser, notifyStatusChange, publishBooking, transition, type RowPatch } from "@/server/bookings";
 import { forbidden, json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { parseBody } from "@/server/validate";
 
 const schema = z.object({
@@ -25,7 +26,7 @@ export const POST = withAuth<{ id: string }>(async (req, { user, params }) => {
       reason: note ?? null,
       metadata: { code: booking.code },
     });
-    return json({ booking: cancelled });
+    return json({ booking: user.role === "admin" ? maskBookingForAdmin(cancelled) : cancelled });
   }
   if (user.role === "customer") throw forbidden("Customers cannot change the visit status", "role_not_allowed");
   const booking = await loadForUser(user, params.id);
@@ -60,5 +61,5 @@ export const POST = withAuth<{ id: string }>(async (req, { user, params }) => {
         })
       : Promise.resolve(),
   ]);
-  return json({ booking: payload });
+  return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
 });

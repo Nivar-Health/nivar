@@ -30,7 +30,7 @@ const MAX_KM_FROM_AREA = 5;
 /** With no area chosen yet, the nearest area we know is filled in when it is this close. */
 const MAX_KM_TO_NEAREST = 8;
 
-export type AddressDraft = Omit<Address, "id"> & { id?: string };
+export type AddressDraft = Omit<Address, "id" | "lat" | "lng"> & { id?: string; lat?: number; lng?: number };
 
 /** Saves a new address onto the user's profile and returns the updated user. */
 export async function saveNewAddress(user: User, draft: AddressDraft): Promise<User> {

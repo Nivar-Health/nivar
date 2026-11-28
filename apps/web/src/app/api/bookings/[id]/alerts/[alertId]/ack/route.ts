@@ -5,6 +5,7 @@ import { withAuth } from "@/server/auth";
 import { assertAssigned, loadForUser, publishBooking } from "@/server/bookings";
 import { json, notFound } from "@/server/errors";
 import { clinicalAlertToApi, type ClinicalAlertRow } from "@/server/mappers";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
 
@@ -16,6 +17,7 @@ const schema = z.object({
 /**
  * POST /api/bookings/[id]/alerts/[alertId]/ack
  * Closed-loop clinical red-flag acknowledgement or ER escalation with mandatory reason & audit log.
+ * Returns updated booking enriched with current `alerts` & `activeAlertsCount` (PHI-masked for admin).
  */
 export const POST = withAuth<{ id: string; alertId: string }>(
   async (req, { user, params }) => {
@@ -47,16 +49,19 @@ export const POST = withAuth<{ id: string; alertId: string }>(
       .single();
     if (updErr) throw updErr;
 
-    // Recompute booking highest_alert_severity from remaining open alerts
-    const { data: remaining } = await sb
+    // Fetch all alerts on this booking so UI gets authoritative open/resolved state
+    const { data: allAlertRows } = await sb
       .from("clinical_alerts")
-      .select("severity")
+      .select("*")
       .eq("booking_id", booking.id)
-      .is("resolved_at", null);
-    const severities = ((remaining ?? []) as Array<{ severity: "warning" | "critical" }>).map((r) => r.severity);
+      .order("created_at", { ascending: false });
+    const alerts = ((allAlertRows ?? []) as ClinicalAlertRow[]).map(clinicalAlertToApi);
+    const openAlerts = alerts.filter((a) => !a.resolvedAt);
+    const activeAlertsCount = openAlerts.length;
+
     let nextSeverity: AlertSeverity = "none";
-    if (severities.includes("critical")) nextSeverity = "critical";
-    else if (severities.includes("warning")) nextSeverity = "warning";
+    if (openAlerts.some((a) => a.severity === "critical")) nextSeverity = "critical";
+    else if (openAlerts.some((a) => a.severity === "warning")) nextSeverity = "warning";
 
     await sb.from("bookings").update({ highest_alert_severity: nextSeverity }).eq("id", booking.id);
     const payload = await publishBooking(booking.id);
@@ -71,7 +76,27 @@ export const POST = withAuth<{ id: string; alertId: string }>(
       metadata: { bookingId: booking.id, code: booking.code, alertCode: (existing as ClinicalAlertRow).code },
     });
 
-    return json({ alert: clinicalAlertToApi(updatedAlert as ClinicalAlertRow), booking: payload });
+    const responseBooking =
+      user.role === "admin"
+        ? {
+            ...maskBookingForAdmin(payload, { activeAlertsCount }),
+            alerts: alerts.map((a) => ({
+              id: a.id,
+              bookingId: a.bookingId,
+              source: a.source,
+              severity: a.severity,
+              code: a.code,
+              news2Score: a.news2Score,
+              message: `${a.severity.toUpperCase()} clinical alert (${a.code}) — unlock clinical view for full reading`,
+              acknowledgedBy: a.acknowledgedBy,
+              acknowledgedAt: a.acknowledgedAt,
+              resolvedAt: a.resolvedAt,
+              createdAt: a.createdAt,
+            })),
+          }
+        : { ...payload, alerts, activeAlertsCount };
+
+    return json({ alert: clinicalAlertToApi(updatedAlert as ClinicalAlertRow), booking: responseBooking });
   },
   { roles: ["doctor", "admin"] },
 );

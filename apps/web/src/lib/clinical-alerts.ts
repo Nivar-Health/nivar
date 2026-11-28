@@ -1,6 +1,6 @@
 // Pure NEWS2 scoring & critical red-flag clinical alert engine.
 // Used server-side on vitals/ECG capture AND client-side in Doctor/Nurse/Admin UI.
-import type { AlertSeverity, Ecg, Vitals } from "@/lib/types";
+import type { AlertSeverity, Booking, ClinicalAlert, Ecg, Vitals } from "@/lib/types";
 
 export interface EvaluatedAlert {
   source: "vitals" | "ecg";
@@ -331,4 +331,56 @@ export function evaluateClinicalAlerts(
   else if (alerts.some((a) => a.severity === "warning") || hasSingleParameter3) highestSeverity = "warning";
 
   return { news2Score, hasSingleParameter3, highestSeverity, alerts };
+}
+
+export type RedFlagBannerState =
+  | { kind: "none" }
+  | { kind: "resolved"; lastResolved: ClinicalAlert; resolvedCount: number; liveEval: ClinicalAlertEvaluation }
+  | { kind: "warning" | "critical"; openServerAlerts: ClinicalAlert[]; liveEval: ClinicalAlertEvaluation };
+
+/**
+ * Resolves whether `RedFlagBanner` should show an active critical/warning alert, a compact
+ * acknowledged/resolved badge (after all server alerts have been acknowledged), or nothing.
+ */
+export function resolveRedFlagBannerState(
+  booking: Pick<Booking, "vitals" | "ecg" | "alerts" | "highestAlertSeverity" | "news2Score">,
+): RedFlagBannerState {
+  const liveEval = evaluateClinicalAlerts(booking.vitals, booking.ecg);
+  const serverAlerts = booking.alerts ?? [];
+  const openServerAlerts = serverAlerts.filter((a) => !a.resolvedAt);
+
+  // Finding #5 fix: once all server alerts on this booking are resolved and highestAlertSeverity is "none",
+  // show a resolved/acknowledged state rather than falling back to unchanged vitals and locking the STAT banner.
+  if (serverAlerts.length > 0 && openServerAlerts.length === 0 && (booking.highestAlertSeverity ?? "none") === "none") {
+    const resolved = [...serverAlerts]
+      .filter((a) => Boolean(a.resolvedAt))
+      .sort((a, b) => (b.resolvedAt ?? "").localeCompare(a.resolvedAt ?? ""));
+    return {
+      kind: "resolved",
+      lastResolved: resolved[0] ?? serverAlerts[0],
+      resolvedCount: resolved.length || serverAlerts.length,
+      liveEval,
+    };
+  }
+
+  const hasCriticalServer = openServerAlerts.some((a) => a.severity === "critical");
+  const isCritical =
+    hasCriticalServer ||
+    booking.highestAlertSeverity === "critical" ||
+    (serverAlerts.length === 0 && (liveEval.highestSeverity === "critical" || liveEval.news2Score >= 7));
+
+  if (isCritical) {
+    return { kind: "critical", openServerAlerts, liveEval };
+  }
+
+  const isWarning =
+    openServerAlerts.length > 0 ||
+    booking.highestAlertSeverity === "warning" ||
+    (serverAlerts.length === 0 && (liveEval.highestSeverity === "warning" || liveEval.news2Score >= 5));
+
+  if (isWarning) {
+    return { kind: "warning", openServerAlerts, liveEval };
+  }
+
+  return { kind: "none" };
 }

@@ -377,7 +377,24 @@ export async function findBookingsPaginated(
   if (filter.search) {
     const term = filter.search.replace(/[,%()]/g, "").trim();
     if (term) {
-      q = q.or(`code.ilike.%${term}%,patient->>name.ilike.%${term}%,address->>area.ilike.%${term}%`);
+      const orParts = [
+        `code.ilike.%${term}%`,
+        `patient->>name.ilike.%${term}%`,
+        `address->>area.ilike.%${term}%`,
+      ];
+      const digits = term.replace(/\D/g, "");
+      if (digits.length >= 3) {
+        const { data: matchedProfiles } = await supabaseAdmin()
+          .from("profiles")
+          .select("id")
+          .ilike("phone", `%${digits}%`)
+          .limit(50);
+        const custIds = ((matchedProfiles ?? []) as Array<{ id: string }>).map((p) => p.id);
+        if (custIds.length) {
+          orParts.push(`customer_id.in.(${custIds.join(",")})`);
+        }
+      }
+      q = q.or(orParts.join(","));
     }
   }
 

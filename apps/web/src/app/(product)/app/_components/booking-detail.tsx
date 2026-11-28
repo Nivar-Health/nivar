@@ -48,6 +48,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { API_BASE, api, errorMessage, tokenStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { getSupabase } from "@/lib/supabase";
 import {
   CANCELLABLE_STATUSES,
   EARLIEST_VISIT,
@@ -116,9 +117,15 @@ interface ShareLinkPayload {
   verificationHint: string;
 }
 
-/** Downloads an authenticated `/api/files/[id]` PDF using the active Bearer token. */
+/** Downloads an authenticated `/api/files/[id]` PDF using a freshly refreshed Supabase Bearer token. */
 async function downloadSignedPdf(fileId: string, filename: string) {
-  const token = tokenStore.get();
+  let token = tokenStore.get();
+  try {
+    const { data } = await getSupabase().auth.getSession();
+    if (data.session?.access_token) token = data.session.access_token;
+  } catch {
+    // Fall back to cached tokenStore value if session lookup fails
+  }
   const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });

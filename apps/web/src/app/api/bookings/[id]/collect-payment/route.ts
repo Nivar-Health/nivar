@@ -5,6 +5,7 @@ import { withAuth } from "@/server/auth";
 import { COLLECT_PAYMENT_STATUSES, idOf } from "@/server/booking-status";
 import { assertAssigned, assertStatusIn, loadForUser, publishBooking } from "@/server/bookings";
 import { conflict, json } from "@/server/errors";
+import { maskBookingForAdmin } from "@/server/phi-masking";
 import { notifyAdmins, notifyUsers } from "@/server/realtime";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
@@ -90,7 +91,7 @@ export const POST = withAuth<{ id: string }>(
       }),
     ]);
 
-    return json({ booking: payload });
+    return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
   },
   { roles: ["nurse", "admin"] },
 );

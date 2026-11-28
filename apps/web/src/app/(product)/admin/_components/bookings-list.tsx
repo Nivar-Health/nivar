@@ -130,7 +130,7 @@ function RowSla({ booking, nowMs }: { booking: Booking; nowMs: number }) {
     );
   }
   if (booking.status === "consult") {
-    return <ElapsedSlaTimer since={since} warnMin={3} breachMin={5} prefix="MD" nowMs={nowMs} compact />;
+    return <ElapsedSlaTimer since={since} warnMin={3} breachMin={5} prefix="Dr" nowMs={nowMs} compact />;
   }
   if (booking.status === "en_route" && booking.slaArrivalDueAt) {
     return <SlaCountdown dueAt={booking.slaArrivalDueAt} warnRemainingMin={10} label="ETA" nowMs={nowMs} compact />;

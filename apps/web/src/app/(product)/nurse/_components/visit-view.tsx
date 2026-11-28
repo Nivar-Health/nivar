@@ -70,10 +70,12 @@ import { cn } from "@/lib/utils";
 import { DeviceCard } from "./device-card";
 import { TestChips } from "./visit-bits";
 import {
+  PROCEDURE_CODES,
   addressLine,
   ageGender,
   bookedBy,
   getTestMeta,
+  isVitalReadingCode,
   mapsDirectionsUrl,
   nurseTests,
   testDone,
@@ -606,20 +608,31 @@ function ArrivedPanel({ booking }: { booking: Booking }) {
 
 function ReadinessPanel({ booking }: { booking: Booking }) {
   const tests = nurseTests(booking.serviceCodes);
-  const done = tests.filter((c) => testDone(booking, c)).length;
+  const readingTests = tests.filter(isVitalReadingCode);
+  const procedures = tests.filter((c) => PROCEDURE_CODES.has(c));
+  const [doneProcedures, setDoneProcedures] = useState<Record<string, boolean>>({});
+
+  const toggleProcedure = (code: ServiceCode) =>
+    setDoneProcedures((prev) => ({ ...prev, [code]: !prev[code] }));
+
+  const readingsDone = readingTests.filter((c) => testDone(booking, c)).length;
+  const proceduresDone = procedures.filter((c) => Boolean(doneProcedures[c])).length;
+  const totalCount = readingTests.length + procedures.length;
+  const doneCount = readingsDone + proceduresDone;
+
   return (
     <Panel
-      title="Readings"
+      title={procedures.length > 0 && readingTests.length === 0 ? "Bedside procedures" : "Readings & procedures"}
       icon={<ListChecks />}
       action={
         <span className="text-xs font-semibold tabular-nums">
-          <span className={done === tests.length ? "text-success" : "text-foreground"}>{done}</span>
-          <span className="text-muted-foreground"> of {tests.length} done</span>
+          <span className={doneCount === totalCount ? "text-success" : "text-foreground"}>{doneCount}</span>
+          <span className="text-muted-foreground"> of {totalCount} done</span>
         </span>
       }
     >
       <ul className="flex flex-wrap gap-1.5">
-        {tests.map((code) => {
+        {readingTests.map((code) => {
           const ok = testDone(booking, code);
           return (
             <li
@@ -637,6 +650,31 @@ function ReadinessPanel({ booking }: { booking: Booking }) {
                 <span className="size-1.5 rounded-full bg-border" />
               )}
               {getTestMeta(code).short}
+            </li>
+          );
+        })}
+        {procedures.map((code) => {
+          const ok = Boolean(doneProcedures[code]);
+          return (
+            <li key={code}>
+              <button
+                type="button"
+                onClick={() => toggleProcedure(code)}
+                aria-pressed={ok}
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset transition-colors focus-ring",
+                  ok
+                    ? "bg-foreground text-background ring-foreground"
+                    : "bg-background text-muted-foreground ring-border hover:text-foreground",
+                )}
+              >
+                {ok ? (
+                  <Check className="size-3.5" strokeWidth={3} />
+                ) : (
+                  <span className="size-1.5 rounded-full bg-border" />
+                )}
+                {getTestMeta(code).short}
+              </button>
             </li>
           );
         })}
@@ -1153,7 +1191,7 @@ function CollectPaymentPanel({
 /* ------------------------------------------------------------------------- */
 
 function missingTests(booking: Booking): ServiceCode[] {
-  return nurseTests(booking.serviceCodes).filter((c) => !testDone(booking, c));
+  return nurseTests(booking.serviceCodes).filter((c) => isVitalReadingCode(c) && !testDone(booking, c));
 }
 
 function plural(n: number, word: string) {

@@ -70,15 +70,14 @@ import type {
   SlotsResponse,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { HSR_CENTER } from "@/lib/zones";
 import { SLOTS, addDays, isSlotPast, istParts } from "@/server/time";
 import {
   AddressFields,
-  EXTENDED_BANGALORE_AREAS,
   fieldErrorClass,
   fieldLabelClass,
   inputClass,
   saveNewAddress,
+  type AddressDraft,
   type InlineAddressValue,
 } from "@/app/(product)/app/_components/address-form";
 import { CheckoutDialog, DemoTag, chooseWithArrowKeys } from "@/app/(product)/app/_components/checkout-dialog";
@@ -489,17 +488,14 @@ export function UnifiedBookFlow() {
       ? checksLabel(codes)
       : "";
 
-  const resolvedAddress: Omit<Address, "id"> & { id?: string } = (() => {
+  const resolvedAddress: AddressDraft = (() => {
     if (chosenSavedAddress) return chosenSavedAddress;
-    const matchedArea = EXTENDED_BANGALORE_AREAS.find(
-      (a) => a.name.toLowerCase() === inlineAddress.area.toLowerCase(),
-    );
+    // Finding #7 fix: never attach synthetic HSR_CENTER fallback coordinates; only include lat/lng
+    // when explicitly GPS-pinned so server-side border-pincode precision cannot be bypassed.
     const hasExplicitCoords =
       !inlineAddress.bookingForParentAtOtherAddress &&
       typeof inlineAddress.lat === "number" &&
       typeof inlineAddress.lng === "number";
-    const fallbackLat = matchedArea?.lat ?? zone.result?.zone?.centerLat ?? HSR_CENTER.lat;
-    const fallbackLng = matchedArea?.lng ?? zone.result?.zone?.centerLng ?? HSR_CENTER.lng;
     return {
       label: inlineAddress.label.trim() || (patientMode === "family" ? "Parents" : "Home"),
       line1: inlineAddress.line1.trim(),
@@ -507,8 +503,7 @@ export function UnifiedBookFlow() {
       area: inlineAddress.area.trim() || zone.locality || zone.result?.zone?.name || "HSR Layout",
       city: inlineAddress.city || "Bangalore",
       pincode: inlineAddress.pincode.trim() || zone.pincode,
-      lat: hasExplicitCoords ? inlineAddress.lat! : fallbackLat,
-      lng: hasExplicitCoords ? inlineAddress.lng! : fallbackLng,
+      ...(hasExplicitCoords ? { lat: inlineAddress.lat!, lng: inlineAddress.lng! } : {}),
     };
   })();
 

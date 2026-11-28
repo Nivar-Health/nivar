@@ -25,6 +25,7 @@ import { EcgStrip } from "@/components/live/ecg-strip";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { API_BASE, api, errorMessage, tokenStore } from "@/lib/api";
+import { getSupabase } from "@/lib/supabase";
 import {
   EARLIEST_VISIT,
   EXPRESS_SLOT,
@@ -66,7 +67,13 @@ interface ShareLinkPayload {
 }
 
 async function downloadAuthenticatedPdf(fileId: string, filename: string) {
-  const token = tokenStore.get();
+  let token = tokenStore.get();
+  try {
+    const { data } = await getSupabase().auth.getSession();
+    if (data.session?.access_token) token = data.session.access_token;
+  } catch {
+    // Fall back to cached tokenStore value if session lookup fails
+  }
   const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });

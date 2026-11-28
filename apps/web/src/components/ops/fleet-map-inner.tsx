@@ -236,7 +236,7 @@ export default function FleetMapInner({
                     <div className="mt-1.5 text-[11px] text-muted-foreground">
                       RN: <strong className="text-foreground">{nurse?.name ?? "Unassigned"}</strong>
                       <br />
-                      MD: <strong className="text-foreground">{doctor?.name ?? "Unassigned"}</strong>
+                      Doctor: <strong className="text-foreground">{doctor?.name ?? "Unassigned"}</strong>
                     </div>
                     <div className="mt-2 flex items-center gap-2">
                       <a

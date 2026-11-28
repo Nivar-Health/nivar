@@ -149,7 +149,11 @@ export function EcgPanel({
 
   // Realtime broadcasts strip raw waveform samples (Bug #8); fetch full booking when ECG is captured
   useEffect(() => {
-    if (!hasCapturedMeta || hasSamples || !onNeedFullSamples) return;
+    if (hasSamples) {
+      requestedCaptureRef.current = null;
+      return;
+    }
+    if (!hasCapturedMeta || !onNeedFullSamples) return;
     const key = ecg?.capturedAt ?? "captured";
     if (requestedCaptureRef.current === key) return;
     requestedCaptureRef.current = key;
@@ -492,7 +496,11 @@ export function StethPanel({
   const state = status.stethoscope;
 
   useEffect(() => {
-    if (!captured || hasSamples || !onNeedFullSamples) return;
+    if (hasSamples) {
+      requestedRef.current = null;
+      return;
+    }
+    if (!captured || !onNeedFullSamples) return;
     const key = steth?.capturedAt ?? "steth";
     if (requestedRef.current === key) return;
     requestedRef.current = key;

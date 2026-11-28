@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FALLBACK_SERVICES, FALLBACK_PACKAGES } from "../src/lib/fallback-catalog.ts";
 import { FALLBACK_SERVICE_ZONES, evaluateServiceZone, haversineKm } from "../src/lib/zones.ts";
-import { computeNews2, evaluateClinicalAlerts } from "../src/lib/clinical-alerts.ts";
+import { computeNews2, evaluateClinicalAlerts, resolveRedFlagBannerState } from "../src/lib/clinical-alerts.ts";
+import { mergeBooking } from "../src/lib/booking-merge.ts";
 import { classifyPrescriptionItem, validatePrescriptionList } from "../src/lib/tpg-formulary.ts";
 import { generateClinicalReportPdf } from "../src/lib/pdf-report.ts";
 import { assertTransition } from "../src/server/booking-status.ts";
@@ -389,4 +390,101 @@ test("Tweak #3: Rx upload MIME/size validation, rate limiter, and 15-min slot ho
     "active pending_payment hold counts toward slot capacity",
   );
   assert.equal(countsTowardSlotCapacity({ status: "confirmed", payment_expires_at: null }, nowMs), true);
+});
+
+test("Stage C regressions: SingleChecks/JSON-LD fixed-price filter, border pincode without synthetic coords, Realtime mergeBooking, and RedFlagBanner resolution", () => {
+  // #1 & #2: Fixed-price single checks never include ₹0 quote_required nursing/lab services
+  const fixedChecks = FALLBACK_SERVICES.filter(
+    (s) => s.code !== "CONSULT" && s.pricingMode !== "quote_required" && s.price > 0,
+  );
+  assert.equal(fixedChecks.length, 6);
+  assert.equal(Math.min(...fixedChecks.map((s) => s.price)), 99);
+  assert.ok(fixedChecks.every((s) => !["INJECTION", "IV_DRIP", "WOUND_CARE", "BLOOD_TEST"].includes(s.code)));
+
+  // #7: Editing pincode to a border pincode (560103/560068) with area "HSR Layout" and NO GPS coords must NOT auto-pass
+  const border560103 = evaluateServiceZone({ pincode: "560103", area: "HSR Layout" }, FALLBACK_SERVICE_ZONES);
+  assert.equal(border560103.serviceable, false);
+  assert.equal(border560103.mode, "border_needs_location");
+  const border560068 = evaluateServiceZone({ pincode: "560068", area: "HSR Layout" }, FALLBACK_SERVICE_ZONES);
+  assert.equal(border560068.serviceable, false);
+  assert.equal(border560068.mode, "border_needs_location");
+
+  // #3: mergeBooking preserves ECG/stethoscope samples, alerts, and clinicalReport across lite broadcasts
+  const capturedAt = "2026-11-28T10:00:00.000Z";
+  const prevBooking = {
+    id: "b-merge-1",
+    customer: { id: "c-1", name: "Rahul Mehta", role: "customer" },
+    ecg: { samples: [0.1, 0.8, -0.2], sampleRate: 250, heartRate: 78, rhythm: null, interpretation: null, capturedAt },
+    stethoscope: { samples: [0.2, 0.6], heartRate: 78, findings: "S1 S2 normal", capturedAt },
+    alerts: [
+      {
+        id: "al-1",
+        bookingId: "b-merge-1",
+        source: "vitals",
+        severity: "critical",
+        code: "BP_HYPERTENSIVE_CRISIS",
+        message: "Critical BP 192/122",
+        createdAt: capturedAt,
+        resolvedAt: null,
+      },
+    ],
+    activeAlertsCount: 1,
+    highestAlertSeverity: "critical",
+    news2Score: 6,
+  } as unknown as Booking;
+
+  const liteBroadcast = {
+    id: "b-merge-1",
+    customer: "c-1",
+    ecg: { sampleRate: 250, heartRate: 78, rhythm: null, interpretation: null, capturedAt },
+    stethoscope: { heartRate: 78, findings: "S1 S2 normal", capturedAt },
+    highestAlertSeverity: "critical",
+    news2Score: 6,
+  } as unknown as Booking;
+
+  const { booking: merged, stale } = mergeBooking(prevBooking, liteBroadcast);
+  assert.equal(stale, false);
+  assert.deepEqual(merged.ecg?.samples, [0.1, 0.8, -0.2], "ECG samples preserved across lite broadcast");
+  assert.deepEqual(merged.stethoscope?.samples, [0.2, 0.6], "Stethoscope samples preserved across lite broadcast");
+  assert.equal(merged.alerts?.length, 1, "open alerts preserved across SOAP autosave broadcast");
+  assert.equal(merged.activeAlertsCount, 1);
+
+  // When severity changes on a lite broadcast without alerts, stale=true triggers reload
+  const severityChanged = mergeBooking(prevBooking, { ...liteBroadcast, highestAlertSeverity: "none", news2Score: 1 } as unknown as Booking);
+  assert.equal(severityChanged.stale, true);
+
+  // #4: PHI-masked broadcast to Admin must NEVER retain unmasked waveforms from prior state
+  const adminMasked = mergeBooking(prevBooking, { ...liteBroadcast, phiMasked: true, ecg: { captured: true, capturedAt } } as unknown as Booking);
+  assert.equal(adminMasked.booking.ecg?.samples, undefined);
+
+  // #5: RedFlagBanner transitions cleanly from active STAT -> resolved once all server alerts are acknowledged
+  const activeState = resolveRedFlagBannerState({
+    vitals: { bpSystolic: 196, bpDiastolic: 124, spo2: 89 },
+    ecg: null,
+    highestAlertSeverity: "critical",
+    news2Score: 8,
+    alerts: prevBooking.alerts,
+  });
+  assert.equal(activeState.kind, "critical");
+
+  const resolvedState = resolveRedFlagBannerState({
+    vitals: { bpSystolic: 196, bpDiastolic: 124, spo2: 89 },
+    ecg: null,
+    highestAlertSeverity: "none",
+    news2Score: 8,
+    alerts: [
+      {
+        ...prevBooking.alerts![0],
+        acknowledgedBy: "doc-1",
+        acknowledgedAt: "2026-11-28T10:05:00.000Z",
+        resolvedAt: "2026-11-28T10:05:00.000Z",
+        resolutionNote: "[acknowledged] Reviewed on video, stable",
+      },
+    ],
+  });
+  assert.equal(resolvedState.kind, "resolved", "acknowledged alerts must not stay stuck in STAT critical state");
+  if (resolvedState.kind === "resolved") {
+    assert.equal(resolvedState.resolvedCount, 1);
+    assert.match(resolvedState.lastResolved.resolutionNote ?? "", /Reviewed on video/);
+  }
 });
