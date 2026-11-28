@@ -18,6 +18,13 @@ import {
   validateRxFile,
 } from "../src/server/rx-security.ts";
 import { countsTowardSlotCapacity } from "../src/server/slot-rules.ts";
+import {
+  buildFallbackSlots,
+  isLocalSupabaseUrl,
+  isSupabaseUnreachableError,
+  resetOfflineCooldownForTest,
+} from "../src/server/offline-fallback.ts";
+import { SLOTS } from "../src/server/time.ts";
 import { SERVICES, DOCTORS } from "../scripts/seed/data.ts";
 import type { Booking } from "../src/lib/types.ts";
 
@@ -487,4 +494,47 @@ test("Stage C regressions: SingleChecks/JSON-LD fixed-price filter, border pinco
     assert.equal(resolvedState.resolvedCount, 1);
     assert.match(resolvedState.lastResolved.resolutionNote ?? "", /Reviewed on video/);
   }
+});
+
+test("Live-QA polish: graceful offline fallback detection & IST-safe fallback slots", () => {
+  resetOfflineCooldownForTest();
+  assert.equal(isLocalSupabaseUrl("http://127.0.0.1:8000"), true);
+  assert.equal(isLocalSupabaseUrl("http://localhost:54321"), true);
+  assert.equal(isLocalSupabaseUrl(undefined), true);
+  assert.equal(isLocalSupabaseUrl("https://abcxyz.supabase.co"), false);
+
+  // Matches Error with cause, plain PostgrestError object, and missing env; never masks SQL/RLS errors
+  assert.equal(
+    isSupabaseUnreachableError(new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:8000") })),
+    true,
+  );
+  assert.equal(
+    isSupabaseUnreachableError({ message: "TypeError: fetch failed", details: "ECONNREFUSED", hint: "", code: "" }),
+    true,
+  );
+  assert.equal(
+    isSupabaseUnreachableError({ message: "permission denied for table bookings", code: "42501" }),
+    false,
+  );
+
+  // Future date returns all hourly slots (no express) all available
+  const morningUtc = new Date("2026-11-28T04:30:00.000Z"); // 10:00 IST on 2026-11-28
+  const tomorrowSlots = buildFallbackSlots("2026-11-29", morningUtc);
+  assert.equal(tomorrowSlots.length, SLOTS.length);
+  assert.equal(tomorrowSlots.every((s) => s.available && !s.express), true);
+
+  // Today during operating hours (10:00 IST) includes Express slot with 35-55 min ETA
+  const todayMorning = buildFallbackSlots("2026-11-28", morningUtc);
+  assert.equal(todayMorning[0].slot, "express");
+  assert.equal(todayMorning[0].express, true);
+  assert.equal(todayMorning[0].available, true);
+  assert.equal(todayMorning[0].expressEtaMin, 35);
+  assert.equal(todayMorning[0].expressEtaMax, 55);
+
+  // Today after 19:00 IST (20:30 IST = 15:00Z) disables Express with clear reason when not in demo mode
+  const lateUtc = new Date("2026-11-28T15:00:00.000Z");
+  const todayLate = buildFallbackSlots("2026-11-28", lateUtc, { demo: false });
+  assert.equal(todayLate[0].slot, "express");
+  assert.equal(todayLate[0].available, false);
+  assert.match(todayLate[0].reason ?? "", /7:00 AM to 7:00 PM IST/);
 });

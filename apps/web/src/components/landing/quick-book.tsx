@@ -700,7 +700,7 @@ export function ServiceSearch({ className }: { className?: string }) {
 
 /**
  * Lightweight icon + price Quick-Book chips (zero duplicate photo cards; zero LCP contention).
- * Mobile: compact 2/3-col grid of crisp clinical tiles. Desktop: compact wrapping pill bar.
+ * Mobile: compact 2-col grid of crisp clinical tiles (3-col at sm). Desktop: compact wrapping pill bar.
  */
 export function QuickBookChips({ className }: { className?: string }) {
   const { categories, openCategory } = useQuickBook();
@@ -709,7 +709,7 @@ export function QuickBookChips({ className }: { className?: string }) {
       <ul
         role="list"
         aria-label="Quick book home care services"
-        className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 md:flex md:flex-wrap md:gap-2"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:flex md:flex-wrap md:gap-2"
       >
         {categories.map((cat) => {
           const Icon = cat.icon;

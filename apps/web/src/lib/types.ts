@@ -150,6 +150,7 @@ export interface ZoneCheckResult {
   mode: ZoneCheckMode;
   distanceKm?: number | null;
   approvedLocalities?: string[];
+  fallback?: boolean;
 }
 
 // ---- Bookings & Clinical ----
@@ -469,6 +470,7 @@ export interface Slot {
 export interface SlotsResponse {
   date: string;
   slots: Slot[];
+  fallback?: boolean;
 }
 
 export interface Catalog {

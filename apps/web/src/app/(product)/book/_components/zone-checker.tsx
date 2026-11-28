@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   CheckCircle2,
   Compass,
@@ -56,6 +56,39 @@ export function ZoneChecker({
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [forceWaitlist, setForceWaitlist] = useState(false);
 
+  const mountedRef = useRef(true);
+  const checkSeqRef = useRef(0);
+  const gpsSeqRef = useRef(0);
+  const gpsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const valueRef = useRef(value);
+  const zonesRef = useRef(zones);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  useEffect(() => {
+    zonesRef.current = zones;
+  }, [zones]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      checkSeqRef.current += 1;
+      gpsSeqRef.current += 1;
+      if (gpsTimerRef.current) {
+        clearTimeout(gpsTimerRef.current);
+        gpsTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Waitlist capture state
   const [waitName, setWaitName] = useState("");
   const [waitPhone, setWaitPhone] = useState("");
@@ -68,7 +101,7 @@ export function ZoneChecker({
   useEffect(() => {
     let active = true;
     api
-      .get<{ zones: ServiceZone[] }>("/zones?activeOnly=false", { anonymous: true })
+      .get<{ zones: ServiceZone[] }>("/zones?activeOnly=false", { anonymous: true, timeoutMs: 6000 })
       .then((res) => {
         if (active && Array.isArray(res.zones) && res.zones.length > 0) {
           setZones(res.zones);
@@ -84,22 +117,24 @@ export function ZoneChecker({
 
   const runCheck = useCallback(
     async (params: { pincode?: string; locality?: string; lat?: number | null; lng?: number | null }) => {
-      const nextPin = (params.pincode ?? value.pincode).replace(/\D/g, "").slice(0, 6);
-      const nextLocality = params.locality !== undefined ? params.locality : value.locality;
-      const nextLat = params.lat !== undefined ? params.lat : value.lat;
-      const nextLng = params.lng !== undefined ? params.lng : value.lng;
+      const current = valueRef.current;
+      const nextPin = (params.pincode ?? current.pincode).replace(/\D/g, "").slice(0, 6);
+      const nextLocality = params.locality !== undefined ? params.locality : current.locality;
+      const nextLat = params.lat !== undefined ? params.lat : current.lat;
+      const nextLng = params.lng !== undefined ? params.lng : current.lng;
+      const seq = ++checkSeqRef.current;
 
       setForceWaitlist(false);
       setGpsError(null);
       setWaitSubmitted(false);
       setWaitError(null);
 
-      onChange({
+      onChangeRef.current({
         pincode: nextPin,
         locality: nextLocality,
         lat: nextLat,
         lng: nextLng,
-        result: value.result,
+        result: current.result,
         checking: true,
       });
 
@@ -111,34 +146,39 @@ export function ZoneChecker({
         lng: typeof nextLng === "number" ? nextLng : undefined,
       };
 
-      let result: ZoneCheckResult;
+      let result: ZoneCheckResult | null = null;
       try {
-        result = await api.post<ZoneCheckResult>("/zones/check", payload, { anonymous: true });
-      } catch {
-        // Guaranteed offline/no-Supabase fallback (Tweak #5)
-        result = evaluateServiceZone(payload, zones);
+        try {
+          result = await api.post<ZoneCheckResult>("/zones/check", payload, { anonymous: true, timeoutMs: 6000 });
+        } catch {
+          // Guaranteed offline/no-Supabase fallback (Tweak #5)
+          result = evaluateServiceZone(payload, zonesRef.current);
+        }
+      } finally {
+        if (mountedRef.current && seq === checkSeqRef.current) {
+          const finalResult = result ?? evaluateServiceZone(payload, zonesRef.current);
+          // Sync inferred pincode/locality if GPS matched an active zone
+          const resolvedPin = nextPin || finalResult.zone?.pincodes[0] || "";
+          const resolvedLocality =
+            nextLocality ||
+            (finalResult.mode === "instant" ? finalResult.zone?.approvedLocalities[0] || finalResult.zone?.name || "" : "");
+
+          if (!finalResult.serviceable && finalResult.mode === "waitlist") {
+            setWaitArea((prev) => prev || resolvedLocality || finalResult.zone?.name || "");
+          }
+
+          onChangeRef.current({
+            pincode: resolvedPin,
+            locality: resolvedLocality,
+            lat: nextLat,
+            lng: nextLng,
+            result: finalResult,
+            checking: false,
+          });
+        }
       }
-
-      // Sync inferred pincode/locality if GPS matched an active zone
-      const resolvedPin = nextPin || result.zone?.pincodes[0] || "";
-      const resolvedLocality =
-        nextLocality ||
-        (result.mode === "instant" ? result.zone?.approvedLocalities[0] || result.zone?.name || "" : "");
-
-      if (!result.serviceable && result.mode === "waitlist") {
-        setWaitArea((prev) => prev || resolvedLocality || result.zone?.name || "");
-      }
-
-      onChange({
-        pincode: resolvedPin,
-        locality: resolvedLocality,
-        lat: nextLat,
-        lng: nextLng,
-        result,
-        checking: false,
-      });
     },
-    [onChange, value.lat, value.lng, value.locality, value.pincode, value.result, zones],
+    [],
   );
 
   const handlePincodeChange = (raw: string) => {
@@ -149,6 +189,8 @@ export function ZoneChecker({
       // Fresh pincode clears stale locality/coords from a previous pincode check
       void runCheck({ pincode: digits, locality: "", lat: null, lng: null });
     } else {
+      // Cancel any in-flight check so a late response never overwrites or leaves `checking` active
+      checkSeqRef.current += 1;
       onChange({
         pincode: digits,
         locality: "",
@@ -161,24 +203,48 @@ export function ZoneChecker({
   };
 
   const handleUseGps = () => {
+    if (locating) return;
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGpsError("GPS is not available on this device. Enter your 6-digit pincode or tap a locality.");
       return;
     }
+    const gpsSeq = ++gpsSeqRef.current;
     setLocating(true);
     setGpsError(null);
+
+    if (gpsTimerRef.current) clearTimeout(gpsTimerRef.current);
+    // Safety guard so `locating` always clears even if a browser ignores geolocation timeout
+    gpsTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current || gpsSeq !== gpsSeqRef.current) return;
+      gpsSeqRef.current += 1;
+      gpsTimerRef.current = null;
+      setLocating(false);
+      setGpsError("Couldn't read your GPS pin in time. Pick your locality or enter your pincode.");
+    }, 10_500);
+
+    const finishGps = () => {
+      if (gpsTimerRef.current) {
+        clearTimeout(gpsTimerRef.current);
+        gpsTimerRef.current = null;
+      }
+      if (!mountedRef.current || gpsSeq !== gpsSeqRef.current) return false;
+      setLocating(false);
+      return true;
+    };
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLocating(false);
+        if (!finishGps()) return;
+        const current = valueRef.current;
         void runCheck({
-          pincode: value.pincode,
-          locality: value.locality,
+          pincode: current.pincode,
+          locality: current.locality,
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         });
       },
       (err) => {
-        setLocating(false);
+        if (!finishGps()) return;
         setGpsError(
           err.code === err.PERMISSION_DENIED
             ? "Location access is off for this browser. Select your border locality or enter your pincode."

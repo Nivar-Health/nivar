@@ -108,9 +108,9 @@ interface FamilyDraft {
 }
 
 const STEPS = [
-  { title: "Service, area & slot", short: "Service & Slot" },
-  { title: "Patient & visit address", short: "Patient & Address" },
-  { title: "Review & confirm", short: "Review & Confirm" },
+  { title: "Service, area & slot", short: "Service & Slot", mobileShort: "Service" },
+  { title: "Patient & visit address", short: "Patient & Address", mobileShort: "Details" },
+  { title: "Review & confirm", short: "Review & Confirm", mobileShort: "Confirm" },
 ] as const;
 
 const QUOTE_SERVICE_TO_CATEGORY: Record<string, string> = {
@@ -323,7 +323,7 @@ export function UnifiedBookFlow() {
     const controller = new AbortController();
     api
       .get<SlotsResponse>(`/slots?date=${date}`, { signal: controller.signal, anonymous: true })
-      .then((res) => setSlotsData({ date, slots: res.slots, offline: false }))
+      .then((res) => setSlotsData({ date, slots: res.slots, offline: Boolean(res.fallback) }))
       .catch(() => {
         if (!controller.signal.aborted) {
           setSlotsData({ date, slots: fallbackSlotsForDate(date), offline: true });
@@ -890,8 +890,9 @@ export function UnifiedBookFlow() {
                           >
                             {done ? <Check className="size-3" strokeWidth={3} aria-hidden /> : i + 1}
                           </span>
-                          <span className={cn("truncate", current || done ? "text-foreground" : "text-muted-foreground")}>
-                            {s.short}
+                          <span className={cn("whitespace-nowrap", current || done ? "text-foreground" : "text-muted-foreground")}>
+                            <span className="sm:hidden">{s.mobileShort}</span>
+                            <span className="hidden sm:inline">{s.short}</span>
                           </span>
                         </span>
                       </button>
@@ -903,7 +904,7 @@ export function UnifiedBookFlow() {
 
             <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
               {/* Left main content column */}
-              <div key={step} className="min-w-0 animate-fade-up space-y-6">
+              <div key={step} className={cn("min-w-0 space-y-6", step > 0 && "animate-fade-up")}>
                 {/* ---------------- STEP 1: Service, Area Check & Slot ---------------- */}
                 {step === 0 && (
                   <>

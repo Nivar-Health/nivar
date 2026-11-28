@@ -1,6 +1,13 @@
 import "server-only";
-import type { Slot } from "@/lib/types";
+import type { Slot, SlotsResponse } from "@/lib/types";
 import { demoMode } from "@/lib/features";
+import {
+  buildFallbackSlots,
+  clearLocalSupabaseOffline,
+  isLocalSupabaseInOfflineCooldown,
+  isSupabaseUnreachableError,
+  markLocalSupabaseOffline,
+} from "./offline-fallback";
 import {
   EXPRESS_END_MIN,
   EXPRESS_ETA_MAX,
@@ -9,10 +16,10 @@ import {
   SLOT_CAPACITY,
   countsTowardSlotCapacity,
 } from "./slot-rules";
-import { supabaseAdmin } from "./supabase";
+import { hasSupabaseAdmin, supabaseAdmin } from "./supabase";
 import { EXPRESS_SLOT, SLOTS, isSlotPast, istParts, todayIST } from "./time";
 
-export { SLOT_CAPACITY, EXPRESS_START_MIN, EXPRESS_END_MIN, EXPRESS_ETA_MIN, EXPRESS_ETA_MAX, countsTowardSlotCapacity };
+export { SLOT_CAPACITY, EXPRESS_START_MIN, EXPRESS_END_MIN, EXPRESS_ETA_MIN, EXPRESS_ETA_MAX, countsTowardSlotCapacity, buildFallbackSlots };
 
 /**
  * Availability of every bookable slot on `date` (YYYY-MM-DD).
@@ -82,4 +89,26 @@ export async function slotAvailability(date: string, now = new Date()): Promise<
   };
 
   return [expressSlot, ...hourly];
+}
+
+/**
+ * Public read-only loader for `GET /api/slots`: returns live DB slot capacity when reachable,
+ * or graceful HTTP 200 IST-safe fallback slots (`fallback: true`) when local Supabase is down (Tweak #5).
+ */
+export async function loadSlotAvailability(date: string, now = new Date()): Promise<SlotsResponse> {
+  if (!hasSupabaseAdmin() || isLocalSupabaseInOfflineCooldown()) {
+    markLocalSupabaseOffline("slots");
+    return { date, slots: buildFallbackSlots(date, now, { demo: demoMode }), fallback: true };
+  }
+  try {
+    const slots = await slotAvailability(date, now);
+    clearLocalSupabaseOffline();
+    return { date, slots };
+  } catch (err) {
+    if (isSupabaseUnreachableError(err)) {
+      markLocalSupabaseOffline("slots");
+      return { date, slots: buildFallbackSlots(date, now, { demo: demoMode }), fallback: true };
+    }
+    throw err;
+  }
 }

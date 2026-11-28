@@ -1,6 +1,12 @@
 import "server-only";
 import type { ServiceZone, ZoneCheckResult } from "@/lib/types";
 import { FALLBACK_SERVICE_ZONES, evaluateServiceZone, type ZoneCheckInput } from "@/lib/zones";
+import {
+  clearLocalSupabaseOffline,
+  isLocalSupabaseInOfflineCooldown,
+  isSupabaseUnreachableError,
+  markLocalSupabaseOffline,
+} from "./offline-fallback";
 import { hasSupabasePublic, supabasePublic } from "./supabase";
 
 export interface ServiceZoneRow {
@@ -37,20 +43,19 @@ export const serviceZoneToApi = (r: ServiceZoneRow): ServiceZone => ({
   updatedAt: r.updated_at,
 });
 
-function isDevOfflineError(err: unknown): boolean {
-  if (process.env.NODE_ENV !== "development") return false;
-  const text = err instanceof Error ? err.message : String(err);
-  return /fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|is not set/i.test(text);
+function zonesFallback(activeOnly: boolean): { zones: ServiceZone[]; fallback: true } {
+  markLocalSupabaseOffline("zones");
+  const zones = activeOnly ? FALLBACK_SERVICE_ZONES.filter((z) => z.isActive) : FALLBACK_SERVICE_ZONES;
+  return { zones, fallback: true };
 }
 
-/** Load service zones from DB (falling back cleanly to static snapshot in offline local dev). */
+/** Load service zones from DB (falling back cleanly to static snapshot when Supabase is unreachable). */
 export async function loadServiceZones({ activeOnly = false }: { activeOnly?: boolean } = {}): Promise<{
   zones: ServiceZone[];
   fallback?: boolean;
 }> {
-  if (process.env.NODE_ENV === "development" && !hasSupabasePublic()) {
-    const zones = activeOnly ? FALLBACK_SERVICE_ZONES.filter((z) => z.isActive) : FALLBACK_SERVICE_ZONES;
-    return { zones, fallback: true };
+  if (!hasSupabasePublic() || isLocalSupabaseInOfflineCooldown()) {
+    return zonesFallback(activeOnly);
   }
   try {
     let q = supabasePublic()
@@ -61,19 +66,20 @@ export async function loadServiceZones({ activeOnly = false }: { activeOnly?: bo
     if (activeOnly) q = q.eq("is_active", true);
     const { data, error } = await q;
     if (error) throw error;
+    clearLocalSupabaseOffline();
     const zones = ((data ?? []) as ServiceZoneRow[]).map(serviceZoneToApi);
     return { zones };
   } catch (err) {
-    if (isDevOfflineError(err)) {
-      const zones = activeOnly ? FALLBACK_SERVICE_ZONES.filter((z) => z.isActive) : FALLBACK_SERVICE_ZONES;
-      return { zones, fallback: true };
+    if (isSupabaseUnreachableError(err)) {
+      return zonesFallback(activeOnly);
     }
     throw err;
   }
 }
 
-/** Evaluate serviceability against live DB service_zones. */
+/** Evaluate serviceability against live DB service_zones (with graceful offline fallback). */
 export async function checkServiceability(input: ZoneCheckInput): Promise<ZoneCheckResult> {
-  const { zones } = await loadServiceZones({ activeOnly: false });
-  return evaluateServiceZone(input, zones);
+  const { zones, fallback } = await loadServiceZones({ activeOnly: false });
+  const result = evaluateServiceZone(input, zones);
+  return fallback ? { ...result, fallback: true } : result;
 }
