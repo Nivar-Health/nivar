@@ -1,112 +1,133 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { addDays, format, parseISO } from "date-fns";
 import {
   BadgeCheck,
   CalendarCheck2,
   IndianRupee,
+  Map,
+  PhoneIncoming,
+  Plus,
   Radio,
+  ShieldAlert,
   Stethoscope,
   TrendingUp,
   UserRound,
-  UsersRound,
 } from "lucide-react";
-import { formatINR, formatINRCompact, formatNumber, todayISO } from "@/lib/format";
-import { populated, type Booking, type CustomerRow } from "@/lib/types";
+import { greetingIST, prevMonthLabelIST, todayHeadingIST, todayIST } from "@/components/ops/ist-utils";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
+import { formatINR, formatINRCompact, formatNumber } from "@/lib/format";
+import { populated, type Booking, type Lead } from "@/lib/types";
 import { ErrorState, PageHeader, Panel } from "./admin-ui";
 import { ActivityFeed, feedFromUpdate, mergeFeed, seedFeed, type FeedItem } from "./activity-feed";
 import { AssignDialog } from "./assign-dialog";
+import { ConvertLeadDrawer } from "./convert-lead-drawer";
 import { KpiCard, StatusBreakdown, TrendCharts, deltaOf } from "./dashboard-charts";
-import { LIVE_STATUSES, LiveOperations, NeedsAssignment } from "./ops-panels";
-import { useAdminBookings, useAdminResource, useAdminStats } from "./use-admin-data";
+import { NewBookingDialog } from "./new-booking-dialog";
+import { CallbacksInboxWidget, LIVE_STATUSES, LiveOperations, NeedsAssignment } from "./ops-panels";
+import { useAdminBookings, useAdminLeadsPage, useAdminStats } from "./use-admin-data";
 
 function byScheduleAsc(a: Booking, b: Booking) {
   return a.scheduledDate.localeCompare(b.scheduledDate) || a.slot.localeCompare(b.slot);
-}
-
-function greeting() {
-  const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
 export function AdminDashboard() {
   const router = useRouter();
   const { user } = useAuth();
   const stats = useAdminStats();
-  const customers = useAdminResource<{ customers: CustomerRow[] }>("/admin/customers", 2000);
+  const pendingLeads = useAdminLeadsPage("?status=new&limit=8");
   const [liveItems, setLiveItems] = useState<FeedItem[]>([]);
   const { bookings, loading, error, reload } = useAdminBookings((next, prev) => {
     const items = feedFromUpdate(next, prev);
     if (items.length) setLiveItems((cur) => mergeFeed(cur, items, 30));
-  });
+  }, "?scope=active&limit=100");
+
   const [assignId, setAssignId] = useState<string | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [newBookingOpen, setNewBookingOpen] = useState(false);
+  const [convertLead, setConvertLead] = useState<Lead | null>(null);
 
-  const today = todayISO();
+  const today = todayIST();
   const s = stats.data;
   const all = useMemo(() => bookings ?? [], [bookings]);
 
   const derived = useMemo(() => {
-    const days = Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(today), i - 6), "yyyy-MM-dd"));
-    const scheduled = days.map(
-      (d) => all.filter((b) => b.scheduledDate === d && b.status !== "cancelled").length,
-    );
     const needs = all.filter((b) => b.status === "confirmed").sort(byScheduleAsc);
     const live = all
       .filter((b) => LIVE_STATUSES.includes(b.status))
       .sort((a, b) => LIVE_STATUSES.indexOf(a.status) - LIVE_STATUSES.indexOf(b.status) || byScheduleAsc(a, b));
-
-    // Month to date vs the same days of last month, by payment date.
-    const now = parseISO(today);
-    const prevMonthStart = format(new Date(now.getFullYear(), now.getMonth() - 1, 1), "yyyy-MM-dd");
-    const prevMonthSameDay = format(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()), "yyyy-MM-dd");
-    const prevMonthLabel = format(parseISO(prevMonthStart), "MMM");
-    const prevMtd = all
-      .filter((b) => b.payment?.status === "paid" && b.status !== "cancelled" && b.payment.paidAt)
-      .filter((b) => {
-        const d = format(new Date(b.payment.paidAt!), "yyyy-MM-dd");
-        return d >= prevMonthStart && d <= prevMonthSameDay;
-      })
-      .reduce((sum, b) => sum + b.amount, 0);
-
+    const redFlagVisits = all.filter((b) => b.highestAlertSeverity === "critical" || b.highestAlertSeverity === "warning");
     const busyNurses = new Set(live.map((b) => populated(b.nurse)?.id).filter(Boolean)).size;
     const busyDoctors = new Set(
-      all.filter((b) => b.status === "consult" || b.status === "reporting").map((b) => populated(b.doctor)?.id).filter(Boolean),
+      all
+        .filter((b) => b.status === "consult" || b.status === "reporting")
+        .map((b) => populated(b.doctor)?.id)
+        .filter(Boolean),
     ).size;
-    const upcomingToday = all.filter((b) => b.scheduledDate === today && (b.status === "assigned" || b.status === "confirmed")).length;
-    return { scheduled, needs, live, prevMtd, prevMonthLabel, busyNurses, busyDoctors, upcomingToday };
-  }, [all, today]);
+    return { needs, live, redFlagVisits, busyNurses, busyDoctors };
+  }, [all]);
 
   const feed = useMemo(() => mergeFeed(liveItems, seedFeed(all, 30), 40), [liveItems, all]);
-
-  const newCustomers = useMemo(() => {
-    const month = today.slice(0, 7);
-    return (customers.data?.customers ?? []).filter(
-      (c) => (c as CustomerRow & { lastBookingAt?: string | null }).lastBookingAt?.slice(0, 7) === month,
-    ).length;
-  }, [customers.data, today]);
 
   const sevenDays = s?.last7Days ?? [];
   const revToday = s?.revenue.today ?? 0;
   const revYesterday = sevenDays.at(-2)?.revenue ?? 0;
   const visitsToday = s?.today.bookings ?? 0;
-  const visitsYesterday = derived.scheduled.at(-2) ?? 0;
+  const visitsYesterday = sevenDays.at(-2)?.bookings ?? 0;
   const completedToday = s?.today.completed ?? 0;
   const completionPct = visitsToday ? Math.round((completedToday / visitsToday) * 100) : 0;
+  const prevMonthLabel = prevMonthLabelIST(today);
+  const prevMtd = s?.revenue.prevMonthMtd;
   const statsLoading = !s && !stats.error;
 
   const assignBooking = assignId ? (all.find((b) => b.id === assignId) ?? null) : null;
+  const activeRedFlags = s?.activeRedFlags ?? derived.redFlagVisits.filter((b) => b.highestAlertSeverity === "critical").length;
 
   return (
     <>
       <PageHeader
-        eyebrow={format(new Date(), "EEEE, d MMMM")}
-        title={`${greeting()}${user?.name ? `, ${user.name.split(" ")[0]}` : ""}`}
-        description="Today's visits and care team at a glance. This page updates live."
+        eyebrow={`${todayHeadingIST()} · IST`}
+        title={`${greetingIST()}${user?.name ? `, ${user.name.split(" ")[0]}` : ""}`}
+        description="Bengaluru dispatch command center · Tier-1 clinical safety, SLA timers, and live callbacks."
+        actions={
+          <>
+            <Link
+              href="/admin/map"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <Map className="size-3.5 text-primary" />
+              Fleet Map
+            </Link>
+            <Button className="h-9 px-3.5" onClick={() => setNewBookingOpen(true)}>
+              <Plus />
+              New booking
+            </Button>
+          </>
+        }
       />
+
+      {activeRedFlags > 0 && (
+        <div
+          role="alert"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border-2 border-danger bg-danger-bg px-4 py-3 text-danger"
+        >
+          <div className="flex items-center gap-2.5 text-sm font-semibold">
+            <ShieldAlert className="size-5 shrink-0" />
+            <span>
+              STAT · {activeRedFlags} active critical red-flag clinical {activeRedFlags === 1 ? "alert" : "alerts"} in progress — pinned at top of Live Operations
+            </span>
+          </div>
+          <Link
+            href="/admin/bookings?severity=critical"
+            className="inline-flex h-8 items-center rounded-lg bg-danger px-3 text-xs font-semibold text-white hover:bg-danger-hover"
+          >
+            Filter red-flag visits
+          </Link>
+        </div>
+      )}
 
       {(stats.error || error) && (
         <div className="mb-4">
@@ -115,6 +136,7 @@ export function AdminDashboard() {
             onRetry={() => {
               stats.reload();
               reload();
+              pendingLeads.reload();
             }}
           />
         </div>
@@ -126,7 +148,7 @@ export function AdminDashboard() {
           icon={<CalendarCheck2 />}
           value={formatNumber(visitsToday)}
           delta={deltaOf(visitsToday, visitsYesterday, "vs yesterday")}
-          spark={derived.scheduled}
+          spark={sevenDays.map((d) => d.bookings)}
           sparkId="spark-visits"
           loading={statsLoading}
         />
@@ -140,15 +162,15 @@ export function AdminDashboard() {
           loading={statsLoading}
         />
         <KpiCard
-          label="Revenue this month"
+          label="Revenue MTD"
           icon={<TrendingUp />}
           value={formatINRCompact(s?.revenue.month)}
           delta={
-            bookings
-              ? { ...deltaOf(s?.revenue.month ?? 0, derived.prevMtd, `vs ${derived.prevMonthLabel} to date`, formatINRCompact), pct: null }
+            typeof prevMtd === "number"
+              ? { ...deltaOf(s?.revenue.month ?? 0, prevMtd, `vs ${prevMonthLabel} MTD`, formatINRCompact) }
               : undefined
           }
-          sub={!bookings ? `${formatINRCompact(s?.revenue.total)} all time` : undefined}
+          sub={typeof prevMtd !== "number" ? `${formatINRCompact(s?.revenue.total)} all time` : undefined}
           loading={statsLoading}
         />
         <KpiCard
@@ -159,8 +181,8 @@ export function AdminDashboard() {
           sub={
             derived.live.length
               ? [
-                  [derived.live.filter((b) => b.status === "en_route").length, "on the way"],
-                  [derived.live.filter((b) => ["arrived", "testing", "consult"].includes(b.status)).length, "at home"],
+                  [derived.live.filter((b) => b.status === "en_route").length, "en route"],
+                  [derived.live.filter((b) => ["arrived", "testing", "consult"].includes(b.status)).length, "bedside"],
                   [derived.live.filter((b) => b.status === "reporting").length, "reporting"],
                 ]
                   .filter(([n]) => n)
@@ -175,7 +197,7 @@ export function AdminDashboard() {
           label="Completed today"
           icon={<BadgeCheck />}
           value={
-            <span>
+            <span className="tabular-nums">
               {completedToday}
               <span className="text-base font-medium text-muted-foreground"> / {visitsToday}</span>
             </span>
@@ -187,33 +209,51 @@ export function AdminDashboard() {
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                   <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${completionPct}%` }} />
                 </div>
-                <span className="text-xs font-medium text-muted-foreground tabular">{completionPct}%</span>
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">{completionPct}%</span>
               </div>
             )
           }
         />
         <KpiCard
           compact
-          label="Active nurses"
+          label="Nurses on duty"
           icon={<UserRound />}
-          value={formatNumber(s?.counts.nurses)}
-          sub={`${derived.busyNurses} on a visit now`}
+          value={
+            <span className="tabular-nums">
+              {formatNumber(s?.counts.nursesOnDuty ?? s?.counts.nurses)}
+              {typeof s?.counts.nurses === "number" && (
+                <span className="text-sm font-medium text-muted-foreground"> / {s.counts.nurses}</span>
+              )}
+            </span>
+          }
+          sub={`${derived.busyNurses} on visit now`}
           loading={statsLoading}
         />
         <KpiCard
           compact
-          label="Active doctors"
+          label="Doctors on duty"
           icon={<Stethoscope />}
-          value={formatNumber(s?.counts.doctors)}
-          sub={derived.busyDoctors ? `${derived.busyDoctors} in consult now` : "All available"}
+          value={
+            <span className="tabular-nums">
+              {formatNumber(s?.counts.doctorsOnDuty ?? s?.counts.doctors)}
+              {typeof s?.counts.doctors === "number" && (
+                <span className="text-sm font-medium text-muted-foreground"> / {s.counts.doctors}</span>
+              )}
+            </span>
+          }
+          sub={derived.busyDoctors ? `${derived.busyDoctors} in consult now` : "Ready for live video"}
           loading={statsLoading}
         />
         <KpiCard
           compact
-          label="Customers"
-          icon={<UsersRound />}
-          value={formatNumber(s?.counts.customers)}
-          sub={customers.data ? `${newCustomers} booked this month` : undefined}
+          label="Callbacks & Rx"
+          icon={<PhoneIncoming />}
+          value={formatNumber(s?.callbacks?.newCount ?? pendingLeads.data?.total ?? 0)}
+          sub={
+            s?.callbacks
+              ? `${Math.round(s.callbacks.conversionRate)}% conversion · ${s.callbacks.breachedCount} overdue`
+              : `${formatNumber(s?.counts.customers)} customers`
+          }
           loading={statsLoading}
         />
       </div>
@@ -228,15 +268,30 @@ export function AdminDashboard() {
               setAssignOpen(true);
             }}
           />
-          <LiveOperations bookings={derived.live} loading={loading} className="flex-1" />
+          <LiveOperations
+            bookings={derived.live}
+            loading={loading}
+            onReassign={(b) => {
+              setAssignId(b.id);
+              setAssignOpen(true);
+            }}
+            className="flex-1"
+          />
         </div>
-        <ActivityFeed items={feed} loading={loading} className="h-[480px] lg:h-auto lg:min-h-[400px]" />
+        <div className="flex min-w-0 flex-col gap-4 md:gap-5">
+          <CallbacksInboxWidget
+            leads={pendingLeads.data?.leads ?? []}
+            loading={pendingLeads.loading}
+            onConvert={(l) => setConvertLead(l)}
+          />
+          <ActivityFeed items={feed} loading={loading} className="h-[360px] lg:flex-1 lg:min-h-[300px]" />
+        </div>
       </div>
 
       <div className="mt-4 grid gap-4 md:mt-5 md:gap-5 lg:grid-cols-3">
         <Panel
           title="Last 7 days"
-          description="New bookings and revenue collected"
+          description="SQL-aggregated bookings and revenue collected (IST)"
           icon={<TrendingUp />}
           className="lg:col-span-2"
         >
@@ -244,7 +299,13 @@ export function AdminDashboard() {
         </Panel>
         <Panel
           title="Booking pipeline"
-          description={s ? `${Object.entries(s.statusBreakdown).filter(([k]) => k !== "completed" && k !== "cancelled").reduce((n, [, v]) => n + (v ?? 0), 0)} open bookings by status` : "Open bookings by status"}
+          description={
+            s
+              ? `${Object.entries(s.statusBreakdown)
+                  .filter(([k]) => k !== "completed" && k !== "cancelled")
+                  .reduce((n, [, v]) => n + (v ?? 0), 0)} open bookings by status`
+              : "Open bookings by status"
+          }
           icon={<CalendarCheck2 />}
           bodyClassName="flex flex-col"
         >
@@ -256,7 +317,37 @@ export function AdminDashboard() {
         </Panel>
       </div>
 
-      <AssignDialog booking={assignBooking} open={assignOpen} onOpenChange={setAssignOpen} />
+      <AssignDialog
+        booking={assignBooking}
+        open={assignOpen}
+        onOpenChange={setAssignOpen}
+        onAssigned={() => {
+          stats.reload();
+          reload();
+        }}
+      />
+
+      <NewBookingDialog
+        open={newBookingOpen}
+        onOpenChange={setNewBookingOpen}
+        onCreated={() => {
+          stats.reload();
+          reload();
+        }}
+      />
+
+      <ConvertLeadDrawer
+        lead={convertLead}
+        open={Boolean(convertLead)}
+        onOpenChange={(o) => {
+          if (!o) setConvertLead(null);
+        }}
+        onConverted={() => {
+          stats.reload();
+          reload();
+          pendingLeads.reload();
+        }}
+      />
     </>
   );
 }

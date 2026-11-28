@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2, MapPin, Stethoscope, UserRound } from "lucide-react";
+import { AlertTriangle, Loader2, MapPin, Stethoscope, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { haversineKm, formatDistance } from "@/components/live";
+import { DutyStatusBadge } from "@/components/ops/ops-badges";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,24 +14,30 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { UserAvatar } from "@/components/user-menu";
-import { api, errorMessage } from "@/lib/api";
+import { ApiError, api, errorMessage } from "@/lib/api";
 import { scheduleLabel } from "@/lib/format";
 import { refId, type Booking, type StaffMember } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BookingCode, ServiceChips } from "./admin-ui";
 import { useAdminResource } from "./use-admin-data";
 
+interface SlotConflictItem {
+  role: string;
+  staffId: string;
+  bookingId: string;
+  code: string;
+  scheduledDate?: string;
+  slot?: string;
+}
+
 function LoadPill({ n }: { n: number }) {
   return (
-    <span
-      className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium tabular ring-1 ring-border ring-inset",
-        "bg-background text-foreground",
-      )}
-    >
+    <span className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-background px-2 text-[11px] font-medium text-foreground ring-1 ring-border ring-inset tabular-nums">
       <span
         aria-hidden
         className={cn("size-1.5 rounded-full", n === 0 ? "bg-success" : n < 3 ? "bg-saffron" : "bg-danger")}
@@ -46,21 +53,28 @@ interface Option {
   km?: number;
 }
 
+function dutyRank(status?: string): number {
+  if (!status || status === "available") return 0;
+  if (status === "on_visit" || status === "in_consult") return 1;
+  if (status === "on_break") return 2;
+  return 3; // off_duty
+}
+
 function StaffOption({ option, tag }: { option: Option; tag?: string }) {
   return (
     <span className="flex w-full min-w-0 items-center gap-2.5 py-0.5">
       <UserAvatar name={option.member.name} size="sm" className="[&_[data-slot=avatar-fallback]]:text-[10px]" />
       <span className="min-w-0 flex-1 leading-tight">
-        <span className="flex items-center gap-1.5">
-          {/* Names wrap rather than truncate: on a 320px phone "Kavya Reddy" became "Kavy...". */}
+        <span className="flex flex-wrap items-center gap-1.5">
           <span className="min-w-0 text-[13px] font-medium break-words">{option.member.name}</span>
+          <DutyStatusBadge status={option.member.dutyStatus} compact />
           {tag && (
             <span className="shrink-0 rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground">
               {tag}
             </span>
           )}
         </span>
-        <span className="block text-xs break-words text-muted-foreground">{option.detail}</span>
+        <span className="mt-0.5 block text-xs break-words text-muted-foreground">{option.detail}</span>
       </span>
       <LoadPill n={option.member.activeBookings} />
     </span>
@@ -112,10 +126,17 @@ function StaffSelect({
   );
 }
 
+function extractConflicts(err: unknown): SlotConflictItem[] {
+  if (!(err instanceof ApiError) || err.status !== 409) return [];
+  const raw = err.data as { error?: { code?: string; details?: { conflicts?: SlotConflictItem[] } } } | undefined;
+  if (err.code !== "slot_conflict" && raw?.error?.code !== "slot_conflict") return [];
+  return Array.isArray(raw?.error?.details?.conflicts) ? raw.error.details.conflicts : [];
+}
+
 /**
- * Pick a nurse and a doctor for a paid booking (POST /bookings/:id/assign).
- * Nurses are ordered by distance from their hub to the patient, with each
- * person's current load, so the obvious choice is first.
+ * Pick / reassign a nurse and doctor for a booking (`POST /api/bookings/:id/assign`).
+ * Works in `confirmed`, `assigned`, AND `en_route`, displays `dutyStatus` + distance,
+ * and handles `409 slot_conflict` with explicit Shift-Lead override + reason.
  */
 export function AssignDialog({
   booking,
@@ -142,24 +163,32 @@ export function AssignDialog({
         const hub = base?.label?.replace(/^Nivar Hub,\s*/i, "") ?? "No hub";
         return { member, km, detail: km !== undefined ? `${hub} hub · ${formatDistance(km)} away` : hub };
       })
-      .sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9) || a.member.activeBookings - b.member.activeBookings);
+      .sort(
+        (a, b) =>
+          dutyRank(a.member.dutyStatus) - dutyRank(b.member.dutyStatus) ||
+          (a.km ?? 1e9) - (b.km ?? 1e9) ||
+          a.member.activeBookings - b.member.activeBookings,
+      );
+
     const needsCardio = booking?.serviceCodes.includes("ECG");
     const doctors: Option[] = active
       .filter((s) => s.role === "doctor")
       .map((member) => ({
         member,
-        detail: [member.specialization, member.yearsExperience ? `${member.yearsExperience} yrs` : null]
+        detail: [member.qualifications, member.specialization, member.yearsExperience ? `${member.yearsExperience} yrs` : null]
           .filter(Boolean)
           .join(" · "),
       }))
-      .sort((a, b) => a.member.activeBookings - b.member.activeBookings);
-    // Nearest nurse with spare capacity.
-    const suggestedNurse = (nurses.find((n) => n.member.activeBookings < 3) ?? nurses[0])?.member.id;
-    // Prefer a cardiologist for ECG visits unless they are much busier than the least loaded doctor.
+      .sort(
+        (a, b) =>
+          dutyRank(a.member.dutyStatus) - dutyRank(b.member.dutyStatus) ||
+          a.member.activeBookings - b.member.activeBookings,
+      );
+
+    const suggestedNurse = (nurses.find((n) => n.member.dutyStatus !== "off_duty" && n.member.activeBookings < 3) ?? nurses[0])?.member.id;
     const leastLoad = doctors[0]?.member.activeBookings ?? 0;
-    const cardio = doctors.find((d) => /cardio/i.test(d.member.specialization ?? ""));
-    const suggestedDoctor = (needsCardio && cardio && cardio.member.activeBookings <= leastLoad + 2 ? cardio : doctors[0])
-      ?.member.id;
+    const cardio = doctors.find((d) => d.member.dutyStatus !== "off_duty" && /cardio/i.test(d.member.specialization ?? ""));
+    const suggestedDoctor = (needsCardio && cardio && cardio.member.activeBookings <= leastLoad + 2 ? cardio : doctors[0])?.member.id;
     return { nurses, doctors, suggestedNurse, suggestedDoctor };
   }, [staff, booking]);
 
@@ -168,38 +197,77 @@ export function AssignDialog({
     nurse: null,
     doctor: null,
   });
+  const [conflicts, setConflicts] = useState<SlotConflictItem[]>([]);
+  const [forceOverride, setForceOverride] = useState(false);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+
   const key = `${booking?.id}:${open}`;
   const nurseId = picked.key === key && picked.nurse ? picked.nurse : (refId(booking?.nurse) ?? suggestedNurse ?? null);
-  const doctorId =
-    picked.key === key && picked.doctor ? picked.doctor : (refId(booking?.doctor) ?? suggestedDoctor ?? null);
-  const [saving, setSaving] = useState(false);
+  const doctorId = picked.key === key && picked.doctor ? picked.doctor : (refId(booking?.doctor) ?? suggestedDoctor ?? null);
   const isReassign = Boolean(booking?.nurse);
+  const isEnRouteSwap = booking?.status === "en_route";
+
+  const resetConflict = () => {
+    setConflicts([]);
+    setForceOverride(false);
+  };
 
   const submit = async () => {
     if (!booking || !nurseId || !doctorId) return;
     setSaving(true);
     try {
-      const res = await api.post<{ booking: Booking }>(`/bookings/${booking.id}/assign`, { nurseId, doctorId });
+      const res = await api.post<{ booking: Booking }>(`/bookings/${booking.id}/assign`, {
+        nurseId,
+        doctorId,
+        forceOverride,
+        reason: reason.trim() || undefined,
+      });
       const n = nurses.find((o) => o.member.id === nurseId)?.member.name;
       const d = doctors.find((o) => o.member.id === doctorId)?.member.name;
       toast.success(`${booking.code} ${isReassign ? "reassigned" : "assigned"}`, {
         description: [n, d].filter(Boolean).join(" and "),
       });
+      resetConflict();
+      setReason("");
       onAssigned?.(res.booking);
       onOpenChange(false);
     } catch (err) {
-      toast.error("Couldn't assign the care team", { description: errorMessage(err) });
+      const slotConflicts = extractConflicts(err);
+      if (slotConflicts.length > 0) {
+        setConflicts(slotConflicts);
+        toast.warning("Slot conflict detected", {
+          description: "Pick another available staff member or enable Shift-Lead override.",
+        });
+      } else {
+        toast.error("Couldn't assign the care team", { description: errorMessage(err) });
+      }
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 p-5 sm:max-w-[480px]">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          resetConflict();
+          setReason("");
+        }
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="gap-4 p-5 sm:max-w-[520px]">
         <DialogHeader>
-          <DialogTitle className="text-lg">{isReassign ? "Reassign care team" : "Assign care team"}</DialogTitle>
-          <DialogDescription>Both get notified instantly, and the patient sees their profiles.</DialogDescription>
+          <DialogTitle className="text-lg">
+            {isEnRouteSwap ? "Reassign en-route care team" : isReassign ? "Reassign care team" : "Assign care team"}
+          </DialogTitle>
+          <DialogDescription>
+            {isEnRouteSwap
+              ? "Displaced staff are notified and removed immediately; visit resets to Assigned for the replacement RN."
+              : "Both clinicians get notified instantly, and slot conflicts are checked automatically."}
+          </DialogDescription>
         </DialogHeader>
 
         {booking && (
@@ -208,7 +276,7 @@ export function AssignDialog({
               <MapPin className="size-4" />
             </span>
             <div className="min-w-0 flex-1 text-[13px] leading-snug">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <BookingCode code={booking.code} />
                 <span className="truncate font-medium">{booking.patient.name}</span>
                 <span className="text-muted-foreground">
@@ -224,13 +292,16 @@ export function AssignDialog({
           </div>
         )}
 
-        <div className="grid gap-4">
+        <div className="grid gap-3.5">
           <StaffSelect
             label="Nurse"
             icon={<UserRound />}
             options={nurses}
             value={nurseId}
-            onChange={(id) => setPicked({ key, nurse: id, doctor: picked.key === key ? picked.doctor : null })}
+            onChange={(id) => {
+              resetConflict();
+              setPicked({ key, nurse: id, doctor: picked.key === key ? picked.doctor : null });
+            }}
             suggestedId={suggestedNurse}
             loading={loading}
           />
@@ -239,19 +310,68 @@ export function AssignDialog({
             icon={<Stethoscope />}
             options={doctors}
             value={doctorId}
-            onChange={(id) => setPicked({ key, doctor: id, nurse: picked.key === key ? picked.nurse : null })}
+            onChange={(id) => {
+              resetConflict();
+              setPicked({ key, doctor: id, nurse: picked.key === key ? picked.nurse : null });
+            }}
             suggestedId={suggestedDoctor}
             loading={loading}
           />
+
+          {(isReassign || conflicts.length > 0) && (
+            <div className="grid gap-1">
+              <Label htmlFor="assign-reason" className="text-xs">
+                {conflicts.length > 0 ? "Override reason (logged in audit trail)" : "Handover / reassignment note (optional)"}
+              </Label>
+              <Input
+                id="assign-reason"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={conflicts.length > 0 ? "e.g., Overlapping consult approved by Shift Lead" : "e.g., RN traffic delay, swapped nearby nurse"}
+                className="h-9"
+              />
+            </div>
+          )}
+
+          {conflicts.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-danger/50 bg-danger-bg p-3 text-xs text-danger"
+            >
+              <div className="flex items-start gap-2 font-semibold">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                <div>
+                  <p>Slot conflict detected for this visit window:</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 font-normal text-foreground">
+                    {conflicts.map((c, idx) => (
+                      <li key={`${c.bookingId}-${idx}`}>
+                        <span className="font-semibold capitalize">{c.role}</span> already booked on{" "}
+                        <span className="font-mono font-semibold">{c.code}</span>
+                        {c.slot ? ` (${c.slot})` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-danger/30 bg-card px-3 py-2 text-foreground">
+                <span className="font-medium">Shift-Lead Override Conflict (audited)</span>
+                <Switch checked={forceOverride} onCheckedChange={setForceOverride} />
+              </label>
+            </div>
+          )}
         </div>
 
         <DialogFooter className="-mx-5 -mb-5 px-5">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={!nurseId || !doctorId || saving || loading} className="min-w-28">
+          <Button
+            onClick={submit}
+            disabled={!nurseId || !doctorId || saving || loading || (conflicts.length > 0 && !forceOverride)}
+            className="min-w-32"
+          >
             {saving && <Loader2 className="animate-spin" />}
-            {isReassign ? "Reassign" : "Assign"}
+            {conflicts.length > 0 && forceOverride ? "Override & Assign" : isReassign ? "Reassign" : "Assign"}
           </Button>
         </DialogFooter>
       </DialogContent>
