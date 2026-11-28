@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, ChevronRight, FileHeart, HeartPulse, ShieldCheck, Stethoscope, Video } from "lucide-react";
+import { ArrowRight, Banknote, CalendarDays, ChevronRight, FileHeart, HeartPulse, ShieldCheck, Stethoscope, Upload, Video } from "lucide-react";
 import { EcgLine } from "@/components/brand/ecg-line";
 import { StatusBadge } from "@/components/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,8 +48,6 @@ export function PatientHome() {
   const { user } = useAuth();
   const { bookings, error, loading, reload, upsert } = useMyBookings();
   const { catalog, error: catalogError, reload: reloadCatalog } = useCatalog();
-  // Most people have no visit in progress, so a placeholder for one would only make the page jump
-  // when it goes away. It is shown only where a visit was in progress last time.
   const [expectVisit] = useState(hadVisitLastTime);
 
   useSocketEvent<{ booking: Booking }>("booking:updated", (p) => {
@@ -110,13 +108,28 @@ export function PatientHome() {
         </div>
       ) : null}
 
-      <BookCta compact={hasVisit} />
+      <div className="space-y-2.5">
+        <BookCta compact={hasVisit} />
+        <Link
+          href="/book?mode=rx"
+          className="flex items-center gap-3.5 rounded-2xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors outline-none hover:border-primary/40 hover:bg-muted/30 focus-ring"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-primary">
+            <Upload className="size-4" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-small font-semibold text-foreground">Have a doctor&apos;s prescription?</span>
+            <span className="block text-sm text-muted-foreground">Upload photo for Injections, IV drips, Wound care or Blood tests</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </Link>
+      </div>
 
       <section aria-labelledby="home-packages">
         <SectionTitle
           id="home-packages"
           action={
-            <Link href="/app/book" className={sectionLinkClass}>
+            <Link href="/book" className={sectionLinkClass}>
               See all
             </Link>
           }
@@ -136,7 +149,6 @@ export function PatientHome() {
         )}
       </section>
 
-      {/* With no bookings to read, saying "No reports yet" would be untrue: the section stays out. */}
       {!failed && (
         <section aria-labelledby="home-reports">
           <SectionTitle
@@ -179,6 +191,9 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
   const meta = STATUS_META[booking.status];
   const isCall = booking.status === "consult";
   const isPending = booking.status === "pending_payment";
+  const payAtVisitPending =
+    (booking.paymentMode === "pay_at_visit" || booking.payment?.mode === "pay_at_visit") &&
+    booking.payment.status === "pending";
   const cta = isCall
     ? "Join video call"
     : isPending
@@ -202,8 +217,15 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
         />
       )}
       <div className="relative">
-        <div className="flex items-center justify-between gap-3">
-          <StatusBadge status={booking.status} audience="patient" className="bg-card ring-card" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={booking.status} audience="patient" className="bg-card ring-card" />
+            {payAtVisitPending && (
+              <span className="inline-flex h-6 items-center gap-1 rounded-full bg-white/15 px-2.5 text-caption font-semibold text-primary-foreground">
+                <Banknote className="size-3.5" aria-hidden /> Pay at Visit
+              </span>
+            )}
+          </div>
           <span className="tabular font-mono text-sm text-primary-foreground/75">{booking.code}</span>
         </div>
         <p className="mt-4 font-display text-2xl leading-tight font-semibold">
@@ -218,7 +240,6 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
           {dayLabel(booking.scheduledDate)}, {slotLabel(booking.slot)}
         </p>
 
-        {/* Who is coming, then the one action on its own full-width row: nothing to squeeze at 360px. */}
         {nurse || doctor ? (
           <div className="mt-4 flex items-center gap-2.5">
             <div className="flex shrink-0 -space-x-2">
@@ -231,7 +252,7 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
           </div>
         ) : (
           <p className="mt-4 text-sm text-primary-foreground/85">
-            {isPending ? "Slot held for you" : "Assigning your nurse and doctor"}
+            {isPending ? "Slot held for 15 minutes" : "Assigning your nurse and doctor"}
           </p>
         )}
         <span className="mt-4 flex h-12 items-center justify-center gap-2 rounded-full bg-card px-5 text-base font-semibold text-foreground">
@@ -244,22 +265,18 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
   );
 }
 
-/**
- * The way into booking. With no visit in progress it is the screen's main action: a full-width
- * button on phones. Beside a visit in progress it steps back to one quiet row.
- */
 function BookCta({ compact }: { compact: boolean }) {
   if (compact) {
     return (
       <Link
-        href="/app/book"
+        href="/book"
         className="flex items-center gap-4 rounded-3xl border border-border bg-card p-4 shadow-soft transition-colors outline-none hover:border-primary/40 focus-ring"
       >
         <span className="min-w-0 flex-1">
           <span className="block font-display text-lg leading-tight font-semibold">
             <Unbroken>Book a home check-up</Unbroken>
           </span>
-          <span className="mt-1 block text-small text-foreground-2">For you or your family</span>
+          <span className="mt-1 block text-small text-foreground-2">For you or your family · Pay at visit available</span>
         </span>
         <span className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-primary">
           <ArrowRight className="size-5" aria-hidden />
@@ -269,7 +286,7 @@ function BookCta({ compact }: { compact: boolean }) {
   }
   return (
     <Link
-      href="/app/book"
+      href="/book"
       className="flex flex-col gap-4 rounded-3xl border border-border bg-card p-5 shadow-soft transition-colors outline-none hover:border-primary/40 focus-ring sm:flex-row sm:items-center sm:gap-6"
     >
       <span className="min-w-0 flex-1">
@@ -300,7 +317,7 @@ function PackagePicks({ catalog }: { catalog: Catalog }) {
         return (
           <Link
             key={p.id}
-            href={`/app/book?package=${p.id}`}
+            href={`/book?package=${p.slug || p.id}`}
             className="flex flex-col rounded-2xl border border-border bg-card p-3.5 shadow-soft transition-colors outline-none hover:border-primary/40 focus-ring"
           >
             <span className="grid size-10 place-items-center rounded-xl border border-border bg-card text-primary">
@@ -318,7 +335,6 @@ function PackagePicks({ catalog }: { catalog: Catalog }) {
   );
 }
 
-/** One report, one target: the whole row opens the report. The diagnosis stays inside it. */
 function ReportRow({ booking, catalog }: { booking: Booking; catalog: Catalog | null }) {
   const doctor = populated(booking.doctor);
   return (
@@ -363,7 +379,6 @@ function EmptyReports({ hasVisit }: { hasVisit: boolean }) {
   );
 }
 
-/** Three facts about the service, in the site's own words. */
 function TrustStrip() {
   const facts = [
     { icon: ShieldCheck, label: "Registered nurses" },
