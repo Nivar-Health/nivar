@@ -4,15 +4,19 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import Link from "next/link";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Banknote,
   Check,
+  CheckCircle2,
   ChevronDown,
   CircleAlert,
   CircleCheckBig,
   Clock,
   ExternalLink,
   House,
+  IndianRupee,
   ListChecks,
   LoaderCircle,
   MapPin,
@@ -20,13 +24,17 @@ import {
   Navigation,
   Phone,
   Plus,
+  QrCode,
   RotateCw,
   Route,
+  ShieldCheck,
   Video,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useScrollPadding } from "@/components/app-shell";
+import { CueBar } from "@/components/doctor/cue-bar";
+import { RedFlagBanner } from "@/components/doctor/red-flag-banner";
 import { LiveMap, VideoCall, etaMinutes, formatDistance, haversineKm } from "@/components/live";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -39,24 +47,33 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { UserAvatar } from "@/components/user-menu";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { demoMode } from "@/lib/features";
-import { EXPRESS_SLOT, firstName, formatPhone, formatTime, scheduleLabel, vitalAssessment } from "@/lib/format";
+import { EXPRESS_SLOT, firstName, formatINR, formatPhone, formatTime, scheduleLabel, vitalAssessment } from "@/lib/format";
 import { phoneDigits } from "@/lib/phone";
-import { useBooking, useSignalling, useSocketConnected } from "@/lib/socket";
-import { populated, type Booking, type BookingStatus, type DeviceKind, type ServiceCode } from "@/lib/types";
+import { useBooking, useSignalling, useSocketConnected, useSocketEvent } from "@/lib/socket";
+import {
+  populated,
+  type Booking,
+  type BookingRemovedEvent,
+  type BookingStatus,
+  type DeviceKind,
+  type ServiceCode,
+  type TelemedConsent,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DeviceCard } from "./device-card";
 import { TestChips } from "./visit-bits";
 import {
-  TEST_META,
   addressLine,
   ageGender,
   bookedBy,
+  getTestMeta,
   mapsDirectionsUrl,
   nurseTests,
   testDone,
@@ -560,7 +577,7 @@ function ArrivedPanel({ booking }: { booking: Booking }) {
       <Panel title={`Tests to perform (${tests.length})`} icon={<Activity />}>
         <ul className="flex flex-col divide-y divide-border">
           {tests.map((code) => {
-            const meta = TEST_META[code];
+            const meta = getTestMeta(code);
             const Icon = meta.icon;
             return (
               <li key={code} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
@@ -619,7 +636,7 @@ function ReadinessPanel({ booking }: { booking: Booking }) {
               ) : (
                 <span className="size-1.5 rounded-full bg-border" />
               )}
-              {TEST_META[code].short}
+              {getTestMeta(code).short}
             </li>
           );
         })}
@@ -815,7 +832,7 @@ function DonePanel({ booking }: { booking: Booking }) {
   if (booking.ecg)
     rows.push({
       label: "ECG",
-      value: `${Math.round(booking.ecg.heartRate)} bpm, ${booking.ecg.rhythm}`,
+      value: `${Math.round(booking.ecg.heartRate)} bpm · ${booking.ecg.rhythm ?? "Awaiting doctor interpretation"}`,
     });
   if (booking.stethoscope) rows.push({ label: "Stethoscope", value: booking.stethoscope.findings });
 
@@ -848,6 +865,285 @@ function DonePanel({ booking }: { booking: Booking }) {
           </div>
         </Panel>
       )}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------------- */
+/* Clinical Safety (TPG 2020 §4.3 Consent) & Pay-at-Visit Collection (Tweak #2) */
+/* ------------------------------------------------------------------------- */
+
+const COLLECT_PAYMENT_STATUSES: BookingStatus[] = ["arrived", "testing", "consult", "reporting", "completed"];
+
+function TelemedConsentPanel({
+  booking,
+  onSaved,
+}: {
+  booking: Booking;
+  onSaved: (b: Booking) => void;
+}) {
+  const [consentedBy, setConsentedBy] = useState<"patient" | "guardian_proxy">("patient");
+  const [language, setLanguage] = useState<"English" | "Kannada" | "Hindi">("English");
+  const [saving, setSaving] = useState(false);
+
+  const consent = booking.telemedConsent;
+  if (consent?.granted) {
+    return (
+      <section className="flex items-start gap-2.5 rounded-2xl border border-[#16A34A]/40 bg-[#ECFDF5] px-4 py-3 text-sm text-[#166534]">
+        <ShieldCheck className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">Teleconsult consent recorded (TPG 2020 §4.3)</p>
+          <p className="text-xs opacity-90">
+            {consent.consentedBy === "guardian_proxy" ? "Guardian / Proxy" : "Patient"} · {consent.language || "English"}{" "}
+            · {formatTime(consent.capturedAt)}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const recordConsent = async () => {
+    setSaving(true);
+    try {
+      const res = await api.post<{ booking: Booking; telemedConsent: TelemedConsent }>(
+        `/bookings/${booking.id}/consent`,
+        {
+          granted: true,
+          consentedBy,
+          language,
+          method: "rn_assisted_verbal",
+        },
+      );
+      onSaved(res.booking);
+      toast.success("Teleconsult informed consent recorded");
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't record consent."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Panel
+      title="TPG 2020 Teleconsult Consent"
+      icon={<ShieldCheck />}
+      className="border-[#D97706]/45 bg-[#FEF3C7]/25"
+    >
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Confirm that {booking.patient.name} (or their guardian/proxy) consents to this RN-facilitated Nivar doctor video
+        consultation and digital clinical summary.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">Consented by</span>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+            {(
+              [
+                { v: "patient", label: "Patient" },
+                { v: "guardian_proxy", label: "Guardian" },
+              ] as const
+            ).map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                aria-pressed={consentedBy === o.v}
+                onClick={() => setConsentedBy(o.v)}
+                className={cn(
+                  "h-9 rounded-lg text-xs font-semibold transition-colors",
+                  consentedBy === o.v ? "bg-card text-foreground shadow-soft" : "text-muted-foreground",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">Language</span>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+            {(["English", "Kannada", "Hindi"] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                aria-pressed={language === lang}
+                onClick={() => setLanguage(lang)}
+                className={cn(
+                  "h-9 rounded-lg text-[11px] font-semibold transition-colors",
+                  language === lang ? "bg-card text-foreground shadow-soft" : "text-muted-foreground",
+                )}
+              >
+                {lang.slice(0, 3)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <Button
+        type="button"
+        disabled={saving}
+        onClick={() => void recordConsent()}
+        className="h-11 w-full rounded-xl text-sm font-semibold"
+      >
+        {saving ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+        Record Explicit Consent ({language})
+      </Button>
+    </Panel>
+  );
+}
+
+/** Tweak #2: Thumb-friendly RN Pay-at-Visit payment collection card (UPI QR / Cash). */
+function CollectPaymentPanel({
+  booking,
+  onSaved,
+}: {
+  booking: Booking;
+  onSaved: (b: Booking) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [method, setMethod] = useState<"upi" | "cash">("upi");
+  const [reference, setReference] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const canCollect = COLLECT_PAYMENT_STATUSES.includes(booking.status);
+  const isPayAtVisit = booking.paymentMode === "pay_at_visit" || booking.payment?.mode === "pay_at_visit";
+
+  if (!canCollect) return null;
+
+  if (booking.payment?.status === "paid" && isPayAtVisit) {
+    return (
+      <section className="flex items-center justify-between gap-3 rounded-2xl border border-[#16A34A]/40 bg-[#ECFDF5] px-4 py-3 text-sm text-[#166534]">
+        <div className="flex items-center gap-2.5">
+          <CheckCircle2 className="size-5 shrink-0" aria-hidden />
+          <div>
+            <p className="font-semibold">Payment collected — {formatINR(booking.amount)}</p>
+            <p className="text-xs opacity-90">
+              {booking.payment.method === "cash" ? "Cash" : "UPI QR"}
+              {booking.payment.txnId ? ` · Ref ${booking.payment.txnId}` : ""}
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (booking.payment?.status !== "pending") return null;
+
+  const submitPayment = async () => {
+    setSaving(true);
+    try {
+      const res = await api.post<{ booking: Booking }>(`/bookings/${booking.id}/collect-payment`, {
+        method,
+        ...(reference.trim() ? { reference: reference.trim() } : {}),
+      });
+      onSaved(res.booking);
+      toast.success(`Payment of ${formatINR(booking.amount)} recorded (${method === "upi" ? "UPI QR" : "Cash"})`);
+      setOpen(false);
+      setReference("");
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't mark payment collected."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <section className="flex flex-col gap-3 rounded-2xl border-2 border-primary/35 bg-[#E6F4F3]/55 p-4 shadow-soft">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
+              <IndianRupee className="size-5" aria-hidden />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-foreground">
+                Pay at Visit Due — {formatINR(booking.amount)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Collect via Nivar UPI QR or Cash before closing the visit.
+              </p>
+            </div>
+          </div>
+        </div>
+        <Button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="h-12 w-full rounded-xl text-sm font-semibold"
+        >
+          <QrCode className="size-4" />
+          Mark Payment Collected ({formatINR(booking.amount)} · UPI QR / Cash)
+        </Button>
+      </section>
+
+      <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
+        <DialogContent className="gap-4 p-5 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl">
+              Collect {formatINR(booking.amount)}
+            </DialogTitle>
+            <DialogDescription>
+              Confirm payment received from {booking.patient.name} ({booking.code}). A digital receipt is sent to the
+              patient and logged for Nivar Ops.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-pressed={method === "upi"}
+              onClick={() => setMethod("upi")}
+              className={cn(
+                "flex h-14 items-center justify-center gap-2 rounded-xl border-2 text-sm font-semibold transition-colors",
+                method === "upi"
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-card text-muted-foreground",
+              )}
+            >
+              <QrCode className="size-5" /> UPI QR
+            </button>
+            <button
+              type="button"
+              aria-pressed={method === "cash"}
+              onClick={() => setMethod("cash")}
+              className={cn(
+                "flex h-14 items-center justify-center gap-2 rounded-xl border-2 text-sm font-semibold transition-colors",
+                method === "cash"
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border bg-card text-muted-foreground",
+              )}
+            >
+              <Banknote className="size-5" /> Cash
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="rn-pay-ref" className="mb-1 block text-xs font-semibold text-muted-foreground">
+              {method === "upi" ? "UPI UTR / Transaction ref (optional)" : "Receipt note (optional)"}
+            </label>
+            <Input
+              id="rn-pay-ref"
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              placeholder={method === "upi" ? "e.g. 432819204112" : "e.g. Paid exact cash"}
+              className="h-11 rounded-xl"
+            />
+          </div>
+
+          <DialogFooter className="flex-col gap-2 sm:flex-col">
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => void submitPayment()}
+              className={dialogPrimary}
+            >
+              {saving ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+              Confirm {formatINR(booking.amount)} Collected ({method === "upi" ? "UPI" : "Cash"})
+            </Button>
+            <DialogClose render={<Button variant="outline" disabled={saving} className={dialogSecondary} />}>
+              Cancel
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -988,7 +1284,7 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
             (missing.length === 0 ? (
               <span className="font-medium text-success">All readings saved</span>
             ) : (
-              `${plural(missing.length, "reading")} left: ${missing.map((c) => TEST_META[c].short).join(", ")}`
+              `${plural(missing.length, "reading")} left: ${missing.map((c) => getTestMeta(c).short).join(", ")}`
             ))
           }
         >
@@ -1093,7 +1389,7 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
           <DialogTitle className="text-lg font-semibold">Start consult without all readings?</DialogTitle>
           <DialogDescription>
             {unsaved.length > 0 && <>Not saved: {unsaved.join(", ")}. </>}
-            {missing.length > 0 && <>Still missing: {missing.map((c) => TEST_META[c].label).join(", ")}. </>}
+            {missing.length > 0 && <>Still missing: {missing.map((c) => getTestMeta(c).label).join(", ")}. </>}
             You can keep recording during the consult.
           </DialogDescription>
         </DialogHeader>
@@ -1147,6 +1443,8 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
     );
   }
 
+  const onSite = status === "arrived" || status === "testing" || status === "consult";
+
   return (
     <div className="flex flex-col gap-4 pb-28">
       <VisitHeader booking={booking} headingRef={headingRef} />
@@ -1154,6 +1452,15 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
       <p role="status" className="sr-only">
         {STEP_ANNOUNCEMENT[status] ?? ""}
       </p>
+
+      {/* Immediate NEWS2 / Critical Vital Red-Flag Warning Banner */}
+      {status !== "cancelled" && <RedFlagBanner booking={booking} mode="nurse" />}
+
+      {/* Tweak #2: Pay-at-Visit Collection Card (arrived..completed) */}
+      <CollectPaymentPanel booking={booking} onSaved={setBooking} />
+
+      {/* TPG 2020 §4.3 Bedside Informed Consent Toggle */}
+      {onSite && <TelemedConsentPanel booking={booking} onSaved={setBooking} />}
 
       {status === "assigned" && <VisitBrief booking={booking} />}
       {(status === "assigned" || status === "en_route") && (
@@ -1171,11 +1478,26 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
           onFailedChange={onFailedChange}
         />
       )}
+
+      {/* Private RN <-> Doctor Bedside Cue Bar */}
+      {onSite && <CueBar bookingId={booking.id} role="nurse" />}
+
       {done && <DonePanel booking={booking} />}
       {status === "cancelled" && (
-        <Panel>
-          <p className="text-sm text-muted-foreground">This visit was cancelled. No action is needed.</p>
-        </Panel>
+        <section
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border-2 border-[#D97706] bg-[#FEF3C7] p-4 text-[#92400E]"
+        >
+          <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden />
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-bold">This visit was cancelled</p>
+            <p className="mt-0.5">
+              {booking.cancelReason
+                ? `Reason: ${booking.cancelReason}. No further travel or action is needed.`
+                : "No further travel or action is needed. Return to Today for your remaining visits."}
+            </p>
+          </div>
+        </section>
       )}
 
       {bar}
@@ -1189,6 +1511,29 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
 
 export function VisitView({ bookingId }: { bookingId: string }) {
   const { booking, setBooking, loading, error, errorStatus, reload } = useBooking(bookingId);
+  const [reassignedReason, setReassignedReason] = useState<string | null>(null);
+
+  useSocketEvent<BookingRemovedEvent>("booking:removed", (payload) => {
+    if (payload?.bookingId === bookingId) {
+      setReassignedReason(payload.reason || "This visit was reassigned to another nurse.");
+    }
+  });
+
+  if (reassignedReason) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-[#D97706] bg-[#FEF3C7]/70 px-6 py-10 text-center text-[#92400E]">
+        <AlertTriangle className="size-8" aria-hidden />
+        <h1 className="text-lg font-bold">Visit reassigned</h1>
+        <p className="max-w-xs text-sm">{reassignedReason}</p>
+        <Link
+          href="/nurse"
+          className={cn(buttonVariants({ size: "lg" }), "mt-2 h-11 rounded-xl px-5 font-semibold")}
+        >
+          <ArrowLeft /> Back to Today
+        </Link>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

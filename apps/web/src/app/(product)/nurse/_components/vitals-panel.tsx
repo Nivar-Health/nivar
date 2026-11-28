@@ -1,10 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Check, CircleAlert, Gauge, Droplet, HeartPulse, LoaderCircle, RotateCw, Scale, Thermometer, Wind } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  CircleAlert,
+  Droplet,
+  Gauge,
+  HeartPulse,
+  LoaderCircle,
+  RotateCw,
+  Scale,
+  Thermometer,
+  Wind,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/api";
+import { evaluateClinicalAlerts } from "@/lib/clinical-alerts";
 import {
   SUGAR_TYPE_LABEL,
   VITAL_INFO,
@@ -32,7 +46,7 @@ interface FieldDef {
   example?: string;
 }
 
-type CardId = "bp" | "sugar" | "heartRate" | "spo2" | "temperature" | "weight";
+type CardId = "bp" | "sugar" | "heartRate" | "spo2" | "temperature" | "respiratoryRate" | "weight";
 
 interface CardDef {
   id: CardId;
@@ -129,6 +143,30 @@ const CARDS: CardDef[] = [
     ],
     normal: () => VITAL_INFO.temperature.normalRange,
     assess: (v) => (v.temperatureF != null ? vitalAssessment("temperature", v.temperatureF) : null),
+  },
+  {
+    id: "respiratoryRate",
+    title: "Respiratory rate",
+    unit: "/min",
+    icon: Activity,
+    fields: [
+      {
+        key: "respiratoryRate",
+        label: "Resp. rate",
+        min: 6,
+        max: 50,
+        example: "16",
+      },
+    ],
+    normal: () => "12-20",
+    assess: (v) =>
+      v.respiratoryRate != null
+        ? v.respiratoryRate <= 11
+          ? { level: "low", label: "Low" }
+          : v.respiratoryRate >= 21
+            ? { level: "high", label: "High" }
+            : { level: "normal", label: "Normal" }
+        : null,
   },
   {
     id: "weight",
@@ -248,6 +286,11 @@ function VitalCard({
   const values: Partial<Record<NumKey, number>> = {};
   for (const p of parsed) if (p.value != null) values[p.f.key] = p.value;
   const assessment = def.assess?.(values, sugarType) ?? null;
+  const liveEval = evaluateClinicalAlerts({
+    ...values,
+    ...(def.id === "sugar" ? { sugarType } : {}),
+  });
+  const isCriticalCard = liveEval.highestSeverity === "critical";
 
   const save = useCallback(async () => {
     timer.current = null;
@@ -354,7 +397,10 @@ function VitalCard({
 
   return (
     <section
-      className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-soft"
+      className={cn(
+        "flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft",
+        isCriticalCard ? "border-2 border-[#DC2626] bg-[#FDE8E8]/35" : "border-border",
+      )}
       aria-labelledby={`${uid}-t`}
     >
       <div className="flex items-center gap-3">
@@ -473,13 +519,30 @@ function VitalCard({
         </div>
       )}
 
+      {isCriticalCard && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="flex items-start gap-2 rounded-xl border-2 border-[#DC2626] bg-[#FDE8E8] px-3 py-2 text-xs font-semibold text-[#9B1C1C]"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            CRITICAL RED FLAG — {liveEval.alerts[0]?.message} Duty doctor &amp; Nivar Ops are alerted when saved.
+          </span>
+        </div>
+      )}
+
       {def.normal && (
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="text-muted-foreground">
             Normal: {def.normal(sugarType).replace(/^Below/, "below")}
             {def.unit === "%" ? "%" : ` ${def.unit}`}
           </span>
-          {assessment && (
+          {isCriticalCard ? (
+            <span className="inline-flex h-6 items-center gap-1 rounded-full border-2 border-[#DC2626] bg-[#FDE8E8] px-2.5 text-[11px] font-bold text-[#9B1C1C] uppercase">
+              <AlertTriangle className="size-3" aria-hidden /> CRITICAL
+            </span>
+          ) : assessment ? (
             <span
               className={cn(
                 "inline-flex h-6 items-center rounded-full px-2.5 font-semibold ring-1 ring-inset",
@@ -488,7 +551,7 @@ function VitalCard({
             >
               {assessment.label}
             </span>
-          )}
+          ) : null}
         </div>
       )}
     </section>

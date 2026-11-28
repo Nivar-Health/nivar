@@ -1,5 +1,17 @@
-import { Activity, Droplet, Gauge, HeartPulse, Stethoscope, Video, Wind, type LucideIcon } from "lucide-react";
-import { EXPRESS_SLOT } from "@/lib/format";
+import {
+  Activity,
+  Bandage,
+  Droplet,
+  FlaskConical,
+  Gauge,
+  HeartPulse,
+  Stethoscope,
+  Syringe,
+  Video,
+  Wind,
+  type LucideIcon,
+} from "lucide-react";
+import { EXPRESS_SLOT, testName } from "@/lib/format";
 import { populated, type Booking, type BookingStatus, type Gender, type Relation, type ServiceCode } from "@/lib/types";
 
 export const TEST_META: Record<ServiceCode, { label: string; short: string; icon: LucideIcon }> = {
@@ -14,7 +26,17 @@ export const TEST_META: Record<ServiceCode, { label: string; short: string; icon
     icon: Stethoscope,
   },
   CONSULT: { label: "Doctor video consult", short: "Consult", icon: Video },
+  INJECTION: { label: "Injection / vaccine at home", short: "Injection", icon: Syringe },
+  IV_DRIP: { label: "IV drip & cannulation", short: "IV drip", icon: Droplet },
+  WOUND_CARE: { label: "Wound dressing & suture care", short: "Wound care", icon: Bandage },
+  BLOOD_TEST: { label: "Blood sample collection", short: "Blood test", icon: FlaskConical },
 };
+
+export function getTestMeta(code: ServiceCode): { label: string; short: string; icon: LucideIcon } {
+  if (Object.hasOwn(TEST_META, code)) return TEST_META[code];
+  const label = testName(code);
+  return { label, short: label, icon: Activity };
+}
 
 /** Tests the nurse performs (everything except the doctor consult). */
 export function nurseTests(codes: ServiceCode[]): ServiceCode[] {

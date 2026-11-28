@@ -322,7 +322,7 @@ export function DeviceCard({ kind, booking, booked, doctorName, heartRateHint, o
   const savedSummary =
     kind === "ecg"
       ? booking.ecg
-        ? `${Math.round(booking.ecg.heartRate)} bpm · ${booking.ecg.rhythm}`
+        ? `${Math.round(booking.ecg.heartRate)} bpm · ${booking.ecg.rhythm ?? "Awaiting doctor interpretation"}`
         : ""
       : booking.stethoscope
         ? `${Math.round(booking.stethoscope.heartRate)} bpm · ${booking.stethoscope.findings}`
