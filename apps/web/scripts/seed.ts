@@ -6,6 +6,7 @@
 import { pathToFileURL } from "node:url";
 import { createClient, type SupabaseClient, type User as AuthUser } from "@supabase/supabase-js";
 import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
+import { isNewSupabaseApiKey } from "../src/lib/supabase-keys";
 import type { Address, BookingStatus, DutyStatus, Gender, Patient, PaymentMethod, Role, ServiceCode, SugarType } from "../src/lib/types";
 import { FALLBACK_SERVICE_ZONES } from "../src/lib/zones";
 import { DEMO_OTP, DEMO_PASSWORD } from "../src/server/demo";
@@ -42,10 +43,12 @@ const stableId = (key: string) => uuidv5(key, NIVAR_NAMESPACE);
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const iso = (d: Date) => d.toISOString();
 
-function env(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set. Add it to apps/web/.env.local (see .env.example).`);
-  return v;
+function env(...names: string[]): string {
+  for (const name of names) {
+    const v = process.env[name];
+    if (v) return v;
+  }
+  throw new Error(`${names[0]} is not set. Add it to apps/web/.env.local (see .env.example).`);
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +213,13 @@ async function ensureAuthUser(
 // ---------------------------------------------------------------------------
 export async function runSeed({ log = console.log, now = new Date() }: { log?: (line: string) => void; now?: Date } = {}) {
   const url = env("NEXT_PUBLIC_SUPABASE_URL");
-  const sb = createClient(url, env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false, autoRefreshToken: false } });
+  const secretKey = env("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY");
+  const sb = createClient(url, secretKey, {
+    accessToken: async () => (isNewSupabaseApiKey(secretKey) ? "" : secretKey),
+  });
+  const sbAuth = createClient(url, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
 
   const rng = createRng(20261012);
   const { date: today, minutes: nowMin } = istParts(now);
@@ -314,7 +323,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   const staffCreated = iso(new Date(now.getTime() - 120 * DAY));
 
   async function seedStaff(u: SeedStaff, role: Role): Promise<SeededUser> {
-    const id = await ensureAuthUser(sb, profilesByEmail, profilesByPhone, { email: u.email, name: u.name, role });
+    const id = await ensureAuthUser(sbAuth, profilesByEmail, profilesByPhone, { email: u.email, name: u.name, role });
     profileUpserts.push({
       id,
       role,
@@ -341,7 +350,7 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
   }
 
   async function seedCustomer(c: SeedCustomer, daysAgo: number): Promise<SeededCustomer> {
-    const id = await ensureAuthUser(sb, profilesByEmail, profilesByPhone, { phone: c.phone, name: c.name, role: "customer" });
+    const id = await ensureAuthUser(sbAuth, profilesByEmail, profilesByPhone, { phone: c.phone, name: c.name, role: "customer" });
     const created = iso(new Date(now.getTime() - daysAgo * DAY));
     const addresses: Address[] = c.addresses.map((a, i) => ({ ...a, id: stableId(`address:${c.phone}:${i}`) }));
     profileUpserts.push({

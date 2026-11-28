@@ -6,7 +6,12 @@ import type { Booking, Ecg, Report, Stethoscope } from "@/lib/types";
 export const BREAK_GLASS_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 function signingSecret(): string {
-  return process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.BREAK_GLASS_SECRET || "nivar-dev-break-glass-secret";
+  return (
+    process.env.BREAK_GLASS_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    "nivar-dev-break-glass-secret"
+  );
 }
 
 export interface BreakGlassTokenResult {

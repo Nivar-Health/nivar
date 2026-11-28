@@ -24,6 +24,7 @@ import {
   isSupabaseUnreachableError,
   resetOfflineCooldownForTest,
 } from "../src/server/offline-fallback.ts";
+import { isNewSupabaseApiKey, realtimeBroadcastHeaders } from "../src/lib/supabase-keys.ts";
 import { SLOTS } from "../src/server/time.ts";
 import { SERVICES, DOCTORS } from "../scripts/seed/data.ts";
 import type { Booking } from "../src/lib/types.ts";
@@ -537,4 +538,19 @@ test("Live-QA polish: graceful offline fallback detection & IST-safe fallback sl
   assert.equal(todayLate[0].slot, "express");
   assert.equal(todayLate[0].available, false);
   assert.match(todayLate[0].reason ?? "", /7:00 AM to 7:00 PM IST/);
+});
+
+test("Supabase API key format support: opaque sb_publishable_/sb_secret_ keys omit Bearer header while legacy JWTs keep it", () => {
+  assert.equal(isNewSupabaseApiKey("sb_publishable_abc123"), true);
+  assert.equal(isNewSupabaseApiKey("sb_secret_xyz789"), true);
+  assert.equal(isNewSupabaseApiKey("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig"), false);
+
+  const secretHeaders = realtimeBroadcastHeaders("sb_secret_xyz789");
+  assert.equal(secretHeaders.apikey, "sb_secret_xyz789");
+  assert.equal("authorization" in secretHeaders, false);
+
+  const legacyJwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig";
+  const legacyHeaders = realtimeBroadcastHeaders(legacyJwt);
+  assert.equal(legacyHeaders.apikey, legacyJwt);
+  assert.equal(legacyHeaders.authorization, `Bearer ${legacyJwt}`);
 });

@@ -1,4 +1,5 @@
 import "server-only";
+import { realtimeBroadcastHeaders } from "@/lib/supabase-keys";
 import type { Booking, BookingCue, ClinicalAlert, Lead } from "@/lib/types";
 import { idOf } from "./booking-status";
 import { maskBookingForAdmin } from "./phi-masking";
@@ -19,11 +20,7 @@ async function broadcast(messages: Message[]): Promise<void> {
   try {
     const res = await fetch(`${SUPABASE_URL()}/realtime/v1/api/broadcast`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        apikey: SUPABASE_SERVICE_ROLE_KEY(),
-        authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY()}`,
-      },
+      headers: realtimeBroadcastHeaders(SUPABASE_SERVICE_ROLE_KEY()),
       body: JSON.stringify({ messages }),
     });
     if (!res.ok) console.error("Realtime broadcast failed:", res.status, await res.text().catch(() => ""));
