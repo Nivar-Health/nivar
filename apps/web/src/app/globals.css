@@ -574,8 +574,29 @@
 /* Landing loops stop on their rest pose when <html data-motion="paused"> (reduced motion, or the
    visitor's own pause; motion.tsx). */
 html[data-motion="paused"] .motion-loop,
-html[data-motion="paused"] .live-dot::after {
+html[data-motion="paused"] .live-dot::after,
+html[data-motion="paused"] .nv-clinical-pulse {
   animation: none !important;
+}
+
+/* Additive clinical press & hairline draw micro-interactions (respect reduced motion + manual pause). */
+@keyframes nv-ecg-hairline {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.nv-ecg-hairline {
+  stroke-dasharray: 1;
+  animation: nv-ecg-hairline 1.6s var(--curve-calm) 150ms backwards;
+}
+
+html[data-motion="paused"] .nv-ecg-hairline {
+  animation: none !important;
+  stroke-dashoffset: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

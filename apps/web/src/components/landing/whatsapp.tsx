@@ -1,5 +1,6 @@
+import Link from "next/link";
 import type { JSX, ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { CalendarCheck2, ChevronRight, FileText } from "lucide-react";
 import { SITE } from "@/lib/site-facts";
 import { cn } from "@/lib/utils";
 import { CALLBACK_HREF, buttonClass, inr, type ButtonSize } from "./primitives";
@@ -52,13 +53,12 @@ function prefill(need?: string, needLabel?: string, forWho?: WhoFor) {
 }
 
 /**
- * The page's pair of calls to action: "WhatsApp us" (WhatsApp green) and "Request a callback".
- * While no WhatsApp number is set, only the callback button shows, in the accent colour; `quiet` keeps
- * it secondary instead, for mid-page callers (one marigold action per screen, spec D4).
- * `tone="dark"` swaps the secondary button for the light pill used on teal panels.
- * `need`, `needLabel` and `forWho` prefill the callback form (data-need, data-need-label, data-for).
+ * Primary unified booking CTA paired with a callback option (and optional secondary WhatsApp shortcut
+ * when NEXT_PUBLIC_WHATSAPP_NUMBER is configured).
  */
 export function ContactCtas({
+  bookHref = "/book",
+  bookLabel = "Book a visit",
   message,
   size = "lg",
   tone = "light",
@@ -69,6 +69,8 @@ export function ContactCtas({
   forWho,
   quiet = false,
 }: {
+  bookHref?: string;
+  bookLabel?: string;
   message?: string;
   size?: ButtonSize;
   tone?: "light" | "dark";
@@ -77,45 +79,58 @@ export function ContactCtas({
   need?: string;
   needLabel?: string;
   forWho?: WhoFor;
-  /** Mid-page: the callback button stays secondary (inverse on dark) when it would be the accent. */
+  /** Mid-page: primary booking CTA uses jade/inverse instead of marigold. */
   quiet?: boolean;
 }) {
-  const href = whatsappHref(message);
-  const callback = href || quiet ? (tone === "dark" ? "inverse" : "secondary") : "accent";
+  const wa = whatsappHref(message);
+  const primaryVariant = quiet ? (tone === "dark" ? "inverse" : "primary") : "accent";
+  const secondaryVariant = tone === "dark" ? "inverse" : "secondary";
   return (
-    <div className={cn("flex flex-col gap-3 min-[420px]:flex-row min-[420px]:flex-wrap", className)}>
-      {href && (
-        <WhatsAppLink href={href} className={buttonClass("whatsapp", buttonClassName, size)}>
-          <WhatsAppIcon className="size-5!" />
-          WhatsApp us
-        </WhatsAppLink>
+    <div className={cn("flex flex-col gap-2.5", className)}>
+      <div className="flex flex-col gap-2.5 min-[420px]:flex-row min-[420px]:flex-wrap">
+        <Link href={bookHref} className={buttonClass(primaryVariant, buttonClassName, size)}>
+          <CalendarCheck2 aria-hidden className="size-4.5" strokeWidth={2} />
+          {bookLabel}
+        </Link>
+        {/* Plain in-page anchor: keeps query strings and scrolls natively to #callback. */}
+        <a
+          href={CALLBACK_HREF}
+          className={buttonClass(secondaryVariant, buttonClassName, size)}
+          {...prefill(need, needLabel, forWho)}
+        >
+          Request a callback
+        </a>
+      </div>
+      {wa && (
+        <p className={cn("text-note", tone === "dark" ? "text-on-pine-2" : "text-ink-2")}>
+          Prefer WhatsApp?{" "}
+          <WhatsAppLink
+            href={wa}
+            className={cn(
+              "inline-flex items-center gap-1 font-semibold underline underline-offset-2 focus-ring",
+              tone === "dark" ? "text-mint-glow" : "text-primary",
+            )}
+          >
+            <WhatsAppIcon className="size-3.5" />
+            Chat with us
+          </WhatsAppLink>
+        </p>
       )}
-      {/* A plain in-page anchor (spec §2.2): next/link skips the scroll when the URL already ends in #callback. */}
-      <a href={CALLBACK_HREF} className={buttonClass(callback, buttonClassName, size)} {...prefill(need, needLabel, forWho)}>
-        Request a callback
-      </a>
     </div>
   );
 }
 
 /**
- * One service's call to action (spec §3.2):
- * - WhatsApp set: [Ask on WhatsApp], sr " about {name}"; the message asks the price (from null) or
- *   books ("I'd like to book {ask} at home."). `compactLabel` shortens it below sm, where the WhatsApp
- *   glyph says the channel: "Ask the price" (from null) or "Ask"; " on WhatsApp" is still read.
- * - No WhatsApp, from null: [Get the price], sr " for {name}", need "Please tell me the price for {ask} at home."
- * - No WhatsApp, priced: [Request this visit], named "Request this visit: {name}", need "I'd like to book {ask}
- *   at home ({priceLabel})."
- * Without WhatsApp it is a plain `<a href="#callback">` that prefills the form, so it works without JS.
- * `appearance="link"` drops the pill: the caller's `className` styles it and a 16px chevron follows the
- * text (the services tiles' action line). The prefill and the names are the same in both appearances.
- * `needLabel` defaults to `name`; `priceLabel` to "from ₹{from}". `label`, `need` and `needLabel` apply
- * to the callback variant only (a custom `label` replaces the visible text and the sr suffix).
+ * One service or package CTA navigating directly into Nivar's unified booking flow (/book):
+ * - Fixed-price service/package -> /book?service=<CODE> or /book?package=<slug>
+ * - Prescription / quote-required nursing -> /book?mode=rx&category=<slug>
+ * Falls back cleanly to #callback only when explicitly requested without a bookHref.
  */
 export function CareCta({
   name,
   ask,
   from,
+  bookHref,
   priceLabel,
   forWho,
   tone = "light",
@@ -131,6 +146,7 @@ export function CareCta({
   name: string;
   ask: string;
   from: number | null;
+  bookHref?: string;
   priceLabel?: string;
   forWho?: WhoFor;
   tone?: "light" | "dark";
@@ -141,34 +157,29 @@ export function CareCta({
   label?: string;
   className?: string;
   appearance?: "button" | "link";
-  /** WhatsApp only: "Ask the price" (or "Ask", once priced) below sm, "Ask on WhatsApp" from sm. */
   compactLabel?: boolean;
 }): JSX.Element {
   const link = appearance === "link";
   const width = fullWidth && "w-full";
   const chevron = link && <ChevronRight aria-hidden className="size-4 shrink-0" strokeWidth={2.25} />;
-  const wa = whatsappHref(
-    from === null ? `Hi Nivar, what's the price for ${ask} at home?` : `Hi Nivar, I'd like to book ${ask} at home.`,
-  );
-  if (wa) {
+  const priced = from !== null;
+  const isRx = Boolean(bookHref?.includes("mode=rx"));
+
+  if (bookHref) {
+    const visibleText = label ?? (compactLabel ? (isRx ? "Upload Rx" : "Book") : isRx ? "Upload Rx" : "Book");
     return (
-      <WhatsAppLink href={wa} className={link ? cn(width, className) : buttonClass("whatsapp", cn(width, className), size)}>
-        <WhatsAppIcon className={link ? "size-4" : "size-4.5!"} />
-        {compactLabel ? (
-          <span>
-            Ask
-            {from === null && <span className="sm:hidden"> the price</span>}
-            <span className="max-sm:sr-only"> on WhatsApp</span>
-          </span>
-        ) : (
-          "Ask on WhatsApp"
-        )}
-        <span className="sr-only"> about {name}</span>
+      <Link
+        href={bookHref}
+        className={link ? cn(width, className) : buttonClass(tone === "dark" ? "inverse" : "secondary", cn(width, className), size)}
+      >
+        {!link && (isRx ? <FileText aria-hidden className="size-4" strokeWidth={2} /> : <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2} />)}
+        <span aria-hidden>{visibleText}</span>
+        <span className="sr-only">{`${visibleText}: ${name}`}</span>
         {chevron}
-      </WhatsAppLink>
+      </Link>
     );
   }
-  const priced = from !== null;
+
   const composed = priced
     ? `I'd like to book ${ask} at home (${priceLabel ?? `from ${inr(from)}`}).`
     : `Please tell me the price for ${ask} at home.`;
@@ -181,8 +192,6 @@ export function CareCta({
       {label ??
         (priced ? (
           <>
-            {/* Chromium reads an sr-only span as a block and would put a space before ": {name}", so the
-                visible words stay out of the name and the sr-only copy carries all of it. */}
             <span aria-hidden>Request this visit</span>
             <span className="sr-only">{`Request this visit: ${name}`}</span>
           </>

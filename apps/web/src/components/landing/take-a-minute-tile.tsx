@@ -7,26 +7,8 @@ import "./health-tips.css";
 
 const ICON: Readonly<Record<ToolId, LucideIcon>> = { breathe: Wind, rest: Armchair, pulse: HeartPulse, eyes: Eye };
 
-/** What each tool offers, in the lede's words. */
-const OFFER: Readonly<Record<ToolId, string>> = {
-  breathe: "slow your breathing",
-  eyes: "rest your eyes",
-  rest: "sit quietly before a BP reading",
-  pulse: "count your pulse",
-};
-
-/** "slow your breathing, rest your eyes, or sit quietly before a BP reading": the enabled tools, in order. */
-function offers(tools: readonly ToolId[]): string {
-  const words = tools.map((t) => OFFER[t]);
-  return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")}, or ${words[words.length - 1]}`;
-}
-
 /**
- * The way into Take a minute from the page, at the top of Small habits: a still pearl in a pond and one
- * whole-card launcher per tool, named as everywhere else (config.ts). The launchers are markup only: the
- * corner island opens the experience for any [data-minute-open], and the orb rises from this pearl
- * (data-minute-origin inside data-minute-scope). Pulse leaves while TOOL_ENABLED.pulse is off, and
- * Breathe then spans the row. Nothing here animates but the press.
+ * The way into Take a minute from the page: a still pearl in a pond and one whole-card launcher per tool.
  */
 export function TakeAMinuteTile({ className }: { className?: string }) {
   const tools = ENABLED_TOOLS;
@@ -46,7 +28,7 @@ export function TakeAMinuteTile({ className }: { className?: string }) {
       {/* on-pine, not on-pine-2: under the lede's first line the card is at its lightest (the jade corner and
           its glow), where on-pine-2 reaches only about 4:1. */}
       <p className="mt-1.5 text-small/[1.45] text-pretty text-on-pine">
-        A short guided pause: {offers(tools)}. It opens right here.
+        Guided breathing, eye rest, or pre-BP calm — opens right here.
       </p>
 
       <div className={cn("mt-3.5 grid grid-cols-2 gap-2 lg:grid-cols-2", odd ? "md:grid-cols-3" : "md:grid-cols-4")}>
@@ -82,8 +64,7 @@ export function TakeAMinuteTile({ className }: { className?: string }) {
       <div className="nv-habits-tile-foot mt-2.5 text-[0.875rem]/[1.45]">
         <p className="nv-tile-note flex items-center gap-2 text-on-pine-3 group-has-[[data-minute-slow]]/tile:hidden">
           <Pearl size={14} />
-          <span className="text-balance sm:hidden">Always in the menu, whenever you need it.</span>
-          <span className="max-sm:hidden">It&apos;s also in the corner of your screen.</span>
+          <span className="text-balance">Available anytime while you wait.</span>
         </p>
         <p aria-hidden="true" className="hidden items-center gap-2 text-on-pine-2 group-has-[[data-minute-slow]]/tile:flex">
           <Pearl size={14} />

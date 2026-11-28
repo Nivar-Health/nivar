@@ -1010,7 +1010,7 @@ html[data-motion="paused"] :is(.nv-nav-logo, .nv-nav-link, .nv-nav-menu, .nv-nav
 html[data-motion="paused"] :is(.nv-tabbar, .nv-nav) {
   translate: none !important;
 }
-html[data-motion="paused"] :is(.nv-tabbar-cell:active > :is(.nv-tabbar-glyph, .nv-tabbar-label, .nv-tabbar-key), .nv-nav-close:active, .nv-nav-acct:active) {
+html[data-motion="paused"] :is(.nv-tabbar-cell:active > :is(.nv-tabbar-glyph, .nv-tabbar-label, .nv-tabbar-key), .nv-nav-close:active) {
   scale: none;
 }
 

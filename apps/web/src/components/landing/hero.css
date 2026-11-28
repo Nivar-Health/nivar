@@ -1,60 +1,165 @@
-/* Hero (hero.tsx): mobile-first app canvas & Immidit-inspired photo banner card */
-
-.nv-hero-surface {
-  background: linear-gradient(180deg, #f6fafb 0%, #f6fafb 84%, #ffffff 100%);
-}
+/* Hero (hero.tsx): Nivar Teal daylight mobile hero + restored editorial desktop hero.
+   Unlayered on purpose: the title clamp must beat the Tailwind text-h1 token. */
 
 .nv-hero-title {
-  font-size: clamp(1.75rem, 1.35rem + 2.2vw, 3.25rem);
+  font-size: clamp(2.125rem, min(1.35rem + 4vw, 11.4cqi), 4.5rem);
   font-weight: 600;
-  line-height: 1.08;
-  letter-spacing: -0.032em;
+  line-height: 1.04;
+  letter-spacing: -0.036em;
 }
-
-/* Directional pine-teal scrim: strong contrast behind text on the left/bottom while keeping the
-   warm home-visit photograph visible on the top-right. */
-.nv-hero-scrim {
-  background:
-    linear-gradient(
-      180deg,
-      rgb(1 43 54 / 0.24) 0%,
-      rgb(1 43 54 / 0.48) 52%,
-      rgb(1 43 54 / 0.86) 100%
-    ),
-    linear-gradient(
-      104deg,
-      rgb(1 43 54 / 0.88) 0%,
-      rgb(1 43 54 / 0.68) 50%,
-      rgb(1 43 54 / 0.14) 100%
-    );
-}
-
-@media (min-width: 40rem) {
-  .nv-hero-scrim {
-    background:
-      linear-gradient(
-        180deg,
-        rgb(1 43 54 / 0.18) 0%,
-        rgb(1 43 54 / 0.38) 60%,
-        rgb(1 43 54 / 0.76) 100%
-      ),
-      linear-gradient(
-        96deg,
-        rgb(1 43 54 / 0.94) 0%,
-        rgb(1 43 54 / 0.82) 44%,
-        rgb(1 43 54 / 0.32) 72%,
-        rgb(1 43 54 / 0.12) 100%
-      );
+@media (width < 399px) {
+  .nv-hero-title {
+    font-size: min(2rem, 11.4cqi);
   }
 }
 
-html[data-motion="paused"] :is(.nv-hero-cta-btn, .nv-hero-rx):active {
+/* Quiet underlined clinical text link with 44px touch target. */
+.nv-hero-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--primary);
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  text-decoration-color: color-mix(in oklab, var(--primary) 28%, transparent);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 180ms var(--curve-standard),
+    background-color 180ms var(--curve-standard),
+    text-decoration-color 180ms var(--curve-standard);
+}
+.nv-hero-link svg {
+  flex-shrink: 0;
+  transition: transform 240ms var(--curve-standard);
+}
+.nv-hero-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.nv-hero-link:active {
+  background-color: rgb(1 76 94 / 0.08);
+  transform: scale(0.98);
+  transition-duration: 90ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .nv-hero-link:hover {
+    text-decoration-color: currentColor;
+  }
+  .nv-hero-link:hover svg {
+    transform: translateX(2px);
+  }
+}
+
+/* Short landscape viewports (844x390 etc.): tighten spacing so CTA stays above the fold. */
+@media (width >= 48rem) and (orientation: landscape) and (max-height: 520px) {
+  .nv-hero-pad {
+    padding-top: 5.5rem;
+  }
+  .nv-hero-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  }
+  .nv-hero-title {
+    margin-top: 0.75rem;
+    font-size: 2.5rem;
+  }
+  .nv-hero-lede {
+    margin-top: 0.5rem;
+    font-size: 1rem;
+  }
+}
+@media (width < 48rem) and (orientation: landscape) and (max-height: 520px) {
+  .nv-hero-photo img {
+    object-position: 50% 18%;
+  }
+}
+
+/* Floating desktop proof cards around the arched portrait: finite 4 cycles, then still. */
+.nv-hero-float {
+  animation: nv-hero-float var(--t, 8s) var(--curve-breath) var(--fd, 0s) 4;
+}
+@keyframes nv-hero-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* Heartbeat ripples behind the arched desktop portrait: finite 6 beats, then calm concentric rings. */
+.nv-hero-ripple {
+  opacity: 0.32;
+  transform: scale(var(--rest, 1.06));
+  animation:
+    nv-hero-ripple 5.4s var(--curve-calm) var(--d, 0s) 6 backwards,
+    nv-hero-ripple-rest 1.6s var(--curve-calm) calc(var(--d, 0s) + 32.4s);
+}
+@keyframes nv-hero-ripple {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  20% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+}
+@keyframes nv-hero-ripple-rest {
+  from {
+    opacity: 0;
+  }
+}
+
+/* AHA/ACC systolic blood pressure scale one-shot entrance inside desktop BpCard. */
+.nv-hero-bp-bands {
+  transform-origin: left center;
+  animation: nv-hero-bp-bands 700ms var(--curve-calm) calc(var(--d, 0ms) + 350ms) backwards;
+}
+@keyframes nv-hero-bp-bands {
+  from {
+    transform: scaleX(0);
+  }
+}
+.nv-hero-bp-slide {
+  animation: nv-hero-bp-slide 1100ms var(--curve-calm) calc(var(--d, 0ms) + 650ms) backwards;
+}
+@keyframes nv-hero-bp-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-40%);
+  }
+}
+
+/* Reduced motion & manual pause (html[data-motion="paused"]): freeze all hero animations & active scales cleanly. */
+@media (prefers-reduced-motion: reduce) {
+  .nv-hero-link:active,
+  .nv-hero-cta-btn:active,
+  .nv-hero-rx:active {
+    transform: none;
+    scale: none;
+  }
+  .nv-hero-bp-bands,
+  .nv-hero-bp-slide {
+    animation: none;
+  }
+}
+html[data-motion="paused"] .nv-hero-link:active,
+html[data-motion="paused"] .nv-hero-cta-btn:active,
+html[data-motion="paused"] .nv-hero-rx:active {
+  transform: none;
   scale: none;
 }
-
-@media (forced-colors: active) {
-  .nv-hero-banner {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
-  }
+html[data-motion="paused"] :is(.nv-hero-ripple, .nv-hero-float, .nv-hero-bp-bands, .nv-hero-bp-slide) {
+  animation: none !important;
 }
