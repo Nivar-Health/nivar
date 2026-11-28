@@ -167,6 +167,7 @@ test("REST mutations broadcast booking:updated to the booking, user and admin ch
 
   const forAdmin = await adminRoom.next<{ booking: Booking }>("booking:updated");
   assert.equal(forAdmin.booking.id, bookingId);
+  assert.equal(forAdmin.booking.phiMasked, true);
 
   if (intruder.status === "SUBSCRIBED") {
     await intruder.silent("booking:updated");

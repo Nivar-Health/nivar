@@ -138,11 +138,13 @@ test("full booking lifecycle from booking to rating", async () => {
 
   const samples = fakeEcg(78);
   assert.equal(samples.length, 2500);
-  res = await n.put(`/api/bookings/${id}/ecg`, { samples, sampleRate: 250, heartRate: 78, rhythm: "Normal sinus rhythm" });
+  res = await n.put(`/api/bookings/${id}/ecg`, { samples, sampleRate: 250, heartRate: 78 });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.booking.ecg.samples.length, 2500);
-  assert.equal(res.body.booking.ecg.rhythm, "Normal sinus rhythm");
-  assert.ok(res.body.booking.ecg.interpretation);
+  // Bug #1 fix: nurse ECG capture never fabricates rhythm or interpretation before doctor review
+  assert.equal(res.body.booking.ecg.rhythm, undefined);
+  assert.equal(res.body.booking.ecg.interpretation, undefined);
+  assert.equal(res.body.booking.ecg.doctorSignedOff, false);
 
   res = await n.put(`/api/bookings/${id}/stethoscope`, { heartRate: 78, findings: "S1 S2 normal", samples: [0, 0.5, 1, 0.4] });
   assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -150,6 +152,10 @@ test("full booking lifecycle from booking to rating", async () => {
 
   // Doctor cannot write vitals
   assert.equal((await d.put(`/api/bookings/${id}/vitals`, { heartRate: 80 })).status, 403);
+
+  // Record explicit TPG 2020 §4.3 telemedicine consent before doctor publish
+  res = await n.post(`/api/bookings/${id}/consent`, { granted: true, consentedBy: "patient", language: "English" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
 
   // 6. Consult; doctor drafts the report
   res = await n.post(`/api/bookings/${id}/status`, { status: "consult" });
@@ -163,14 +169,19 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.booking.status, "reporting");
 
-  // 7. Publish
+  // 7. Publish (requires explicit doctor ECG sign-off when ECG was captured)
   res = await d.put(`/api/bookings/${id}/report`, {
     prescription: [{ medicine: "Telmisartan 40 mg", dosage: "1 tablet", frequency: "Once daily", duration: "30 days" }],
     advice: ["Reduce salt", "Walk 30 minutes daily"],
     followUp: "Review in 4 weeks",
+    ecgRhythm: "Normal sinus rhythm",
+    ecgInterpretation: "Normal sinus rhythm at 78 bpm reviewed by cardiologist.",
+    ecgSignedOff: true,
     publish: true,
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(res.body.pdfFileId);
+  assert.ok(res.body.contentSha256);
   b = res.body.booking;
   assert.equal(b.status, "completed");
   assert.equal(b.report?.diagnosis, "Stage 1 hypertension", "draft fields are kept on publish");
@@ -207,7 +218,7 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.equal(listed.ecg.rhythm, "Normal sinus rhythm");
 });
 
-test("consult can be published straight to completed; admin can complete only after a report", async () => {
+test("consult can be published straight to completed; admin cannot complete clinical reports", async () => {
   const mk = async (slot: string) => {
     const { id } = await bookings.create(c, sampleBooking({ serviceCodes: ["BP", "CONSULT"], slot }));
     const paid = await c.post(`/api/bookings/${id}/pay`, { method: "card" });
@@ -218,6 +229,8 @@ test("consult can be published straight to completed; admin can complete only af
       const r = await n.post(`/api/bookings/${id}/status`, { status });
       assert.equal(r.status, 200, `${status}: ${JSON.stringify(r.body)}`);
     }
+    const consent = await n.post(`/api/bookings/${id}/consent`, { granted: true, consentedBy: "patient" });
+    assert.equal(consent.status, 200, JSON.stringify(consent.body));
     return id;
   };
 
@@ -231,12 +244,18 @@ test("consult can be published straight to completed; admin can complete only af
   const id2 = await mk("14:00-15:00");
   const rep = await n.post(`/api/bookings/${id2}/status`, { status: "reporting" });
   assert.equal(rep.status, 200, JSON.stringify(rep.body));
-  const early = await a.post(`/api/bookings/${id2}/status`, { status: "completed" });
-  assert.equal(early.status, 409);
-  assert.equal(early.body.error.code, "report_missing");
   const draft = await d.put(`/api/bookings/${id2}/report`, { diagnosis: "Healthy adult" });
   assert.equal(draft.status, 200, JSON.stringify(draft.body));
-  const done = await d.post(`/api/bookings/${id2}/status`, { status: "completed" });
+
+  // Bug #2 fix: admin is strictly barred from completing clinical reports
+  const adminComplete = await a.post(`/api/bookings/${id2}/status`, { status: "completed" });
+  assert.equal(adminComplete.status, 403);
+  assert.equal(adminComplete.body.error.code, "role_not_allowed");
+
+  // Doctor completes via signed report publish, not bare /status
+  const bareStatus = await d.post(`/api/bookings/${id2}/status`, { status: "completed" });
+  assert.equal(bareStatus.status, 409);
+  const done = await d.put(`/api/bookings/${id2}/report`, { publish: true });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.ok(done.body.booking.report.publishedAt);
 });

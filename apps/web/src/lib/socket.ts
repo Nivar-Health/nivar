@@ -60,7 +60,7 @@ interface Binding {
   handler: EventHandler;
 }
 
-const USER_EVENTS = new Set(["booking:updated", "notify"]);
+const USER_EVENTS = new Set(["booking:updated", "booking:removed", "notify", "lead:updated", "alert:created"]);
 
 const topics = {
   user: (uid: string) => `user:${uid}`,
@@ -698,7 +698,8 @@ export function useNotifications(): void {
       duration: call ? Infinity : action ? 10_000 : undefined,
     });
   });
-  useSocketEvent<Booking>("booking:updated", (b) => {
+  useSocketEvent<Booking | { booking?: Booking }>("booking:updated", (payload) => {
+    const b = payload && typeof payload === "object" && "booking" in payload && payload.booking ? payload.booking : (payload as Booking);
     if (b?.id && b.status !== "consult") toast.dismiss(callToastId(b.id));
   });
 }

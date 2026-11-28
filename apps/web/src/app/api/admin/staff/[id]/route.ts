@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { badRequest, json, notFound } from "@/server/errors";
 import type { ProfileRow } from "@/server/mappers";
@@ -19,7 +20,6 @@ export const PATCH = withAuth<{ id: string }>(
     const { password, ...data } = await parseBody(req, schema);
     if (data.isActive === false && existing.id === user.id) throw badRequest("You cannot deactivate your own account", "self_deactivate");
 
-    // Credentials live in Supabase Auth; keep the sign-in email in step with the profile.
     const authPatch: { password?: string; email?: string; email_confirm?: boolean } = {};
     if (password) authPatch.password = password;
     if (data.email && data.email !== existing.email) Object.assign(authPatch, { email: data.email, email_confirm: true });
@@ -35,6 +35,16 @@ export const PATCH = withAuth<{ id: string }>(
       if (error) rethrowDuplicate(error, /phone/i.test(error.message) ? "phone" : "email");
       row = updated as ProfileRow;
     }
+
+    await writeAuditLog({
+      actorId: user.id,
+      actorRole: user.role,
+      action: "STAFF_UPDATED",
+      resourceType: "profile",
+      resourceId: params.id,
+      metadata: { fields: Object.keys(patch), passwordChanged: Boolean(password) },
+    });
+
     const [staff] = await withActiveCounts([row]);
     return json({ staff, user: staff });
   },

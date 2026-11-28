@@ -28,10 +28,24 @@ test("catalog returns services and active packages with seed prices", async () =
   const { services, packages } = res.body as { services: Service[]; packages: Package[] };
   assert.deepEqual(
     services.map((s) => s.code),
-    ["BP", "ECG", "SUGAR", "HR", "SPO2", "STETH", "CONSULT"],
+    ["BP", "ECG", "SUGAR", "HR", "SPO2", "STETH", "CONSULT", "INJECTION", "IV_DRIP", "WOUND_CARE", "BLOOD_TEST"],
   );
   const price = Object.fromEntries(services.map((s) => [s.code, s.price]));
-  assert.deepEqual(price, { BP: 199, ECG: 799, SUGAR: 149, HR: 99, SPO2: 99, STETH: 399, CONSULT: 499 });
+  assert.deepEqual(price, {
+    BP: 199,
+    ECG: 799,
+    SUGAR: 149,
+    HR: 99,
+    SPO2: 99,
+    STETH: 399,
+    CONSULT: 499,
+    INJECTION: 0,
+    IV_DRIP: 0,
+    WOUND_CARE: 0,
+    BLOOD_TEST: 0,
+  });
+  assert.equal(services.find((s) => s.code === "INJECTION")?.pricingMode, "quote_required");
+  assert.equal(services.find((s) => s.code === "INJECTION")?.requiresRx, true);
   assert.equal(services.find((s) => s.code === "ECG")?.requiresDevice, "ecg");
   assert.equal(services.find((s) => s.code === "BP")?.requiresDevice, null);
   assert.equal(packages.length, 4);
@@ -51,7 +65,11 @@ test("slots: express first today, then 13 hourly slots, past ones today unavaila
   assert.equal(res.body.date, today);
   const slots = res.body.slots as Slot[];
   assert.equal(slots.length, 14);
-  assert.deepEqual(slots[0], { slot: "express", available: true, express: true });
+  assert.equal(slots[0].slot, "express");
+  assert.equal(slots[0].available, true);
+  assert.equal(slots[0].express, true);
+  assert.equal(typeof slots[0].expressEtaMin, "number");
+  assert.equal(typeof slots[0].expressEtaMax, "number");
   assert.equal(slots[1].slot, "07:00-08:00");
   assert.equal(slots[13].slot, "19:00-20:00");
   for (const s of slots) if (isSlotPast(today, s.slot)) assert.equal(s.available, false, s.slot);
@@ -113,7 +131,8 @@ test("booking amount: package price plus add-ons, or sum of tests", async () => 
 test("leads: public submit, invalid payload rejected", async () => {
   const res = await anon.post("/api/leads", { name: "Test Lead", phone: LEAD_PHONE, city: "Bangalore", message: "Call me" });
   assert.equal(res.status, 201, JSON.stringify(res.body));
-  assert.deepEqual(res.body, { ok: true });
+  assert.equal(res.body.ok, true);
+  assert.match(res.body.lead.id, UUID_RE);
   const bad = await anon.post("/api/leads", { name: "X", phone: "123", city: "" });
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error.code, "validation_error");

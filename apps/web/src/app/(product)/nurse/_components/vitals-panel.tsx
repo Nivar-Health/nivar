@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 /** The same sign the doctor's views use for "not recorded", so an empty field never looks like a reading. */
 const EMPTY = "--";
 
-type NumKey = Exclude<keyof Vitals, "sugarType" | "recordedAt">;
+type NumKey = Exclude<keyof Vitals, "sugarType" | "recordedAt" | "consciousness">;
 
 interface FieldDef {
   key: NumKey;

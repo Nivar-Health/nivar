@@ -1,6 +1,6 @@
-// Single source of truth for the booking status machine (MVP spec 4.1).
+// Single source of truth for the booking status machine (MVP spec 4.1 + WS6 clinical safety upgrades).
 import type { Booking, BookingStatus, Role, UserSummary } from "@/lib/types";
-import { HttpError } from "./errors";
+import { HttpError } from "./http-error";
 
 export const BOOKING_STATUSES: BookingStatus[] = [
   "pending_payment",
@@ -31,6 +31,7 @@ export const CANCELLABLE_STATUSES: BookingStatus[] = ["pending_payment", "confir
 export const CAPTURE_STATUSES: BookingStatus[] = ["arrived", "testing", "consult"];
 export const REPORT_DRAFT_STATUSES: BookingStatus[] = ["testing", "consult", "reporting"];
 export const REPORT_PUBLISH_STATUSES: BookingStatus[] = ["consult", "reporting"];
+export const COLLECT_PAYMENT_STATUSES: BookingStatus[] = ["arrived", "testing", "consult", "reporting", "completed"];
 /** Statuses where a staff member is committed to a visit. */
 export const STAFF_ACTIVE_STATUSES: BookingStatus[] = ["assigned", "en_route", "arrived", "testing", "consult", "reporting"];
 
@@ -41,15 +42,29 @@ const T = (roles: Role[], via: Via[]): Rule => ({ roles, via });
 const TRANSITIONS: Partial<Record<BookingStatus, Partial<Record<BookingStatus, Rule>>>> = {
   pending_payment: { confirmed: T(["customer"], ["pay"]) },
   confirmed: { assigned: T(["admin"], ["assign"]) },
-  assigned: { assigned: T(["admin"], ["assign"]), en_route: T(["nurse", "admin"], ["status"]) },
-  en_route: { arrived: T(["nurse", "admin"], ["status"]) },
+  assigned: {
+    assigned: T(["admin"], ["assign"]),
+    en_route: T(["nurse", "admin"], ["status"]),
+  },
+  en_route: {
+    // Allow Ops reassignment while en_route if a nurse is delayed/unavailable (resets to assigned).
+    assigned: T(["admin"], ["assign"]),
+    arrived: T(["nurse", "admin"], ["status"]),
+  },
   arrived: { testing: T(["nurse", "admin"], ["status"]) },
-  testing: { consult: T(["nurse", "admin"], ["status"]) },
+  testing: {
+    // Assigned doctor can also initiate consult so doctor is never blocked if nurse forgets.
+    consult: T(["nurse", "doctor", "admin"], ["status"]),
+  },
   consult: {
     reporting: T(["doctor", "nurse", "admin"], ["status"]),
     completed: T(["doctor"], ["report"]),
   },
-  reporting: { completed: T(["doctor", "admin"], ["status", "report"]) },
+  // Bug #2 fix: ONLY the assigned doctor via signed report publish (`PUT /report { publish: true }`)
+  // may complete a visit. Admin is strictly barred from publishing/completing clinical reports.
+  reporting: {
+    completed: T(["doctor"], ["report"]),
+  },
 };
 for (const from of CANCELLABLE_STATUSES) {
   TRANSITIONS[from] = { ...TRANSITIONS[from], cancelled: T(["customer", "admin"], ["cancel", "status"]) };
@@ -95,7 +110,7 @@ export function canAccessBooking(user: Actor | null, booking: Pick<Booking, "cus
 
 /**
  * Throws an HttpError (403/409) if `user` may not move `booking` to `to` through `via`.
- * Order of checks: participant access (403) -> transition validity (409) -> endpoint (409) -> role (403).
+ * Order of checks: participant access (403) -> transition validity (409) -> role (403) -> endpoint (409).
  */
 export function assertTransition({ booking, to, user, via }: { booking: Booking; to: BookingStatus; user: Actor; via: Via }) {
   if (!BOOKING_STATUSES.includes(to)) throw new HttpError(400, `Unknown status "${to}"`, "invalid_status");
@@ -113,13 +128,10 @@ export function assertTransition({ booking, to, user, via }: { booking: Booking;
       "invalid_transition",
     );
   }
+  if (!rule.roles.includes(user.role)) throw new HttpError(403, `A ${user.role} cannot move a booking to "${to}"`, "role_not_allowed");
   if (!rule.via.includes(via)) {
     const hint: Record<Via, string> = { pay: "POST /pay", assign: "POST /assign", report: "publishing the report", cancel: "POST /cancel", status: "POST /status" };
     throw new HttpError(409, `Moving to "${to}" happens via ${rule.via.map((v) => hint[v]).join(" or ")}`, "invalid_transition");
-  }
-  if (!rule.roles.includes(user.role)) throw new HttpError(403, `A ${user.role} cannot move a booking to "${to}"`, "role_not_allowed");
-  if (to === "completed" && via === "status" && !booking.report?.diagnosis) {
-    throw new HttpError(409, "Publish the report before completing this booking", "report_missing");
   }
 }
 
@@ -135,7 +147,9 @@ export function defaultNote(
     case "pending_payment":
       return "Booking placed";
     case "confirmed":
-      return `Payment received via ${methodLabel || "UPI"}`;
+      return method === "pay_at_visit"
+        ? "Booking confirmed (Pay at visit)"
+        : `Payment received via ${methodLabel || "UPI"}`;
     case "assigned":
       return `${nurse?.name || "Your nurse"} assigned as your nurse, ${doctor?.name || "your doctor"} as your doctor`;
     case "en_route":

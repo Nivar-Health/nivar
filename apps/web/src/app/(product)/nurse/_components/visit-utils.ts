@@ -97,6 +97,8 @@ export function testDone(booking: Booking, code: ServiceCode): boolean {
       return Boolean(booking.stethoscope?.capturedAt);
     case "CONSULT":
       return true;
+    default:
+      return false;
   }
 }
 

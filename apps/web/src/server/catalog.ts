@@ -4,7 +4,6 @@ import type { Catalog } from "@/lib/types";
 import { packageToApi, serviceToApi, type PackageRow, type ServiceRow } from "@/server/mappers";
 import { hasSupabasePublic, supabasePublic } from "@/server/supabase";
 
-/** Cooldown after a local-dev ECONNREFUSED so page loads stay instant, while recovering automatically after `pnpm setup`. */
 const DEV_OFFLINE_COOLDOWN_MS = 30_000;
 
 let warnedOfflineDev = false;
@@ -48,11 +47,6 @@ function devFallback(): ServerCatalogResult {
   };
 }
 
-/**
- * Queries the public catalogue directly from Supabase (shared by `/api/catalog` and Server Components
- * to avoid a same-origin HTTP loopback). In local development only, falls back cleanly when the local
- * Docker Supabase stack is offline; in production, throws so API callers see genuine DB failures.
- */
 export async function loadCatalog(): Promise<ServerCatalogResult> {
   if (process.env.NODE_ENV === "development") {
     if (!hasSupabasePublic() || (isLocalSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL) && Date.now() < devOfflineUntil)) {
@@ -63,7 +57,12 @@ export async function loadCatalog(): Promise<ServerCatalogResult> {
   try {
     const sb = supabasePublic();
     const [services, packages] = await Promise.all([
-      sb.from("services").select("*").order("sort_order", { ascending: true }).order("code", { ascending: true }),
+      sb
+        .from("services")
+        .select("*")
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("code", { ascending: true }),
       sb
         .from("packages")
         .select("*")
