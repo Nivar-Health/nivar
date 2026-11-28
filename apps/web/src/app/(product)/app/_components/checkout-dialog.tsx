@@ -2,18 +2,18 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { Check, ChevronRight, CreditCard, Landmark, LoaderCircle, Smartphone, X } from "lucide-react";
+import { Check, ChevronRight, Clock, CreditCard, Landmark, LoaderCircle, Smartphone, TimerOff, X } from "lucide-react";
 import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, errorMessage } from "@/lib/api";
+import { ApiError, api, errorMessage } from "@/lib/api";
 import { demoMode } from "@/lib/features";
 import { formatINR, formatPhone } from "@/lib/format";
 import type { Booking, PaymentMethod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Method = Exclude<PaymentMethod, "cash">;
-type Phase = "form" | "processing" | "success" | "error";
+type Phase = "form" | "processing" | "success" | "error" | "expired";
 
 const UPI_APPS = [
   { id: "gpay", name: "GPay" },
@@ -70,7 +70,6 @@ export function useBackToClose(open: boolean, onBack: () => boolean | void) {
     const isOurs = () => Boolean((window.history.state as { nvLayer?: boolean } | null)?.nvLayer);
     const add = () => window.history.pushState({ nvLayer: true }, "");
     if (pendingPop !== null) {
-      // The same layer is opening again straight away: keep the entry it already has.
       window.clearTimeout(pendingPop);
       pendingPop = null;
     } else if (!isOurs()) {
@@ -82,7 +81,6 @@ export function useBackToClose(open: boolean, onBack: () => boolean | void) {
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);
-      // Closed by a tap, Escape or a finished payment: take our entry away, once nothing reopens.
       pendingPop = window.setTimeout(() => {
         pendingPop = null;
         if (isOurs()) window.history.back();
@@ -106,25 +104,42 @@ export function chooseWithArrowKeys(e: React.KeyboardEvent<HTMLElement>) {
   next.click();
 }
 
+function remainingSeconds(expiresAt: string | null | undefined, nowMs: number): number | null {
+  if (!expiresAt) return null;
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return null;
+  return Math.max(0, Math.floor((expMs - nowMs) / 1000));
+}
+
+function formatCountdown(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 // ---------------------------------------------------------------------------
 // Checkout
 // ---------------------------------------------------------------------------
 
 /**
- * Mock checkout (no payment gateway behind it yet). Always succeeds: processing, POST
- * /bookings/:id/pay, success, then `onPaid`. A bottom sheet on phones, a centred card from 640px.
+ * Gateway-ready checkout sheet (demo mode clearly labeled until Razorpay keys are wired).
+ * Tracks the server's 15-minute slot hold countdown (`paymentExpiresAt`) and handles `409 payment_expired` gracefully.
  */
 export function CheckoutDialog({
   booking,
   open,
   onOpenChange,
   onPaid,
+  onExpired,
+  onSwitchToPayAtVisit,
   phone,
 }: {
   booking: Booking | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPaid: (booking: Booking) => void;
+  onExpired?: () => void;
+  onSwitchToPayAtVisit?: () => void;
   phone?: string;
 }) {
   const [method, setMethod] = useState<Method>("upi");
@@ -136,6 +151,7 @@ export function CheckoutDialog({
   const [error, setError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [paid, setPaid] = useState<Booking | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const timers = useRef<number[]>([]);
 
   useEffect(() => {
@@ -143,7 +159,19 @@ export function CheckoutDialog({
     return () => list.forEach((t) => window.clearTimeout(t));
   }, []);
 
-  const busy = phase === "processing" || phase === "success";
+  // Live 1-second tick for the 15-min prepaid hold timer while dialog is open
+  useEffect(() => {
+    if (!open || !booking?.paymentExpiresAt) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [open, booking?.paymentExpiresAt]);
+
+  const holdSec = remainingSeconds(booking?.paymentExpiresAt, nowMs);
+  const holdExpired = holdSec !== null && holdSec <= 0;
+  const effectivePhase: Phase =
+    phase === "processing" || phase === "success" ? phase : holdExpired ? "expired" : phase;
+
+  const busy = effectivePhase === "processing" || effectivePhase === "success";
 
   const handleOpenChange = (next: boolean) => {
     if (!next && busy) return;
@@ -151,6 +179,8 @@ export function CheckoutDialog({
       setPhase("form");
       setError(null);
       setProblem(null);
+    } else {
+      setNowMs(Date.now());
     }
     onOpenChange(next);
   };
@@ -173,6 +203,10 @@ export function CheckoutDialog({
 
   const pay = () => {
     if (!booking) return;
+    if (holdExpired) {
+      setPhase("expired");
+      return;
+    }
     if (methodProblem) {
       setProblem(methodProblem);
       return;
@@ -184,21 +218,26 @@ export function CheckoutDialog({
     api
       .post<{ booking: Booking }>(`/bookings/${booking.id}/pay`, { method })
       .then(({ booking: next }) => {
-        const wait = Math.max(0, 1700 - (Date.now() - started));
+        const wait = Math.max(0, 1400 - (Date.now() - started));
         timers.current.push(
           window.setTimeout(() => {
             setPaid(next);
             setPhase("success");
-            timers.current.push(window.setTimeout(() => onPaid(next), 1600));
+            timers.current.push(window.setTimeout(() => onPaid(next), 1400));
           }, wait),
         );
       })
       .catch((err) => {
-        const wait = Math.max(0, 900 - (Date.now() - started));
+        const wait = Math.max(0, 700 - (Date.now() - started));
         timers.current.push(
           window.setTimeout(() => {
-            setError(errorMessage(err, "Try again."));
-            setPhase("error");
+            if (err instanceof ApiError && (err.code === "payment_expired" || err.status === 409)) {
+              setError(errorMessage(err, "This 15-minute checkout hold expired. Please pick a slot again."));
+              setPhase("expired");
+            } else {
+              setError(errorMessage(err, "Try again."));
+              setPhase("error");
+            }
           }, wait),
         );
       });
@@ -222,7 +261,10 @@ export function CheckoutDialog({
               <div className="flex min-w-0 items-center gap-3">
                 <LogoMark variant="light" className="size-10 shrink-0" />
                 <div className="min-w-0 leading-tight">
-                  <DialogPrimitive.Title className="text-base font-semibold">Payment</DialogPrimitive.Title>
+                  <div className="flex items-center gap-2">
+                    <DialogPrimitive.Title className="text-base font-semibold">Online Payment</DialogPrimitive.Title>
+                    {demoMode && <DemoTag className="h-5 border-primary-foreground/45 px-2 text-caption text-primary-foreground" />}
+                  </div>
                   <DialogPrimitive.Description className="tabular text-sm text-primary-foreground/80">
                     {booking ? `Booking ${booking.code}` : "Checkout"}
                     {phone ? ` · ${formatPhone(phone)}` : ""}
@@ -238,24 +280,65 @@ export function CheckoutDialog({
                 </DialogPrimitive.Close>
               )}
             </div>
-            <div className="mt-4">
-              <p className="text-sm font-medium text-primary-foreground/80">Amount payable</p>
-              <p className="tabular font-display text-[2rem] leading-none font-medium tracking-tight">{formatINR(amount)}</p>
+
+            <div className="mt-4 flex items-end justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-primary-foreground/80">Amount payable</p>
+                <p className="tabular font-display text-[2rem] leading-none font-medium tracking-tight">{formatINR(amount)}</p>
+              </div>
+              {holdSec !== null && effectivePhase !== "success" && (
+                <span
+                  aria-live="off"
+                  className={cn(
+                    "tabular inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-semibold",
+                    holdSec <= 120
+                      ? "bg-marigold text-ink"
+                      : "bg-primary-foreground/14 text-primary-foreground",
+                  )}
+                >
+                  <Clock className="size-3.5 shrink-0" aria-hidden />
+                  {holdSec > 0 ? `Slot held ${formatCountdown(holdSec)}` : "Hold expired"}
+                </span>
+              )}
             </div>
           </div>
 
-          {phase === "processing" && <ProcessingView method={method} />}
-          {phase === "success" && paid && <SuccessView booking={paid} />}
-          {(phase === "form" || phase === "error") && (
+          {effectivePhase === "processing" && <ProcessingView method={method} />}
+          {effectivePhase === "success" && paid && <SuccessView booking={paid} />}
+          {effectivePhase === "expired" && (
+            <ExpiredHoldView
+              message={error}
+              onPickAgain={() => {
+                handleOpenChange(false);
+                onExpired?.();
+              }}
+              onSwitchToPayAtVisit={
+                onSwitchToPayAtVisit
+                  ? () => {
+                      handleOpenChange(false);
+                      onSwitchToPayAtVisit();
+                    }
+                  : undefined
+              }
+            />
+          )}
+          {(effectivePhase === "form" || effectivePhase === "error") && (
             <>
               <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-3">
-                {phase === "error" && (
-                  // No gateway is behind this mock, so a failure never takes money. A real gateway must say what it knows.
+                {effectivePhase === "error" && (
                   <div role="alert" className="mb-4 rounded-xl border border-destructive/30 bg-background px-3.5 py-2.5 text-small">
                     <p className="font-semibold text-destructive">The payment did not go through. No money was taken.</p>
                     {error && <p className="mt-0.5 text-foreground-2">{error}</p>}
                   </div>
                 )}
+
+                {demoMode && (
+                  <p className="mb-3.5 flex items-center gap-2 rounded-xl border border-border bg-muted/70 px-3 py-2 text-sm text-foreground-2">
+                    <DemoTag className="text-foreground" />
+                    <span>Demo checkout mode — simulated confirmation, no real charge.</span>
+                  </p>
+                )}
+
                 <div
                   role="tablist"
                   aria-label="Payment method"
@@ -274,7 +357,6 @@ export function CheckoutDialog({
                         method === m.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {/* Three labels and their icons do not fit across a 360px phone. */}
                       <m.icon className="hidden size-4 shrink-0 min-[24rem]:block" aria-hidden />
                       {m.label}
                     </button>
@@ -323,7 +405,6 @@ export function CheckoutDialog({
                           value={upiId}
                           onChange={(e) => {
                             setUpiId(e.target.value);
-                            // Typing an ID is the choice; an app stays chosen until then.
                             if (e.target.value.trim()) setUpiApp("");
                             setProblem(null);
                           }}
@@ -450,13 +531,20 @@ export function CheckoutDialog({
                   </p>
                 )}
                 <Button onClick={pay} disabled={!booking} className="h-14 w-full rounded-full text-base font-semibold">
-                  {phase === "error" ? "Try again" : `Pay ${formatINR(amount)}`}
+                  {effectivePhase === "error" ? "Try again" : `Pay ${formatINR(amount)}`}
                   <ChevronRight className="size-4 opacity-70" aria-hidden />
                 </Button>
-                {demoMode && (
-                  <p className="mt-3 flex items-center justify-center gap-2 text-small text-foreground-2">
-                    <DemoTag /> No money is charged.
-                  </p>
+                {onSwitchToPayAtVisit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenChange(false);
+                      onSwitchToPayAtVisit();
+                    }}
+                    className="mt-2.5 block w-full text-center text-sm font-medium text-primary underline underline-offset-4 outline-none focus-ring"
+                  >
+                    Prefer to pay at the visit (UPI QR / Cash)?
+                  </button>
                 )}
               </div>
             </>
@@ -474,6 +562,40 @@ function Field({ label, id, children }: { label: string; id: string; children: R
         {label}
       </label>
       {children}
+    </div>
+  );
+}
+
+function ExpiredHoldView({
+  message,
+  onPickAgain,
+  onSwitchToPayAtVisit,
+}: {
+  message: string | null;
+  onPickAgain: () => void;
+  onSwitchToPayAtVisit?: () => void;
+}) {
+  return (
+    <div className="flex min-h-[20rem] flex-col items-center justify-center gap-4 px-6 py-8 text-center" role="alert">
+      <span className="grid size-16 place-items-center rounded-full bg-warning-bg text-warning-ink">
+        <TimerOff className="size-8" aria-hidden />
+      </span>
+      <div className="space-y-1.5">
+        <p className="font-display text-xl font-semibold text-foreground">Slot hold expired</p>
+        <p className="max-w-xs text-small text-foreground-2">
+          {message || "Your 15-minute checkout hold has ended so other patients can book this slot. No money was taken."}
+        </p>
+      </div>
+      <div className="mt-2 flex w-full flex-col gap-2.5">
+        <Button onClick={onPickAgain} className="h-12 w-full rounded-full text-small font-semibold">
+          Choose a slot again
+        </Button>
+        {onSwitchToPayAtVisit && (
+          <Button variant="outline" onClick={onSwitchToPayAtVisit} className="h-12 w-full rounded-full text-small font-semibold">
+            Confirm with Pay at Visit instead
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,31 +1,38 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
   BadgeCheck,
+  Banknote,
   CalendarCheck,
+  CalendarClock,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
   CircleX,
   Clock,
+  Copy,
   CreditCard,
+  Download,
   FileHeart,
   FilePenLine,
   House,
   LoaderCircle,
   MapPin,
+  MessageCircle,
   Phone,
   Pill,
   RotateCcw,
+  Share2,
   ShieldCheck,
   Star,
   UserRound,
   Video,
   WifiOff,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { BookingStepper } from "@/components/booking-stepper";
@@ -36,9 +43,10 @@ import { etaMinutes, formatDistance, haversineKm } from "@/components/live/geo";
 import { StatusBadge } from "@/components/status-badge";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api, errorMessage } from "@/lib/api";
+import { API_BASE, api, errorMessage, tokenStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   CANCELLABLE_STATUSES,
@@ -50,14 +58,24 @@ import {
   firstName,
   formatDate,
   formatDateTime,
+  formatDayParts,
   formatINR,
   relative,
   slotLabel,
   testName,
   todayISO,
 } from "@/lib/format";
+import { SITE } from "@/lib/site-facts";
 import { useBooking, useNurseLocation, useSignalling, useSocketConnected } from "@/lib/socket";
-import { populated, type Booking, type BookingStatus, type PaymentStatus, type UserSummary } from "@/lib/types";
+import {
+  populated,
+  type Booking,
+  type BookingStatus,
+  type PaymentStatus,
+  type Slot,
+  type SlotsResponse,
+  type UserSummary,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { addDays } from "@/server/time";
 import { saveDraftFromVisit } from "./book-wizard";
@@ -83,8 +101,40 @@ import { VitalsSection } from "./vitals-section";
 const JOURNEY_UP_FRONT: BookingStatus[] = ["pending_payment", "confirmed", "assigned", "en_route"];
 /** Statuses where something on this page changes by itself, so a lost connection matters. */
 const LIVE_STATUSES: BookingStatus[] = ["assigned", "en_route", "arrived", "testing", "consult", "reporting"];
+/** Statuses where the patient may reschedule their visit slot. */
+const RESCHEDULABLE_STATUSES: BookingStatus[] = ["confirmed", "assigned"];
 /** A nurse position older than this is shown as the last known place, not as live. */
 const STALE_LOCATION_MS = 2 * 60_000;
+
+interface ShareLinkPayload {
+  token: string;
+  sharePath: string;
+  shareUrl: string;
+  whatsappUrl: string | null;
+  copyMessage: string;
+  expiresAt: string;
+  verificationHint: string;
+}
+
+/** Downloads an authenticated `/api/files/[id]` PDF using the active Bearer token. */
+async function downloadSignedPdf(fileId: string, filename: string) {
+  const token = tokenStore.get();
+  const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) {
+    throw new Error("Couldn't download the signed PDF right now.");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** Current time, re-rendered every `intervalMs`, for labels such as "updated 2 minutes ago". */
 function useNow(intervalMs: number): number {
@@ -139,6 +189,10 @@ function whenLabel(booking: Booking): string {
   return `${dayLabel(booking.scheduledDate)}, ${booking.slot === EXPRESS_SLOT ? EARLIEST_VISIT.label : slotLabel(booking.slot)}`;
 }
 
+function isPayAtVisit(booking: Booking): boolean {
+  return booking.paymentMode === "pay_at_visit" || booking.payment?.mode === "pay_at_visit";
+}
+
 const PAYMENT_WORD: Record<PaymentStatus, string> = {
   paid: "Paid",
   pending: "Not paid yet",
@@ -184,6 +238,8 @@ export function BookingDetail({ id }: { id: string }) {
   const showTeamStrip = Boolean(nurse || doctor) && !["assigned", "en_route", "cancelled"].includes(status);
   const journeyUpFront = JOURNEY_UP_FRONT.includes(status);
   const past = status === "completed" || status === "cancelled";
+  const payAtVisit = isPayAtVisit(booking);
+  const canReschedule = RESCHEDULABLE_STATUSES.includes(status);
 
   return (
     <div className="space-y-5 pb-4">
@@ -196,6 +252,19 @@ export function BookingDetail({ id }: { id: string }) {
               {lost && LIVE_STATUSES.includes(status) && (
                 <span role="status" className="inline-flex h-7 items-center gap-1.5 rounded-full bg-warning-bg px-2.5 text-sm font-medium text-warning-ink">
                   <WifiOff className="size-3.5" aria-hidden /> Reconnecting…
+                </span>
+              )}
+              {payAtVisit && status !== "cancelled" && (
+                <span
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-caption font-semibold ring-1 ring-inset",
+                    booking.payment.status === "paid"
+                      ? "bg-success-bg text-success ring-success/25"
+                      : "bg-warning-bg text-warning-ink ring-warning/25",
+                  )}
+                >
+                  <Banknote className="size-3.5 shrink-0" aria-hidden />
+                  {booking.payment.status === "paid" ? "Pay at Visit · Paid" : "Pay at Visit · Pending"}
                 </span>
               )}
               <StatusBadge status={status} audience="patient" className="h-7 px-3 text-sm" />
@@ -213,7 +282,6 @@ export function BookingDetail({ id }: { id: string }) {
               )}
               {whenLabel(booking)}
             </span>
-            {/* The account holder knows who they are; a visit for someone else says so. */}
             {booking.patient.relation !== "self" && (
               <span className="inline-flex items-center gap-1.5">
                 <UserRound className="size-4 shrink-0" aria-hidden />
@@ -224,7 +292,7 @@ export function BookingDetail({ id }: { id: string }) {
         </header>
       </div>
 
-      <StatusPanel booking={booking} setBooking={setBooking} />
+      <StatusPanel booking={booking} setBooking={setBooking} reload={reload} />
 
       {showVitals && <VitalsSection booking={booking} />}
 
@@ -239,7 +307,12 @@ export function BookingDetail({ id }: { id: string }) {
 
       <DetailsAccordion booking={booking} withTimeline={!journeyUpFront} />
 
-      {CANCELLABLE_STATUSES.includes(status) && <CancelBooking booking={booking} setBooking={setBooking} />}
+      {(canReschedule || CANCELLABLE_STATUSES.includes(status)) && (
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {canReschedule && <RescheduleBooking booking={booking} setBooking={setBooking} />}
+          {CANCELLABLE_STATUSES.includes(status) && <CancelBooking booking={booking} setBooking={setBooking} />}
+        </div>
+      )}
 
       <section aria-labelledby="visit-help" className="pt-2">
         <SectionTitle id="visit-help">Need help with this visit?</SectionTitle>
@@ -252,7 +325,6 @@ export function BookingDetail({ id }: { id: string }) {
 function BackLink({ past = false }: { past?: boolean }) {
   return (
     <Link
-      // A finished visit is listed under Past, so going back lands where it came from.
       href={past ? "/app/bookings?tab=past" : "/app/bookings"}
       className="-ml-2 inline-flex h-11 items-center gap-1 rounded-full pr-3 pl-2 text-small font-medium text-foreground-2 transition-colors outline-none hover:bg-muted hover:text-foreground focus-ring"
     >
@@ -280,13 +352,21 @@ function DetailSkeleton() {
 // One panel for the status: what is happening now, who, and the one thing to do
 // ---------------------------------------------------------------------------
 
-function StatusPanel({ booking, setBooking }: { booking: Booking; setBooking: (b: Booking) => void }) {
+function StatusPanel({
+  booking,
+  setBooking,
+  reload,
+}: {
+  booking: Booking;
+  setBooking: (b: Booking) => void;
+  reload: () => void;
+}) {
   const nurse = populated(booking.nurse);
   const doctor = populated(booking.doctor);
   const nurseName = firstName(nurse?.name) || "Your nurse";
   switch (booking.status) {
     case "pending_payment":
-      return <PendingPaymentPanel booking={booking} setBooking={setBooking} />;
+      return <PendingPaymentPanel booking={booking} setBooking={setBooking} reload={reload} />;
     case "confirmed":
       return <ConfirmedPanel booking={booking} />;
     case "assigned":
@@ -369,9 +449,19 @@ function LiveDot() {
   );
 }
 
-function PendingPaymentPanel({ booking, setBooking }: { booking: Booking; setBooking: (b: Booking) => void }) {
+function PendingPaymentPanel({
+  booking,
+  setBooking,
+  reload,
+}: {
+  booking: Booking;
+  setBooking: (b: Booking) => void;
+  reload: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const { user } = useAuth();
+  const now = useNow(15_000);
+  const expired = Boolean(booking.paymentExpiresAt && Date.parse(booking.paymentExpiresAt) < now);
   return (
     <Surface className="animate-fade-up overflow-hidden p-4 sm:p-5">
       <div className="flex items-start gap-3.5">
@@ -379,18 +469,31 @@ function PendingPaymentPanel({ booking, setBooking }: { booking: Booking; setBoo
           <CreditCard className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-base font-semibold">Complete payment to confirm</p>
-          <p className={cn("mt-1", BODY)}>Your slot is held. Pay now and we will assign a nurse and doctor right away.</p>
+          <p className="text-base font-semibold">
+            {expired ? "Slot hold expired" : "Complete payment to confirm"}
+          </p>
+          <p className={cn("mt-1", BODY)}>
+            {expired
+              ? "Your 15-minute checkout hold has ended. Book a fresh slot to confirm a nurse visit."
+              : "Your slot is held for 15 minutes. Complete payment now and we will assign a nurse and doctor right away."}
+          </p>
         </div>
       </div>
-      <Button onClick={() => setOpen(true)} className={cn("mt-4", MAIN_ACTION)}>
-        Complete payment <span className="tabular">{formatINR(booking.amount)}</span>
-      </Button>
+      {expired ? (
+        <Link href="/book" className={cn(buttonVariants(), "mt-4", MAIN_ACTION)}>
+          Pick a new slot
+        </Link>
+      ) : (
+        <Button onClick={() => setOpen(true)} className={cn("mt-4", MAIN_ACTION)}>
+          Complete payment <span className="tabular">{formatINR(booking.amount)}</span>
+        </Button>
+      )}
       <CheckoutDialog
         booking={booking}
         open={open}
         onOpenChange={setOpen}
         phone={user?.phone}
+        onExpired={() => reload()}
         onPaid={(next) => {
           setBooking(next);
           setOpen(false);
@@ -403,8 +506,10 @@ function PendingPaymentPanel({ booking, setBooking }: { booking: Booking; setBoo
 
 function ConfirmedPanel({ booking }: { booking: Booking }) {
   const express = booking.slot === EXPRESS_SLOT;
-  // Assigning takes a while for a visit days away: the motion is only for a visit today.
   const today = booking.scheduledDate === todayISO();
+  const payAtVisit = isPayAtVisit(booking);
+  const paid = booking.payment.status === "paid";
+
   return (
     <Surface className="animate-fade-up overflow-hidden">
       <div className="relative flex flex-col items-center px-5 pt-7 pb-6 text-center">
@@ -427,10 +532,17 @@ function ConfirmedPanel({ booking }: { booking: Booking }) {
             ? `${EARLIEST_VISIT.title}: you get the next available nurse. You will see who is coming here.`
             : "You will see your nurse's and doctor's names here once they are assigned. You do not need to keep this page open."}
         </p>
-        <span className="relative mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-background px-3 py-1 text-sm font-medium text-foreground ring-1 ring-border ring-inset">
-          <BadgeCheck className="size-4 text-success" aria-hidden />
-          <span className="tabular">{formatINR(booking.amount)}</span> paid via {METHOD_LABEL[booking.payment.method ?? "upi"]}
-        </span>
+        {payAtVisit && !paid ? (
+          <span className="relative mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-warning-bg px-3.5 py-1 text-sm font-semibold text-warning-ink ring-1 ring-warning/25 ring-inset">
+            <Banknote className="size-4 shrink-0" aria-hidden />
+            Pay at Visit · <span className="tabular">{formatINR(booking.amount)}</span> due on arrival (UPI QR / Cash)
+          </span>
+        ) : (
+          <span className="relative mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-background px-3 py-1 text-sm font-medium text-foreground ring-1 ring-border ring-inset">
+            <BadgeCheck className="size-4 text-success" aria-hidden />
+            <span className="tabular">{formatINR(booking.amount)}</span> paid via {METHOD_LABEL[booking.payment.method ?? "upi"]}
+          </span>
+        )}
       </div>
     </Surface>
   );
@@ -463,9 +575,11 @@ function StaffCard({ person, kind }: { person: UserSummary; kind: "nurse" | "doc
         <p className="mt-0.5 text-base leading-snug font-semibold break-words">{person.name}</p>
         {person.qualifications && <p className={BODY}>{person.qualifications}</p>}
         {meta.some(Boolean) && <p className={cn("mt-0.5", META)}>{meta.filter(Boolean).join(" · ")}</p>}
-        {/* The registration number is the checkable fact behind the doctor's title. */}
         {kind === "doctor" && person.registrationNo && (
-          <p className={cn("tabular mt-0.5", META)}>Reg. No. {person.registrationNo}</p>
+          <p className={cn("tabular mt-0.5", META)}>
+            Reg. No. {person.registrationNo}
+            {person.councilName ? ` · ${person.councilName}` : ""}
+          </p>
         )}
       </div>
       {kind === "nurse" && person.phone && <CallButton phone={person.phone} name={person.name} />}
@@ -512,7 +626,6 @@ function AssignedPanel({
 
 function EnRoutePanel({ booking, nurse }: { booking: Booking; nurse: UserSummary | null }) {
   const live = useNurseLocation(booking.id, booking.nurseLocation);
-  // Re-render on a clock, so "updated 20 seconds ago" keeps telling the truth between positions.
   const now = useNow(30_000);
   const home = { lat: booking.address.lat, lng: booking.address.lng, label: booking.address.label || "Home" };
   const km = live ? haversineKm(live, home) : null;
@@ -529,7 +642,6 @@ function EnRoutePanel({ booking, nurse }: { booking: Booking; nurse: UserSummary
     title = `${name} is on the way`;
     line = `Getting ${first ? `${first}'s` : "your nurse's"} location…`;
   } else if (stale) {
-    // An old position would give a wrong arrival time, so the page says how old it is instead.
     title = `${name} is on the way`;
     line = (
       <span className="inline-flex items-start gap-1.5 text-warning-ink">
@@ -559,7 +671,6 @@ function EnRoutePanel({ booking, nurse }: { booking: Booking; nurse: UserSummary
           <p className={cn("tabular", BODY)}>{line}</p>
         </div>
       </div>
-      {/* On a phone a finger on the map scrolls the page, so the nurse card and Call stay in reach. */}
       <LiveMap
         home={home}
         nurse={live}
@@ -593,7 +704,6 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
   const stayRef = useRef<HTMLButtonElement>(null);
   const joinRef = useRef<HTMLButtonElement>(null);
 
-  // The overlay closes by itself when the call ends (the doctor moves on to the report).
   const showCall = inCall && booking.status === "consult" && Boolean(signalling);
 
   const leave = () => {
@@ -602,7 +712,6 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
     joinRef.current?.focus();
   };
 
-  // Back and Escape ask first: leaving by accident would drop the doctor.
   useBackToClose(showCall, () => {
     setConfirmLeave(true);
     return false;
@@ -635,7 +744,7 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
             <div className="min-w-0">
               <p className="font-display text-xl leading-tight font-medium">{docName}</p>
               <p className="text-small text-primary-foreground/80">
-                {[doctor?.specialization, doctor?.qualifications].filter(Boolean).join(" · ")}
+                {[doctor?.qualifications, doctor?.specialization].filter(Boolean).join(" · ")}
               </p>
             </div>
           </div>
@@ -742,8 +851,37 @@ function CompletedPanel({
   const { user } = useAuth();
   const report = booking.report;
   const rxCount = report?.prescription?.length ?? 0;
-  // Same check-up, person and address; the wizard opens on the date, the one thing left to choose.
+  const pdfFileId = booking.clinicalReport?.pdfFileId || report?.pdfFileId || null;
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareData, setShareData] = useState<ShareLinkPayload | null>(null);
   const againHref = bookAgainHref(booking, { onDate: true });
+
+  const handleDownloadPdf = async () => {
+    if (!pdfFileId || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadSignedPdf(pdfFileId, `Nivar-Report-${booking.code}.pdf`);
+    } catch (err) {
+      toast.error("Couldn't download PDF", { description: errorMessage(err) });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleGenerateShare = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const res = await api.post<ShareLinkPayload>(`/bookings/${booking.id}/report/share`, {});
+      setShareData(res);
+    } catch (err) {
+      toast.error("Couldn't create share link", { description: errorMessage(err) });
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <Surface className="animate-fade-up overflow-hidden">
@@ -780,9 +918,85 @@ function CompletedPanel({
               </span>
             )}
           </div>
+
           <Link href={`/app/bookings/${booking.id}/report`} className={cn(buttonVariants(), "mt-1", MAIN_ACTION)}>
             View full report <ChevronRight aria-hidden />
           </Link>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {pdfFileId && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={downloadingPdf}
+                onClick={() => void handleDownloadPdf()}
+                className="h-12 w-full rounded-full text-small font-semibold"
+              >
+                {downloadingPdf ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
+                Download Official PDF
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sharing}
+              onClick={() => void handleGenerateShare()}
+              className={cn("h-12 w-full rounded-full text-small font-semibold", !pdfFileId && "sm:col-span-2")}
+            >
+              {sharing ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Share2 className="size-4" aria-hidden />}
+              Share securely (30-min link)
+            </Button>
+          </div>
+
+          {/* DPDP-safe expiring share drawer */}
+          {shareData && (
+            <div className="animate-fade-up space-y-2.5 rounded-2xl border border-primary/25 bg-accent/40 p-3.5 text-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-foreground">30-minute DPDP-safe share link created</p>
+                  <p className="text-caption text-foreground-2">
+                    Zero medical details in the message. Recipient unlocks with {shareData.verificationHint}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareData(null)}
+                  aria-label="Close share panel"
+                  className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              </div>
+              <p className="truncate rounded-xl border border-border bg-card px-3 py-2 font-mono text-caption text-foreground">
+                {shareData.shareUrl}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(shareData.copyMessage);
+                    toast.success("Secure share link copied");
+                  }}
+                  className="h-10 rounded-full px-4 text-sm font-semibold"
+                >
+                  <Copy className="size-3.5" aria-hidden /> Copy link &amp; message
+                </Button>
+                {shareData.whatsappUrl && (
+                  <a
+                    href={shareData.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-whatsapp px-4 text-sm font-semibold text-whatsapp-ink transition-colors hover:bg-whatsapp-hover"
+                  >
+                    <MessageCircle className="size-3.5" aria-hidden /> Send on WhatsApp
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
           {user && (
             <Link
               href={againHref}
@@ -911,7 +1125,7 @@ function CancelledPanel({ booking }: { booking: Booking }) {
           )}
         </div>
       </div>
-      <Link href="/app/book" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-12 w-full rounded-full text-small font-semibold")}>
+      <Link href="/book" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-12 w-full rounded-full text-small font-semibold")}>
         Book a new check-up
       </Link>
     </Surface>
@@ -919,7 +1133,7 @@ function CancelledPanel({ booking }: { booking: Booking }) {
 }
 
 // ---------------------------------------------------------------------------
-// Care team strip, details, cancel
+// Care team strip, details, reschedule, cancel
 // ---------------------------------------------------------------------------
 
 function TeamStrip({ nurse, doctor }: { nurse: UserSummary | null; doctor: UserSummary | null }) {
@@ -951,6 +1165,7 @@ const DETAILS_GRID = "grid grid-cols-[7rem_1fr] gap-x-3 gap-y-2 pb-2 text-small"
 function DetailsAccordion({ booking, withTimeline }: { booking: Booking; withTimeline: boolean }) {
   const a = booking.address;
   const p = booking.patient;
+  const payAtVisit = isPayAtVisit(booking);
   return (
     <Surface className="px-4 sm:px-5">
       <Accordion multiple>
@@ -1012,6 +1227,12 @@ function DetailsAccordion({ booking, withTimeline }: { booking: Booking; withTim
                 <span className="font-medium">{a.label}</span>
                 <br />
                 {a.line1}
+                {a.landmark ? (
+                  <>
+                    <br />
+                    <span className="text-foreground-2">{a.landmark}</span>
+                  </>
+                ) : null}
                 <br />
                 {[a.area, a.city, a.pincode].filter(Boolean).join(", ")}
               </p>
@@ -1024,9 +1245,15 @@ function DetailsAccordion({ booking, withTimeline }: { booking: Booking; withTim
             <dl className={DETAILS_GRID}>
               <dt className="text-muted-foreground">Amount</dt>
               <dd className="tabular font-semibold">{formatINR(booking.amount)}</dd>
+              <dt className="text-muted-foreground">Mode</dt>
+              <dd>{payAtVisit ? "Pay at Visit (UPI QR / Cash)" : "Prepaid online"}</dd>
               <dt className="text-muted-foreground">Status</dt>
-              <dd>{PAYMENT_WORD[booking.payment.status] ?? booking.payment.status}</dd>
-              {booking.payment.method && (
+              <dd>
+                {payAtVisit && booking.payment.status === "pending"
+                  ? "Pending — pay nurse at visit"
+                  : (PAYMENT_WORD[booking.payment.status] ?? booking.payment.status)}
+              </dd>
+              {booking.payment.method && booking.payment.status === "paid" && (
                 <>
                   <dt className="text-muted-foreground">Method</dt>
                   <dd>{METHOD_LABEL[booking.payment.method]}</dd>
@@ -1049,6 +1276,201 @@ function DetailsAccordion({ booking, withTimeline }: { booking: Booking; withTim
         </AccordionItem>
       </Accordion>
     </Surface>
+  );
+}
+
+function RescheduleBooking({ booking, setBooking }: { booking: Booking; setBooking: (b: Booking) => void }) {
+  const [open, setOpen] = useState(false);
+  const days = useMemo(() => {
+    const today = todayISO();
+    return Array.from({ length: 7 }, (_, i) => {
+      const iso = addDays(today, i);
+      const parts = formatDayParts(iso);
+      return { iso, top: i === 0 ? "Today" : i === 1 ? "Tomorrow" : parts.weekday, bottom: parts.day };
+    });
+  }, []);
+  const [date, setDate] = useState(booking.scheduledDate);
+  const [slot, setSlot] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [slotState, setSlotState] = useState<{ date: string; slots: Slot[] | null; error: string | null }>({
+    date: "",
+    slots: null,
+    error: null,
+  });
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    api
+      .get<SlotsResponse>(`/slots?date=${date}`, { signal: controller.signal, anonymous: true })
+      .then((res) => setSlotState({ date, slots: res.slots, error: null }))
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSlotState({ date, slots: null, error: errorMessage(err, "Couldn't load slots.") });
+        }
+      });
+    return () => controller.abort();
+  }, [open, date]);
+
+  const loadingSlots = open && slotState.date !== date;
+  const slots = slotState.date === date ? slotState.slots : null;
+  const error = submitError ?? (slotState.date === date ? slotState.error : null);
+
+  useBackToClose(open, () => {
+    if (saving) return false;
+    setOpen(false);
+  });
+
+  const submit = async () => {
+    if (!slot || saving) return;
+    setSaving(true);
+    setSubmitError(null);
+    try {
+      const { booking: next } = await api.post<{ booking: Booking }>(`/bookings/${booking.id}/reschedule`, {
+        scheduledDate: date,
+        slot,
+        reason: reason.trim() || undefined,
+      });
+      setBooking(next);
+      setOpen(false);
+      toast.success("Visit rescheduled", { description: `${next.code} moved to ${whenLabel(next)}.` });
+    } catch (err) {
+      setSubmitError(errorMessage(err, "Couldn't reschedule to that slot. Please try another."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setDate(booking.scheduledDate >= todayISO() ? booking.scheduledDate : todayISO());
+          setSlot(null);
+          setReason("");
+          setSubmitError(null);
+          setOpen(true);
+        }}
+        className="h-12 rounded-full px-5 text-small font-semibold"
+      >
+        <CalendarClock className="size-4" aria-hidden /> Reschedule visit
+      </Button>
+
+      <DialogPrimitive.Root open={open} onOpenChange={(next) => !saving && setOpen(next)} disablePointerDismissal={saving}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Backdrop className={SHEET_BACKDROP} />
+          <DialogPrimitive.Popup className={cn(SHEET_POPUP, "sm:w-[30rem]")}>
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <DialogPrimitive.Title className="text-lg font-semibold">Reschedule visit</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="text-sm text-muted-foreground">
+                  Currently {whenLabel(booking)}
+                </DialogPrimitive.Description>
+              </div>
+              {!saving && (
+                <DialogPrimitive.Close
+                  aria-label="Close reschedule"
+                  className="grid size-10 place-items-center rounded-full text-muted-foreground hover:bg-muted"
+                >
+                  <X className="size-5" aria-hidden />
+                </DialogPrimitive.Close>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <div className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+                <div className="flex gap-2" role="radiogroup" aria-label="New date">
+                  {days.map((d) => (
+                    <button
+                      key={d.iso}
+                      type="button"
+                      role="radio"
+                      aria-checked={d.iso === date}
+                      onClick={() => {
+                        setDate(d.iso);
+                        setSlot(null);
+                      }}
+                      className={cn(
+                        "flex h-14 w-[4.75rem] shrink-0 flex-col items-center justify-center rounded-xl border text-center outline-none focus-ring",
+                        d.iso === date ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:border-primary/40",
+                      )}
+                    >
+                      <span className={cn("text-caption", d.iso === date ? "text-primary-foreground/85" : "text-muted-foreground")}>
+                        {d.top}
+                      </span>
+                      <span className="tabular text-sm font-semibold">{d.bottom}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingSlots ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {[0, 1, 2, 3].map((i) => (
+                    <Skeleton key={i} className="h-11 rounded-xl" />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {(slots ?? []).map((s) => {
+                    const isCurrent = date === booking.scheduledDate && s.slot === booking.slot;
+                    const disabled = !s.available || isCurrent;
+                    return (
+                      <button
+                        key={s.slot}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setSlot(s.slot)}
+                        className={cn(
+                          "tabular h-11 rounded-xl border px-2 text-sm font-medium outline-none focus-ring",
+                          slot === s.slot
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : disabled
+                              ? "cursor-not-allowed border-transparent bg-muted/60 text-muted-foreground"
+                              : "border-border bg-card hover:border-primary/50",
+                        )}
+                      >
+                        {s.slot === EXPRESS_SLOT ? "Earliest today" : slotLabel(s.slot)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label htmlFor="reschedule-reason" className="block text-sm font-medium text-foreground">
+                  Reason <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <Input
+                  id="reschedule-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  maxLength={250}
+                  placeholder="E.g. parent prefers afternoon slot"
+                  className="h-11 rounded-xl bg-card px-3 text-base"
+                />
+              </div>
+
+              {error && (
+                <p role="alert" className="rounded-xl border border-destructive/30 bg-danger-bg px-3 py-2 text-sm font-medium text-destructive">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="border-t border-border bg-card px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+              <Button onClick={() => void submit()} disabled={!slot || saving} className="h-12 w-full rounded-full text-small font-semibold">
+                {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
+                Confirm new time
+              </Button>
+            </div>
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </>
   );
 }
 
@@ -1089,12 +1511,9 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
 
   return (
     <>
-      <div className="flex justify-center">
-        <Button variant="ghost" onClick={() => setOpen(true)} className="h-12 rounded-full px-5 text-small text-foreground-2 hover:text-destructive">
-          Cancel booking
-        </Button>
-      </div>
-      {/* A sheet on phones like the checkout, opening on "Keep booking" so no keyboard jumps up over the buttons. */}
+      <Button variant="ghost" onClick={() => setOpen(true)} className="h-12 rounded-full px-5 text-small text-foreground-2 hover:text-destructive">
+        Cancel booking
+      </Button>
       <DialogPrimitive.Root open={open} onOpenChange={close} disablePointerDismissal={busy}>
         <DialogPrimitive.Portal>
           <DialogPrimitive.Backdrop className={SHEET_BACKDROP} />
@@ -1106,7 +1525,7 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
                 {booking.code} · {whenLabel(booking)}.{" "}
                 {booking.payment.status === "paid"
                   ? `${formatINR(booking.amount)} will be refunded to your ${METHOD_LABEL[booking.payment.method ?? "upi"]} in 3 to 5 working days.`
-                  : "No payment has been taken."}
+                  : `${SITE.cancellation}. No payment has been taken.`}
               </DialogPrimitive.Description>
 
               <p id="cancel-why" className="mt-5 text-small font-medium text-foreground">
@@ -1165,4 +1584,3 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
     </>
   );
 }
-
