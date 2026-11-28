@@ -851,7 +851,7 @@ export function CallbackForm() {
             <FileText aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
             <span>
               Keep the prescription ready if you have one.{" "}
-              <a href="#visit-prep" className={cn(SUCCESS_ACTION, "font-semibold whitespace-nowrap text-primary decoration-primary/40")}>
+              <a href="/health-guide#visit-prep" className={cn(SUCCESS_ACTION, "font-semibold whitespace-nowrap text-primary decoration-primary/40")}>
                 See what to keep ready
               </a>
             </span>
@@ -928,7 +928,7 @@ export function CallbackForm() {
 
         <fieldset>
           <legend className="flex w-full items-baseline justify-between gap-x-1.5 text-[0.9375rem] font-medium text-balance text-foreground">
-            Who is the visit for? <span className="text-sm font-normal text-muted-foreground">Optional</span>
+            Who is it for? <span className="text-sm font-normal text-muted-foreground">Optional</span>
           </legend>
           {/* 360 to 511px: two by two, never 3 + 1. Narrower they wrap 2 + 2 anyway; wider all four fit one row. */}
           <div
@@ -984,7 +984,7 @@ export function CallbackForm() {
       <Field
         label="Mobile number"
         htmlFor={id("phone")}
-        hint="We use your name and number only to contact you about this request."
+        hint="Used only for this callback."
         hintId={id("phone-hint")}
         error={errors.phone}
         errorId={id("phone-error")}
@@ -1022,15 +1022,11 @@ export function CallbackForm() {
         </div>
       </Field>
 
-      {/* The area, said once; the request still carries the city (CITY). */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         <p className="flex items-start gap-2 text-small text-pretty text-ink-2">
           <MapPin aria-hidden className="mt-1 size-4 shrink-0 text-primary" />
-          <span>
-            We visit homes in {SITE.area}, {SITE.city}. A little further away? Ask us anyway.
-          </span>
+          <span>HSR Layout &amp; nearby · Outside HSR or abroad? Add a note.</span>
         </p>
-        {/* The number field takes Indian mobiles only; from abroad, WhatsApp is the way in. */}
         {wa && (
           <p className="pl-6 text-small text-pretty text-ink-2">
             Outside India?{" "}
@@ -1056,7 +1052,7 @@ export function CallbackForm() {
           id="callback-more"
           ref={noteRef}
           className="nv-disc--quiet"
-          title="Add a note or preferred language"
+          title="Note or call language"
           meta={noteMeta}
           onToggle={(e) => setNoteOpen(e.currentTarget.open)}
           bodyClassName="flex flex-col gap-6 pt-1"

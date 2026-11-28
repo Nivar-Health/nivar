@@ -36,6 +36,15 @@
   from { opacity: 0; transform: translateY(10px) scale(0.94); }
   to { opacity: 1; transform: none; }
 }
+@keyframes settle {
+  from { transform: scale(0.965); }
+  to { transform: none; }
+}
+@keyframes drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(4%, 6%, 0) scale(1.08); }
+  100% { transform: translate3d(-3%, 2%, 0) scale(0.96); }
+}
 @keyframes lubdub {
   0% { transform: scale(1); }
   10% { transform: scale(1.16); }
@@ -103,6 +112,37 @@
 }
 @media print {
   [data-nv-reveal] { opacity: 1 !important; transform: none !important; }
+}
+
+/* ---- 2b. Hero: warm Nivar Teal daylight sky, ambient orb, and one-shot entrance sequence ---- */
+.hero-sky {
+  background:
+    radial-gradient(760px 520px at 82% 18%, rgb(142 211 224 / 0.3), transparent 62%),
+    radial-gradient(640px 460px at 6% 4%, var(--aqua), transparent 64%),
+    linear-gradient(180deg, #eef5f7 0%, #f6fafb 55%, #ffffff 100%);
+}
+/* One slow drift out and back, then rests where it started: nothing on the first screen loops forever. */
+.hero-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(60px);
+  pointer-events: none;
+  animation: drift 28s var(--curve-breath) 2 alternate;
+}
+/* Page-load one-shots: H1, lede, CTAs and photo never fade so LCP is never delayed. */
+.hero-in {
+  animation: rise 700ms var(--curve-calm) backwards;
+  animation-delay: var(--d, 0ms);
+}
+.hero-pop {
+  animation: pop 650ms var(--curve-calm) backwards;
+  animation-delay: var(--d, 0ms);
+}
+.hero-settle {
+  animation: settle 1100ms var(--curve-calm) backwards;
+}
+html[data-motion="paused"] :is(.hero-in, .hero-pop, .hero-settle) {
+  animation: none !important;
 }
 
 /* ---- 3. Programme glyphs (programme-glyphs.tsx): once on reveal, unless the visitor paused animations;

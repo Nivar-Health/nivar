@@ -5,19 +5,21 @@ import {
   Activity,
   ArrowRight,
   Bandage,
+  CalendarCheck2,
   Check,
   ChevronRight,
   Droplets,
+  FileText,
   HeartPulse,
   Search,
   Syringe,
   TestTubeDiagonal,
   Video,
   X,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   createContext,
   useCallback,
@@ -39,8 +41,8 @@ import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./quick-book.css";
 
 export type QuickCategory = {
-  id: "ecg" | "injections" | "iv-drips" | "wound-care" | "blood-tests" | "check-ups";
-  /** Minimalist 1–2 word label shown under the tile. */
+  id: "ecg" | "check-ups" | "injections" | "iv-drips" | "wound-care" | "blood-tests";
+  /** Minimalist 1–2 word label shown on the chip. */
   shortName: string;
   /** Full title shown in the quick-book sheet and search results. */
   name: string;
@@ -54,6 +56,9 @@ export type QuickCategory = {
   icon: LucideIcon;
   price: number | null;
   exact?: boolean;
+  /** Unified booking route (/book?service=..., /book?mode=rx&category=..., or /book). */
+  bookHref: string;
+  requiresRx?: boolean;
   detailHref: `#${string}`;
 };
 
@@ -65,6 +70,7 @@ type SearchItem = {
   icon: LucideIcon;
   keywords: string;
   category?: QuickCategory;
+  route?: string;
   href?: `#${string}`;
   need?: string;
   needLabel?: string;
@@ -84,7 +90,7 @@ function useQuickBook(): QuickBookContextValue {
   return ctx;
 }
 
-const QUICK_SUGGESTIONS = ["ECG", "Injection", "IV drip", "Blood test", "Wound care", "Check-up"] as const;
+const QUICK_SUGGESTIONS = ["ECG", "Check-up", "Injection", "IV drip", "Wound care", "Blood test"] as const;
 
 export function buildQuickCategories({ packages, services }: Pick<Catalog, "packages" | "services">): QuickCategory[] {
   const minPkg = packages.length ? Math.min(...packages.map((p) => p.price)) : null;
@@ -94,10 +100,10 @@ export function buildQuickCategories({ packages, services }: Pick<Catalog, "pack
     {
       id: "ecg",
       shortName: "ECG",
-      name: "ECG at home",
+      name: "Smart ECG at home",
       ask: "an ECG",
-      summary: "Smart ECG recorded comfortably at home and reviewed live by a Nivar doctor.",
-      highlights: ["Smart ECG at your bedside", "Reviewed live by a Nivar doctor", `Written report ${SITE.report.channel}`],
+      summary: "Smart ECG recorded at your bedside by a full-time KSNC nurse and reviewed live by a Nivar doctor.",
+      highlights: ["Live Smart ECG at home", "Reviewed by a KMC-registered doctor", `Signed report ${SITE.report.channel}`],
       keywords: ["ecg", "ekg", "heart", "cardiac", "chest", "pulse", "rhythm"],
       photo: "/img/nurse-ecg-home.jpg",
       photoAlt: "A Nivar nurse records a smart ECG for a patient at home",
@@ -105,20 +111,40 @@ export function buildQuickCategories({ packages, services }: Pick<Catalog, "pack
       icon: Activity,
       price: priceOf("ECG"),
       exact: true,
+      bookHref: "/book?service=ECG",
       detailHref: "#service-ecg",
+    },
+    {
+      id: "check-ups",
+      shortName: "Check-ups",
+      name: "Health check-ups",
+      ask: "a health check-up",
+      summary: "BP, blood sugar, SpO2, digital stethoscope and Smart ECG at home with a doctor-signed report.",
+      highlights: ["BP, sugar, SpO2 & heart checks", "Live doctor review + written report", "Home visit included (₹0 travel)"],
+      keywords: ["checkup", "check-up", "vitals", "bp", "pressure", "diabetes", "oxygen", "spo2", "senior", "parents"],
+      photo: "/img/nurse-bp-home-3x2.jpg",
+      photoAlt: "A Nivar nurse checks blood pressure for a senior at home",
+      photoPos: "45% 28%",
+      icon: HeartPulse,
+      price: minPkg,
+      exact: false,
+      bookHref: "/book",
+      detailHref: "#check-ups",
     },
     {
       id: "injections",
       shortName: "Injections",
       name: "Injections & vaccines",
       ask: "an injection or vaccine",
-      summary: "B12, tetanus, antibiotics and prescribed injections given safely by a registered nurse.",
-      highlights: ["Registered nurse at home", "Sealed single-use kit", "Price confirmed before booking"],
+      summary: "B12, tetanus, antibiotics and prescribed injections administered safely by a full-time RN.",
+      highlights: ["Full-time KSNC registered nurse", "Sealed single-use sterile kit", "Upfront quote confirmed before visit"],
       keywords: ["injection", "injections", "vaccine", "vaccination", "b12", "tetanus", "shot", "im", "sc"],
       photo: "/img/nurse-injection-swab-1x1.jpg",
       photoAlt: "A Nivar nurse administers an injection at home",
       icon: Syringe,
       price: null,
+      bookHref: "/book?mode=rx&category=injections",
+      requiresRx: true,
       detailHref: "#service-injections",
     },
     {
@@ -126,13 +152,15 @@ export function buildQuickCategories({ packages, services }: Pick<Catalog, "pack
       shortName: "IV Drips",
       name: "IV drips at home",
       ask: "an IV drip",
-      summary: "Prescribed IV fluids and infusions set up and monitored safely at home.",
-      highlights: ["Set up by a registered nurse", "Doctor reachable on video", "No travel charge"],
+      summary: "Prescribed IV fluids and infusions set up and monitored safely at home with doctor video backup.",
+      highlights: ["Set up by a full-time KSNC nurse", "Nivar doctor reachable on video", "₹0 travel charge"],
       keywords: ["iv", "drip", "drips", "infusion", "fluid", "saline", "cannula", "hydration"],
       photo: "/img/nurse-iv-drip-1x1.jpg",
       photoAlt: "A Nivar nurse adjusts an IV drip at home",
       icon: Droplets,
       price: null,
+      bookHref: "/book?mode=rx&category=iv-drips",
+      requiresRx: true,
       detailHref: "#service-iv-drips",
     },
     {
@@ -141,12 +169,14 @@ export function buildQuickCategories({ packages, services }: Pick<Catalog, "pack
       name: "Wound care & dressing",
       ask: "wound care",
       summary: "Sterile dressing changes and post-surgery or injury wound care at your doorstep.",
-      highlights: ["Sterile, sealed dressing supplies", "Post-surgical & chronic care", "Visit summary on WhatsApp"],
+      highlights: ["Sealed sterile dressing supplies", "Post-surgical & chronic wound care", "Visit summary on WhatsApp"],
       keywords: ["wound", "dressing", "stitch", "suture", "bandage", "surgery", "post-op", "burn", "cut"],
       photo: "/img/nurse-wound-care-1x1.jpg",
       photoAlt: "A Nivar nurse dresses a forearm wound at home",
       icon: Bandage,
       price: null,
+      bookHref: "/book?mode=rx&category=wound-care",
+      requiresRx: true,
       detailHref: "#service-wound-care",
     },
     {
@@ -155,29 +185,15 @@ export function buildQuickCategories({ packages, services }: Pick<Catalog, "pack
       name: "Blood tests at home",
       ask: "a blood test",
       summary: "Gentle home sample collection by a registered nurse for our accredited partner lab.",
-      highlights: ["Trained RN phlebotomy", "Share your lab prescription", "Reports sent on WhatsApp"],
+      highlights: ["Trained RN phlebotomy", "Upload your lab prescription", "Reports delivered on WhatsApp"],
       keywords: ["blood", "lab", "pathology", "sample", "cbc", "thyroid", "sugar", "hba1c", "lipid", "test"],
       photo: "/img/nurse-blood-sample-1x1.jpg",
       photoAlt: "A Nivar nurse seals a collected blood sample at home",
       icon: TestTubeDiagonal,
       price: null,
+      bookHref: "/book?mode=rx&category=blood-tests",
+      requiresRx: true,
       detailHref: "#service-blood-tests",
-    },
-    {
-      id: "check-ups",
-      shortName: "Check-ups",
-      name: "Health check-ups",
-      ask: "a health check-up",
-      summary: "Vitals, blood sugar, SpO2, heart sounds and ECG at home with a Nivar doctor's report.",
-      highlights: ["BP, sugar, SpO2 & heart checks", "Nivar doctor's written report", "Includes home visit"],
-      keywords: ["checkup", "check-up", "vitals", "bp", "pressure", "diabetes", "oxygen", "spo2", "senior", "parents"],
-      photo: "/img/nurse-bp-home-3x2.jpg",
-      photoAlt: "A Nivar nurse checks blood pressure for a senior at home",
-      photoPos: "45% 28%",
-      icon: HeartPulse,
-      price: minPkg,
-      exact: false,
-      detailHref: "#check-ups",
     },
   ];
 }
@@ -193,8 +209,9 @@ function scrollToTarget(hash: `#${string}`) {
 }
 
 /**
- * Shared client provider + native-app Quick Book bottom sheet. Wraps a single `children` node
- * from Server Component `Hero` so server-rendered slots stay static JSX siblings with no RSC list-key warnings.
+ * Shared client provider + smooth clinical Quick Book preview sheet.
+ * Primary actions route directly into /book?... (unified guest-first booking), keeping WhatsApp
+ * as a clean optional secondary shortcut when configured.
  */
 export function QuickBookProvider({
   catalog,
@@ -205,7 +222,6 @@ export function QuickBookProvider({
 }) {
   const categories = useMemo(() => buildQuickCategories(catalog), [catalog]);
   const [selected, setSelected] = useState<QuickCategory | null>(null);
-  // Kept populated across the sheet's exit animation so content slides out smoothly instead of vanishing.
   const [shown, setShown] = useState<QuickCategory | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const landingRef = useRef<HTMLElement | null>(null);
@@ -243,7 +259,6 @@ export function QuickBookProvider({
     const target = pendingScrollRef.current;
     if (!target) return;
     pendingScrollRef.current = null;
-    // Scroll lock releases in the same tick as close completes; jump on the next frame.
     if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null;
@@ -252,7 +267,6 @@ export function QuickBookProvider({
   };
 
   const onSheetTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
-    // Only bottom-docked phone sheets swipe down; >= 640px renders a centered modal with translate(-50%, -50%).
     if (window.matchMedia("(min-width: 40rem)").matches) return;
     const popup = sheetPopupRef.current;
     if (!popup || popup.scrollTop > 0) return;
@@ -289,18 +303,12 @@ export function QuickBookProvider({
           : `Hi Nivar, I'd like to book ${active.ask} at home.`,
       )
     : null;
-  const activeNeed = active
-    ? active.price !== null
-      ? `I'd like to book ${active.ask} at home (${active.exact ? inr(active.price) : `from ${inr(active.price)}`}).`
-      : `Please tell me the price for ${active.ask} at home.`
-    : "";
 
   return (
     <QuickBookContext.Provider value={contextValue}>
       <div ref={rootRef}>
         {children}
 
-        {/* Native-app Quick Book Bottom Sheet */}
         <Dialog.Root
           open={selected !== null}
           onOpenChange={(open) => {
@@ -327,10 +335,7 @@ export function QuickBookProvider({
                 <>
                   <div className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center px-4 pt-2.5 pb-1.5 sm:px-5">
                     <span aria-hidden />
-                    <span
-                      aria-hidden
-                      className="mx-auto h-1 w-10 rounded-full bg-border-strong sm:hidden"
-                    />
+                    <span aria-hidden className="mx-auto h-1 w-10 rounded-full bg-border-strong sm:hidden" />
                     <Dialog.Close
                       ref={sheetCloseRef}
                       aria-label="Close service details"
@@ -361,7 +366,7 @@ export function QuickBookProvider({
                             ? active.exact
                               ? `${inr(active.price)} · Home visit included`
                               : `From ${inr(active.price)} · Home visit included`
-                            : "Price shared upfront before confirming"}
+                            : "Prescription required · Price upfront"}
                         </p>
                       </div>
                     </div>
@@ -382,44 +387,51 @@ export function QuickBookProvider({
                     </ul>
 
                     <div className="mt-4 flex flex-col gap-2">
-                      {activeWa ? (
-                        <WhatsAppLink
-                          href={activeWa}
-                          className={buttonClass("whatsapp", "h-12 w-full rounded-2xl text-base", "lg")}
-                        >
-                          <WhatsAppIcon className="size-5!" />
-                          Book on WhatsApp
-                        </WhatsAppLink>
-                      ) : (
+                      <Link
+                        href={active.bookHref}
+                        onClick={() => setSelected(null)}
+                        className={buttonClass("accent", "h-12 w-full rounded-2xl text-base active:scale-[0.98]", "lg")}
+                      >
+                        {active.requiresRx ? (
+                          <FileText aria-hidden className="size-4.5" strokeWidth={2} />
+                        ) : (
+                          <CalendarCheck2 aria-hidden className="size-4.5" strokeWidth={2} />
+                        )}
+                        {active.requiresRx ? `Upload Rx & book ${active.shortName}` : `Book ${active.shortName}`}
+                      </Link>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        {activeWa ? (
+                          <WhatsAppLink
+                            href={activeWa}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-note font-semibold text-primary underline underline-offset-2 focus-ring"
+                          >
+                            <WhatsAppIcon className="size-4 text-whatsapp-ink" />
+                            Prefer WhatsApp?
+                          </WhatsAppLink>
+                        ) : (
+                          <Link
+                            href="/book?mode=callback"
+                            onClick={() => setSelected(null)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-note font-medium text-ink-2 hover:text-ink focus-ring"
+                          >
+                            Request a callback
+                          </Link>
+                        )}
                         <a
-                          href={CALLBACK_HREF}
-                          data-need={activeNeed}
-                          data-need-label={active.name}
+                          href={active.detailHref}
                           onClick={(e) => {
                             if (modified(e)) return;
                             e.preventDefault();
-                            pendingScrollRef.current = "#callback";
+                            pendingScrollRef.current = active.detailHref;
                             setSelected(null);
                           }}
-                          className={buttonClass("accent", "h-12 w-full rounded-2xl text-base", "lg")}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-note font-semibold text-primary hover:bg-wash focus-ring"
                         >
-                          <Zap aria-hidden className="size-4.5 fill-current" />
-                          Book {active.shortName}
+                          View details
+                          <ArrowRight aria-hidden className="size-3.5" />
                         </a>
-                      )}
-                      <a
-                        href={active.detailHref}
-                        onClick={(e) => {
-                          if (modified(e)) return;
-                          e.preventDefault();
-                          pendingScrollRef.current = active.detailHref;
-                          setSelected(null);
-                        }}
-                        className={buttonClass("ghost", "h-11 w-full rounded-xl text-small text-primary", "md")}
-                      >
-                        View full details
-                        <ArrowRight aria-hidden className="size-4" />
-                      </a>
+                      </div>
                     </div>
                   </div>
                 </>
@@ -432,8 +444,8 @@ export function QuickBookProvider({
   );
 }
 
-/** App-style interactive service search bar (Immidit reference). */
-export function ServiceSearch() {
+/** Compact clinical service search pill. */
+export function ServiceSearch({ className }: { className?: string }) {
   const { catalog, categories, openCategory } = useQuickBook();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
@@ -446,7 +458,7 @@ export function ServiceSearch() {
       key: `cat-${c.id}`,
       title: c.name,
       subtitle: c.summary,
-      priceLabel: c.price !== null ? (c.exact ? inr(c.price) : `from ${inr(c.price)}`) : "Price on request",
+      priceLabel: c.price !== null ? (c.exact ? inr(c.price) : `from ${inr(c.price)}`) : "Upload Rx",
       icon: c.icon,
       keywords: `${c.name} ${c.shortName} ${c.summary} ${c.keywords.join(" ")}`.toLowerCase(),
       category: c,
@@ -459,11 +471,7 @@ export function ServiceSearch() {
       priceLabel: consultPrice !== null ? inr(consultPrice) : null,
       icon: Video,
       keywords: "doctor video consult consultation prescription gp physician",
-      href: "#callback",
-      need: consultPrice
-        ? `I'd like to book a doctor's video call at home (${inr(consultPrice)}).`
-        : "I'd like to book a doctor's video call at home.",
-      needLabel: "Doctor's video call",
+      route: "/book?service=CONSULT",
     };
 
     const pkgItems: SearchItem[] = catalog.packages.map((p) => ({
@@ -473,7 +481,7 @@ export function ServiceSearch() {
       priceLabel: inr(p.price),
       icon: HeartPulse,
       keywords: `${p.name} ${p.tagline} ${p.description} checkup package`.toLowerCase(),
-      href: "#check-ups",
+      route: `/book?package=${p.slug}`,
     }));
 
     return [...catItems, consultItem, ...pkgItems];
@@ -508,14 +516,14 @@ export function ServiceSearch() {
   }, [focused]);
 
   return (
-    <div ref={searchBoxRef} className="relative z-30">
+    <div ref={searchBoxRef} className={cn("relative z-30", className)}>
       <div
         className={cn(
-          "nv-app-search flex h-12 items-center gap-2.5 rounded-full border bg-white px-4 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.16)] transition-[border-color,box-shadow] duration-180",
-          focused ? "border-primary ring-2 ring-primary/15" : "border-border",
+          "nv-app-search flex h-12 items-center gap-2.5 rounded-full border bg-white/95 px-4 shadow-[0_4px_16px_-10px_rgb(1_43_54/0.22)] transition-[border-color,box-shadow] duration-180",
+          focused ? "border-primary ring-2 ring-primary/15" : "border-border-strong/80",
         )}
       >
-        <Search aria-hidden className="size-[1.125rem] shrink-0 text-ink-3" strokeWidth={2} />
+        <Search aria-hidden className="size-[1.0625rem] shrink-0 text-primary" strokeWidth={2.1} />
         <input
           ref={inputRef}
           type="text"
@@ -533,7 +541,7 @@ export function ServiceSearch() {
               inputRef.current?.blur();
             }
           }}
-          placeholder="Search ECG, IV drip, blood test…"
+          placeholder="Search Smart ECG, IV drip, blood test…"
           aria-label="Search for a home healthcare service"
           className="h-full min-w-0 flex-1 bg-transparent text-[0.9375rem] text-ink placeholder:text-ink-3 focus:outline-none focus-visible:outline-2 focus-visible:outline-transparent"
         />
@@ -553,7 +561,6 @@ export function ServiceSearch() {
         )}
       </div>
 
-      {/* Live search results popover */}
       {focused && (
         <div
           role="region"
@@ -567,7 +574,7 @@ export function ServiceSearch() {
                   key={chip}
                   type="button"
                   onClick={() => setQuery(chip)}
-                  className="nv-qb-press relative min-h-10 rounded-full border border-border bg-white px-3 py-1.5 text-[0.8125rem] font-medium text-ink transition-[background-color,border-color,scale] duration-180 hover:border-primary/40 hover:bg-aqua/60 active:scale-95 motion-reduce:active:scale-100 focus-ring before:absolute before:inset-x-0 before:-inset-y-0.5"
+                  className="nv-qb-press relative min-h-9 rounded-full border border-border bg-white px-3 py-1 text-[0.8125rem] font-medium text-ink transition-[background-color,border-color,scale] duration-180 hover:border-primary/40 hover:bg-aqua/60 active:scale-95 motion-reduce:active:scale-100 focus-ring before:absolute before:inset-x-0 before:-inset-y-1"
                 >
                   {chip}
                 </button>
@@ -609,6 +616,34 @@ export function ServiceSearch() {
                     </li>
                   );
                 }
+                if (item.route) {
+                  return (
+                    <li key={item.key}>
+                      <Link
+                        href={item.route}
+                        onClick={() => {
+                          setFocused(false);
+                          setQuery("");
+                        }}
+                        className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-mist active:bg-aqua/60 focus-ring focus-visible:-outline-offset-2"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
+                          <Icon aria-hidden className="size-4.5" strokeWidth={2} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[0.9375rem] font-semibold text-ink">{item.title}</span>
+                          <span className="block truncate text-[0.8125rem] text-ink-3">{item.subtitle}</span>
+                        </span>
+                        {item.priceLabel && (
+                          <span className="shrink-0 text-[0.8125rem] font-semibold text-primary tabular-nums">
+                            {item.priceLabel}
+                          </span>
+                        )}
+                        <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-3" />
+                      </Link>
+                    </li>
+                  );
+                }
                 return (
                   <li key={item.key}>
                     <a
@@ -641,7 +676,7 @@ export function ServiceSearch() {
             </ul>
           ) : (
             <div className="px-4 py-4 text-center">
-              <p className="text-small text-ink-2">Not listed? Tell our care coordinator what you need.</p>
+              <p className="text-small text-ink-2">Not listed? Our care coordinator can help.</p>
               <a
                 href={CALLBACK_HREF}
                 data-need={`I'm looking for ${query.trim()} at home.`}
@@ -663,67 +698,55 @@ export function ServiceSearch() {
   );
 }
 
-/** Minimalist 6-category essential grid (Tez Health & Immidit Quick Book reference). */
-export function QuickBookGrid() {
+/**
+ * Lightweight icon + price Quick-Book chips (zero duplicate photo cards; zero LCP contention).
+ * Mobile: compact 2/3-col grid of crisp clinical tiles. Desktop: compact wrapping pill bar.
+ */
+export function QuickBookChips({ className }: { className?: string }) {
   const { categories, openCategory } = useQuickBook();
   return (
-    <div className="mt-1">
-      <div className="flex items-baseline justify-between gap-3 px-0.5">
-        <h2 className="text-[0.75rem] font-semibold tracking-[0.09em] text-ink-3 uppercase">Quick book</h2>
-        <a
-          href="#services"
-          className="relative inline-flex items-center gap-0.5 rounded-md py-1 text-[0.875rem] font-semibold text-primary transition-colors hover:text-jade-hover focus-ring before:absolute before:-inset-x-2 before:-inset-y-2"
-        >
-          All services
-          <ChevronRight aria-hidden className="size-4" strokeWidth={2.25} />
-        </a>
-      </div>
-
+    <div className={className}>
       <ul
         role="list"
-        aria-label="Essential home care categories"
-        className="mt-2 grid grid-cols-3 gap-2.5 sm:mt-2.5 sm:grid-cols-6 sm:gap-3.5"
+        aria-label="Quick book home care services"
+        className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 md:flex md:flex-wrap md:gap-2"
       >
-        {categories.map((cat) => (
-          <li key={cat.id}>
-            <button
-              type="button"
-              aria-label={
-                cat.price !== null
-                  ? `${cat.name}, ${cat.exact ? inr(cat.price) : `from ${inr(cat.price)}`}`
-                  : cat.name
-              }
-              onClick={() => openCategory(cat)}
-              className="nv-qb-tile group flex h-full w-full flex-col items-center rounded-2xl border border-border/80 bg-white p-1.5 pb-2.5 text-center shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,scale,box-shadow] duration-180 hover:border-border-strong hover:shadow-[0_10px_24px_-14px_rgb(1_43_54/0.22)] active:scale-[0.97] motion-reduce:active:scale-100 focus-ring"
-            >
-              <span className="relative block aspect-square w-full overflow-hidden rounded-[0.875rem] bg-aqua">
-                <Image
-                  src={cat.photo}
-                  alt=""
-                  fill
-                  loading="eager"
-                  sizes="(min-width: 640px) 180px, 30vw"
-                  className="object-cover transition-[scale] duration-500 ease-calm group-hover:scale-[1.04] motion-reduce:group-hover:scale-100"
-                  style={cat.photoPos ? { objectPosition: cat.photoPos } : undefined}
-                />
-                {cat.price !== null && (
-                  <span
-                    aria-hidden
-                    className="absolute right-1.5 bottom-1.5 rounded-full bg-pond/92 px-2 py-0.5 text-[0.6875rem] leading-tight font-semibold text-white tabular-nums"
-                  >
-                    {cat.exact ? inr(cat.price) : `${inr(cat.price)}+`}
-                  </span>
-                )}
-              </span>
-              <span
-                aria-hidden
-                className="mt-2 block text-[0.75rem] leading-tight font-semibold tracking-[-0.01em] whitespace-nowrap text-ink min-[360px]:text-[0.8125rem] sm:text-[0.875rem]"
+        {categories.map((cat) => {
+          const Icon = cat.icon;
+          const badge =
+            cat.price !== null ? (cat.exact ? inr(cat.price) : `${inr(cat.price)}+`) : null;
+          return (
+            <li key={cat.id}>
+              <button
+                type="button"
+                aria-label={
+                  cat.price !== null
+                    ? `${cat.name}, ${cat.exact ? inr(cat.price) : `from ${inr(cat.price)}`}`
+                    : `${cat.name}, upload prescription`
+                }
+                onClick={() => openCategory(cat)}
+                className="nv-qb-chip group flex min-h-11 w-full items-center gap-2 rounded-xl border border-border/90 bg-white/95 px-2.5 py-2 text-left shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,background-color,scale,box-shadow] duration-180 hover:border-primary/35 hover:bg-white active:scale-[0.97] motion-reduce:active:scale-100 focus-ring md:w-auto md:rounded-full md:py-1.5 md:pr-3 md:pl-2"
               >
-                {cat.shortName}
-              </span>
-            </button>
-          </li>
-        ))}
+                <span
+                  aria-hidden
+                  className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-aqua text-primary transition-colors group-hover:bg-primary group-hover:text-white md:rounded-full"
+                >
+                  <Icon className="size-3.5" strokeWidth={2.1} />
+                </span>
+                <span aria-hidden className="min-w-0 flex-1 md:flex-none">
+                  <span className="block truncate text-[0.8125rem] leading-tight font-semibold text-ink md:inline md:text-[0.875rem]">
+                    {cat.shortName}
+                  </span>
+                  {badge && (
+                    <span className="mt-0.5 block text-[0.75rem] leading-tight font-semibold text-primary tabular-nums md:mt-0 md:ml-1.5 md:inline">
+                      {badge}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

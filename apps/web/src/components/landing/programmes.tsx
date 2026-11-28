@@ -133,7 +133,9 @@ function PackageRow({ pkg: p }: { pkg: Package }) {
           name={p.name}
           ask={`the ${p.name} package`}
           from={p.price}
+          bookHref={`/book?package=${p.slug}`}
           priceLabel={price}
+          label="Book check-up"
           className="nv-chk-cta max-sm:h-12 max-sm:w-full"
         />
       </Disclosure>

@@ -1,5 +1,6 @@
-import { PhoneCall, TriangleAlert } from "lucide-react";
+import { ArrowRight, BookOpenCheck, PhoneCall, TriangleAlert } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { connection } from "next/server";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "./disclosure";
@@ -15,7 +16,7 @@ import {
 } from "./health-content";
 import { ExternalLink } from "./external-link";
 import { FactsRow, HealthDisclaimer } from "./health-facts";
-import { Container, Section, SectionTitle } from "./primitives";
+import { Container, Section, SectionTitle, buttonClass } from "./primitives";
 import { TakeAMinuteTile } from "./take-a-minute-tile";
 import { TipDeck } from "./tip-deck";
 import { VisitChecklist } from "./visit-checklist";
@@ -197,6 +198,46 @@ export async function HealthTips() {
           <EmergencyNote className="mt-4 lg:mt-16" />
           <HealthDisclaimer className="nv-habits-small mt-5 px-0.5 md:mt-6 lg:mt-8" />
           <AllSources className="nv-habits-sources mt-4 md:mt-6 lg:mt-8" />
+        </div>
+      </Container>
+    </Section>
+  );
+}
+
+/**
+ * Compact homepage strip (~55 visible words) pairing Take a minute with a clean link
+ * to the dedicated /health-guide editorial library & visit preparation checklist.
+ */
+export function HealthGuideStrip() {
+  return (
+    <Section id="health-tips" tone="wash" titleId="health-guide-strip-title" className="py-10 sm:py-16 lg:py-20">
+      <Container>
+        <div className="grid gap-4 md:grid-cols-12 md:items-stretch md:gap-6">
+          <TakeAMinuteTile className="md:col-span-6 lg:col-span-7" />
+
+          <article className="flex flex-col justify-between rounded-3xl border border-border/90 bg-white p-5 shadow-[0_8px_28px_-18px_rgb(1_43_54/0.18)] sm:p-7 md:col-span-6 lg:col-span-5 lg:p-8">
+            <div>
+              <span
+                aria-hidden
+                className="inline-flex size-11 items-center justify-center rounded-2xl bg-aqua text-primary"
+              >
+                <BookOpenCheck className="size-5" strokeWidth={2} />
+              </span>
+              <h2 id="health-guide-strip-title" className="mt-4 text-h3 text-balance text-ink">
+                Visit prep &amp; health guide.
+              </h2>
+              <p className="mt-2 text-small text-pretty text-ink-2 sm:text-body">
+                Evidence-backed daily habits, BP &amp; sugar facts, and what to keep ready before your nurse arrives.
+              </p>
+            </div>
+
+            <div className="mt-5 pt-1">
+              <Link href="/health-guide" className={buttonClass("secondary", "w-full sm:w-auto", "md")}>
+                Visit prep checklist &amp; health guide
+                <ArrowRight aria-hidden className="size-4" strokeWidth={2.25} />
+              </Link>
+            </div>
+          </article>
         </div>
       </Container>
     </Section>

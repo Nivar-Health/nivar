@@ -1,21 +1,22 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { Zap } from "lucide-react";
+import { CalendarCheck2 } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from "react";
 import { TabGlyph, type GlyphKind } from "./bar-icons";
-import { WhatsAppIcon, whatsappHref } from "./whatsapp";
 
 export type TabId = "home" | "services" | "check-ups";
 type Slot = TabId | "key" | "menu";
 
-const TABS: Readonly<Record<TabId, { href: `#${string}`; label: string; glyph: GlyphKind }>> = {
-  home: { href: "#top", label: "Home", glyph: "home" },
-  services: { href: "#services", label: "Services", glyph: "services" },
-  "check-ups": { href: "#check-ups", label: "Check-ups", glyph: "check-ups" },
+const TABS: Readonly<Record<TabId, { hash: `#${string}`; label: string; glyph: GlyphKind }>> = {
+  home: { hash: "#top", label: "Home", glyph: "home" },
+  services: { hash: "#services", label: "Services", glyph: "services" },
+  "check-ups": { hash: "#check-ups", label: "Check-ups", glyph: "check-ups" },
 };
 
-/** App-style bottom navigation: Home, Services, centre Book/Chat action, Check-ups, and Menu. */
+/** App-style bottom navigation: Home, Services, centre Book action (/book), Check-ups, and Menu. */
 export const BAR_SLOTS: readonly Slot[] = ["home", "services", "key", "check-ups", "menu"];
 
 /** The tab each section marks. At the hero/top (null or "top"), Home is active. */
@@ -39,10 +40,8 @@ export function barMark(section: string | null): TabId | "menu" | null {
 }
 
 /** The visible words of the five slots, for the fit check (useCompact). */
-function slotLabels(wa: boolean): string[] {
-  return BAR_SLOTS.map((slot) =>
-    slot === "menu" ? "Menu" : slot === "key" ? (wa ? "Chat" : "Book") : TABS[slot].label,
-  );
+function slotLabels(): string[] {
+  return BAR_SLOTS.map((slot) => (slot === "menu" ? "Menu" : slot === "key" ? "Book" : TABS[slot].label));
 }
 
 /**
@@ -78,9 +77,10 @@ export const modified = (e: MouseEvent | ReactMouseEvent) =>
   e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
 /**
- * Persistent mobile app bottom navigation bar (below 640px): always visible from initial load
+ * Persistent mobile bottom navigation bar (below 640px): always visible from initial load
  * (only stepping aside while the virtual keyboard is open via data-nv-typing), rendered inside
  * SiteNav's Dialog.Root so Menu triggers the same slide-over sheet.
+ * Centre CTA navigates directly to Nivar's unified /book flow with a calm clinical icon.
  */
 export function BottomBar({
   current,
@@ -91,12 +91,13 @@ export function BottomBar({
   /** Scrolls to a hash without a history entry and focuses its heading once settled; false without a target. */
   jumpTo: (hash: `#${string}`) => boolean;
 }): JSX.Element {
-  const mark = barMark(current);
-  const wa = whatsappHref();
+  const pathname = usePathname();
+  const isHome = pathname === "/";
+  const mark = isHome ? barMark(current) : "menu";
   const [probe, compact] = useCompact();
 
   const onJump = (e: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (modified(e)) return;
+    if (!isHome || modified(e)) return;
     const hash = e.currentTarget.hash as `#${string}`;
     if (jumpTo(hash)) e.preventDefault();
   };
@@ -112,30 +113,31 @@ export function BottomBar({
       );
     }
     if (slot === "key") {
-      return wa ? (
-        <a href={wa} target="_blank" rel="noopener noreferrer" data-wa="" className="nv-tabbar-cell nv-tabbar-keycell">
+      return (
+        <Link href="/book" className="nv-tabbar-cell nv-tabbar-keycell">
           <span className="nv-tabbar-key">
-            <WhatsAppIcon />
-            <span className="nv-tabbar-label">
-              Chat<span className="sr-only"> on WhatsApp (opens WhatsApp)</span>
-            </span>
-          </span>
-        </a>
-      ) : (
-        <a href="#callback" onClick={onJump} className="nv-tabbar-cell nv-tabbar-keycell">
-          <span className="nv-tabbar-key">
-            <Zap aria-hidden strokeWidth={2.2} className="fill-current" />
+            <CalendarCheck2 aria-hidden strokeWidth={2.1} />
             <span className="nv-tabbar-label">
               Book<span className="sr-only"> a nurse visit</span>
             </span>
           </span>
-        </a>
+        </Link>
       );
     }
     const tab = TABS[slot];
+    const href = isHome ? tab.hash : tab.hash === "#top" ? "/" : `/${tab.hash}`;
+    if (!isHome) {
+      return (
+        <Link href={href} className="nv-tabbar-cell">
+          <TabGlyph kind={tab.glyph} />
+          <span className="nv-tabbar-label">{tab.label}</span>
+          <span aria-hidden className="nv-tabbar-ind" />
+        </Link>
+      );
+    }
     return (
       <a
-        href={tab.href}
+        href={href}
         onClick={onJump}
         aria-current={mark === slot ? "location" : undefined}
         className="nv-tabbar-cell"
@@ -155,7 +157,7 @@ export function BottomBar({
         ))}
       </ul>
       <div ref={probe} aria-hidden className="nv-tabbar-probe">
-        {slotLabels(Boolean(wa)).map((label) => (
+        {slotLabels().map((label) => (
           <span key={label} className="nv-tabbar-label">
             {label}
           </span>

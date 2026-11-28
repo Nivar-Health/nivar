@@ -1,188 +1,377 @@
-import { BadgeCheck, ChevronRight, Clock, FileText, ShieldCheck, Zap } from "lucide-react";
-import Image from "next/image";
+import type { CSSProperties } from "react";
+import {
+  Activity,
+  BadgeCheck,
+  CalendarCheck2,
+  ChevronRight,
+  FileText,
+  Gauge,
+  MapPin,
+  ShieldCheck,
+  Video,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
 import { SITE } from "@/lib/site-facts";
 import type { Catalog } from "@/lib/types";
-import { CALLBACK_HREF, Container, inr } from "./primitives";
-import { QuickBookGrid, QuickBookProvider, ServiceSearch } from "./quick-book";
+import { cn } from "@/lib/utils";
+import { ArtPicture } from "./art-picture";
+import { CALLBACK_HREF, Container, buttonClass, inr } from "./primitives";
+import { QuickBookChips, QuickBookProvider, ServiceSearch } from "./quick-book";
 import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./hero.css";
 
-const RX_MESSAGE = "Hi Nivar, I have a prescription. Can you help?";
-const RX_NEED = { "data-need": "I have a prescription. Please call me about it.", "data-need-label": "A prescription" };
-
-function RxBody({ hasWa }: { hasWa: boolean }) {
-  return (
-    <>
-      <span
-        aria-hidden
-        className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary"
-      >
-        <FileText className="size-5" strokeWidth={2} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[0.9375rem] leading-snug font-semibold text-ink">Got a prescription?</span>
-        <span className="mt-0.5 block text-[0.8125rem] leading-snug text-ink-2">
-          {hasWa ? "Send a photo — we'll share price & next slot" : "Share it — we'll find what you need"}
-        </span>
-      </span>
-      <ChevronRight aria-hidden className="size-4.5 shrink-0 text-primary" strokeWidth={2.25} />
-    </>
-  );
-}
+const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
 
 /**
- * Mobile-first, app-native Hero inspired by Immidit & Tez Health:
- * 1. Interactive service search bar
- * 2. Full-bleed rounded photo Hero Card with live area pill, crisp headline, prominent Book Now CTA & upfront trust footer
- * 3. 3-column Trust Metrics Card (~30 min callback · 100% RN · ₹0 Travel)
- * 4. "Got a prescription?" quick-action row card
- * 5. Minimalist Quick Book category grid (only the 6 essential categories, including ECG) with tap-to-book bottom sheet
+ * Nivar Teal daylight Hero:
+ * - Mobile (< 768px): Warm framed nurse-at-home visual (single eager LCP image) with compact floating
+ *   clinical proof pills (Live Smart ECG & BP 118/76 + Nivar Doctor on video), crisp H1 & moat lede,
+ *   primary /book CTA, ServiceSearch, slim "Got a prescription? Upload Rx →" bar, and lightweight icon+price
+ *   Quick-Book chips (zero dark scrim banner, zero Zap icons, zero duplicate 6-photo grid).
+ * - Desktop (>= 768px): Restored editorial 2-column Nivar daylight hero (.hero-sky + .hero-orb) with
+ *   arched 4:5 portrait, morning glow, finite heartbeat ripples, floating BpCard & StatusCard, paired
+ *   with embedded ServiceSearch, /book CTA, Upload Rx shortcut, QuickBook chips, and 3-metric trust strip.
  */
 export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "services"> }) {
   const wa = whatsappHref();
-  const rxWa = whatsappHref(RX_MESSAGE);
   const minPkg = catalog.packages.length ? Math.min(...catalog.packages.map((p) => p.price)) : null;
 
   return (
-    <section
-      id="top"
-      aria-labelledby="hero-title"
-      className="nv-hero-surface relative isolate scroll-mt-24 overflow-x-clip"
-    >
-      <Container className="pt-[calc(4.75rem+env(safe-area-inset-top))] pb-7 sm:pt-24 sm:pb-10 lg:pt-24 lg:pb-12">
+    <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-x-clip">
+      <div aria-hidden className="hero-sky absolute inset-0 -z-20" />
+      <div
+        aria-hidden
+        className="hero-orb motion-loop -top-40 -left-32 -z-10 hidden size-[520px] bg-[radial-gradient(closest-side,rgb(142_211_224/0.45),transparent)] lg:block"
+      />
+
+      <Container className="nv-hero-pad pt-[calc(4.75rem+env(safe-area-inset-top))] pb-8 sm:pt-28 sm:pb-14 md:pt-30 md:pb-16 lg:pt-32 lg:pb-20">
         <QuickBookProvider catalog={catalog}>
-          <div className="flex flex-col gap-3.5 sm:gap-4">
-            {/* 1. App-style service search pill */}
-            <ServiceSearch />
-
-            {/* 2. Immidit-inspired Hero Banner Card */}
-            <div className="nv-hero-banner relative isolate overflow-hidden rounded-[1.5rem] bg-pond text-white shadow-[0_20px_44px_-24px_rgb(1_43_54/0.55)] [--ring:var(--mint-glow)] sm:rounded-[1.75rem]">
-              {/* Real home-care photo as atmospheric card background (LCP eager) */}
-              <div aria-hidden className="absolute inset-0 -z-20">
-                <Image
-                  src="/img/nurse-bp-home-3x2.jpg"
-                  alt=""
-                  fill
-                  loading="eager"
-                  fetchPriority="high"
-                  sizes="(min-width: 1024px) 1200px, calc(100vw - 32px)"
-                  className="object-cover object-[76%_24%] sm:object-[72%_28%]"
-                />
+          <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-8 gap-y-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] md:gap-y-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-12">
+            {/* Left / Copy & Action Column */}
+            <div className="@container flex flex-col">
+              {/* Desktop area & hours pill (mobile header already carries the crisp HSR Layout badge) */}
+              <div className="hero-in hidden items-center gap-3 md:inline-flex" style={delay(0)}>
+                <p className="inline-flex max-w-full items-center gap-2 rounded-full border border-white bg-white/85 py-1.5 pr-4 pl-2 text-note font-medium text-ink-2 shadow-[0_6px_18px_-12px_rgb(1_43_54/0.35)]">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-aqua text-primary">
+                    <MapPin aria-hidden className="size-3.5" strokeWidth={2.25} />
+                  </span>
+                  <span>
+                    {SITE.area} · {SITE.hours.range}
+                  </span>
+                </p>
+                <HeroEcgAccent className="hidden h-4 w-20 text-teal/55 xl:block" />
               </div>
-              {/* Rich directional pine-teal gradient scrim: razor-sharp white copy on left, warm human scene visible on right */}
-              <div aria-hidden className="nv-hero-scrim absolute inset-0 -z-10" />
 
-              <div className="relative flex min-h-[268px] flex-col justify-between px-5 pt-5 pb-5 sm:min-h-[268px] sm:max-w-[36rem] sm:px-8 sm:py-6 lg:min-h-[282px] lg:max-w-[39rem] lg:px-10 lg:py-7">
-                <div>
-                  {/* Live area & hours pill (Immidit green badge reference, harmonized with Nivar Teal) */}
-                  <p className="inline-flex items-center gap-2 rounded-full bg-signal-ink/92 px-3 py-1 text-[0.75rem] leading-tight font-semibold text-white ring-1 ring-white/15 sm:text-[0.8125rem]">
-                    <span aria-hidden className="size-1.5 rounded-full bg-trace" />
-                    <span>HSR Layout · {SITE.hours.range}</span>
-                  </p>
+              {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
+              <h1 id="hero-title" tabIndex={-1} className="nv-hero-title text-ink focus:outline-none md:mt-5">
+                <span className="block">A registered nurse,</span>{" "}
+                <span className="block">at your door.</span>
+              </h1>
 
-                  {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
-                  <h1
-                    id="hero-title"
-                    tabIndex={-1}
-                    className="nv-hero-title mt-3.5 text-white focus:outline-none sm:mt-3.5"
-                  >
-                    <span className="block">A registered nurse</span>
-                    <span className="block">at your door.</span>
-                  </h1>
-                </div>
+              <p className="nv-hero-lede mt-2.5 max-w-[48ch] text-[0.9375rem] leading-[1.55] text-pretty text-ink-2 md:mt-4 md:text-lede">
+                Full-time KSNC nurses with live Smart ECG, digital stethoscope and a Nivar doctor on video.{" "}
+                <span className="font-semibold text-ink">
+                  {minPkg !== null ? `Check-ups from ${inr(minPkg)} · ₹0 travel.` : "Upfront pricing · ₹0 travel."}
+                </span>
+              </p>
 
-                {/* Full-width prominent CTA on phones, generous pill on desktop */}
-                <div className="mt-5 sm:mt-5 lg:mt-6" data-nv-hero-cta>
+              {/* Primary CTA row (shared chrome-signals observer target) */}
+              <div
+                data-nv-hero-cta
+                className="nv-hero-actions mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center md:mt-6"
+              >
+                <Link
+                  href="/book"
+                  className={buttonClass(
+                    "accent",
+                    "nv-hero-cta-btn h-13 w-full px-7 text-[1.0625rem] active:scale-[0.98] sm:w-auto",
+                    "lg",
+                  )}
+                >
+                  <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
+                  Book a home visit
+                </Link>
+
+                {/* Desktop Upload Rx pill */}
+                <Link
+                  href="/book?mode=rx"
+                  className={buttonClass(
+                    "secondary",
+                    "nv-hero-rx hidden h-13 px-5 text-[0.9375rem] active:scale-[0.98] md:inline-flex",
+                    "lg",
+                  )}
+                >
+                  <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
+                  Upload prescription
+                  <ChevronRight aria-hidden className="size-4 text-primary" strokeWidth={2.25} />
+                </Link>
+
+                {/* Optional WhatsApp 1-tap shortcut or quiet callback anchor */}
+                <div className="flex items-center gap-3 max-md:justify-between md:basis-full md:pt-0.5">
                   {wa ? (
-                    <WhatsAppLink
-                      href={wa}
-                      className="nv-hero-cta-btn inline-flex h-[3.25rem] w-full items-center justify-center gap-2 rounded-2xl bg-whatsapp px-6 text-[1.0625rem] font-semibold text-whatsapp-ink shadow-[0_12px_28px_-10px_rgb(7_59_40/0.6)] transition-[background-color,scale] duration-180 hover:bg-whatsapp-hover active:scale-[0.98] motion-reduce:active:scale-100 focus-ring sm:h-13 sm:w-auto sm:min-w-[14.5rem]"
-                    >
-                      <WhatsAppIcon className="size-5!" />
-                      Book on WhatsApp
+                    <WhatsAppLink href={wa} className="nv-hero-link text-[0.875rem]!">
+                      <WhatsAppIcon className="size-4 text-whatsapp-ink" />
+                      Prefer WhatsApp?
                     </WhatsAppLink>
                   ) : (
-                    <a
-                      href={CALLBACK_HREF}
-                      className="nv-hero-cta-btn inline-flex h-[3.25rem] w-full items-center justify-center gap-2 rounded-2xl bg-marigold px-6 text-[1.0625rem] font-semibold text-ink shadow-[0_12px_28px_-10px_rgb(176_104_10/0.65)] transition-[background-color,scale] duration-180 hover:bg-marigold-hover active:scale-[0.98] motion-reduce:active:scale-100 focus-ring sm:h-13 sm:w-auto sm:min-w-[14.5rem]"
-                    >
-                      <Zap aria-hidden className="size-4.5 fill-current" />
-                      Book Now
+                    <a href={CALLBACK_HREF} className="nv-hero-link text-[0.875rem]!">
+                      Unsure what to book? Request a callback
                     </a>
                   )}
                 </div>
-
-                {/* Transparent pricing & clinical reassurance footer */}
-                <div className="mt-4 space-y-0.5 text-[0.8125rem] leading-snug sm:mt-4 sm:text-[0.875rem]">
-                  <p className="font-medium text-white/96">
-                    {minPkg !== null ? `From ${inr(minPkg)} · No hidden fees` : "Price told upfront · No hidden fees"}
-                  </p>
-                  <p className="text-white/90">Registered nurses · Doctor on video · Sealed kits</p>
-                </div>
               </div>
-            </div>
 
-            {/* 3. Trust Metrics + Got a prescription? strip */}
-            <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-12 lg:gap-4">
-              {/* 3-Column Trust Metrics Card (Immidit reference, 100% real Nivar facts) */}
+              {/* Embedded compact ServiceSearch */}
+              <ServiceSearch className="mt-3 max-w-[31rem] md:mt-5" />
+
+              {/* Mobile slim "Got a prescription?" bar */}
+              <Link
+                href="/book?mode=rx"
+                className="nv-hero-rx mt-3 flex min-h-12 items-center gap-3 rounded-2xl border border-border/90 bg-white/95 px-3.5 py-2.5 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.14)] transition-[border-color,background-color,scale] duration-180 hover:border-primary/35 active:scale-[0.985] motion-reduce:active:scale-100 focus-ring md:hidden"
+              >
+                <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary">
+                  <FileText className="size-4.5" strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1 text-[0.875rem] leading-snug">
+                  <span className="font-semibold text-ink">Got a prescription?</span>{" "}
+                  <span className="text-ink-2">Upload Rx</span>
+                </span>
+                <ChevronRight aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
+              </Link>
+
+              {/* Lightweight icon + price Quick-Book chips (zero duplicate photo cards) */}
+              <QuickBookChips className="mt-3 md:mt-4" />
+
+              {/* Desktop single 3-metric clinical trust strip */}
               <ul
                 role="list"
-                aria-label="Nivar service guarantees"
-                className="grid h-full grid-cols-3 items-center divide-x divide-border rounded-2xl border border-border/90 bg-white py-3 text-center shadow-[0_2px_10px_-6px_rgb(1_43_54/0.12)] sm:py-3.5 lg:col-span-7"
+                aria-label="Nivar clinical guarantees"
+                className="hero-in mt-6 hidden flex-wrap items-center gap-x-5 gap-y-2 border-t border-ink/10 pt-5 text-note font-medium text-ink-2 md:flex"
+                style={delay(260)}
               >
-                <li className="flex flex-col items-center px-1.5 sm:px-2">
-                  <Clock aria-hidden className="size-4 text-teal" strokeWidth={2.1} />
-                  <span className="mt-1 text-[0.9375rem] leading-tight font-semibold whitespace-nowrap text-ink tabular-nums sm:mt-1.5 sm:text-base">
-                    ~{SITE.callbackWithinMinutes} min
-                  </span>
-                  <span className="mt-0.5 text-[0.6875rem] leading-tight whitespace-nowrap text-ink-3 min-[360px]:text-[0.75rem] sm:text-[0.8125rem]">
-                    Callback time
-                  </span>
+                <li className="flex items-center gap-2">
+                  <BadgeCheck aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  Full-time KSNC RNs
                 </li>
-                <li className="flex flex-col items-center px-1.5 sm:px-2">
-                  <BadgeCheck aria-hidden className="size-4 text-teal" strokeWidth={2.1} />
-                  <span className="mt-1 text-[0.9375rem] leading-tight font-semibold whitespace-nowrap text-ink sm:mt-1.5 sm:text-base">
-                    100% RN
-                  </span>
-                  <span className="mt-0.5 text-[0.6875rem] leading-tight whitespace-nowrap text-ink-3 min-[360px]:text-[0.75rem] sm:text-[0.8125rem]">
-                    Verified nurses
-                  </span>
+                <li className="flex items-center gap-2">
+                  <Activity aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  Live Smart ECG &amp; Doctor Video
                 </li>
-                <li className="flex flex-col items-center px-1.5 sm:px-2">
-                  <ShieldCheck aria-hidden className="size-4 text-teal" strokeWidth={2.1} />
-                  <span className="mt-1 text-[0.9375rem] leading-tight font-semibold whitespace-nowrap text-ink tabular-nums sm:mt-1.5 sm:text-base">
-                    ₹0 Extra
-                  </span>
-                  <span className="mt-0.5 text-[0.6875rem] leading-tight whitespace-nowrap text-ink-3 min-[360px]:text-[0.75rem] sm:text-[0.8125rem]">
-                    No travel fee
-                  </span>
+                <li className="flex items-center gap-2">
+                  <ShieldCheck aria-hidden className="size-4 text-primary" strokeWidth={2.1} />
+                  ₹0 Travel Fee
                 </li>
               </ul>
-
-              {/* "Got a prescription?" Quick Action Card (Immidit reference) */}
-              {rxWa ? (
-                <WhatsAppLink
-                  href={rxWa}
-                  className="nv-hero-rx flex h-full items-center gap-3.5 rounded-2xl border border-border/90 bg-white px-4 py-3 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.12)] transition-[border-color,scale,background-color] duration-180 hover:border-border-strong active:scale-[0.985] active:bg-mist motion-reduce:active:scale-100 focus-ring lg:col-span-5"
-                >
-                  <RxBody hasWa />
-                </WhatsAppLink>
-              ) : (
-                <a
-                  href={CALLBACK_HREF}
-                  {...RX_NEED}
-                  className="nv-hero-rx flex h-full items-center gap-3.5 rounded-2xl border border-border/90 bg-white px-4 py-3 shadow-[0_2px_10px_-6px_rgb(1_43_54/0.12)] transition-[border-color,scale,background-color] duration-180 hover:border-border-strong active:scale-[0.985] active:bg-mist motion-reduce:active:scale-100 focus-ring lg:col-span-5"
-                >
-                  <RxBody hasWa={false} />
-                </a>
-              )}
             </div>
 
-            {/* 4. Minimalist Essential Categories — Tez Health & Immidit Quick Book */}
-            <QuickBookGrid />
+            {/* Right / Visual Column (first on mobile) */}
+            <HeroPhoto />
           </div>
         </QuickBookProvider>
       </Container>
     </section>
+  );
+}
+
+/** Subtle one-shot Nivar ECG hairline accent (pauses cleanly under reduced motion & data-motion="paused"). */
+function HeroEcgAccent({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 120 24" fill="none" className={className}>
+      <path
+        d="M1 13h30l6-5 6 5h12l4-10 6 19 5-9h49"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="nv-ecg-hairline"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Single eager LCP nurse-at-home visual:
+ * - Mobile (< 768px): Warm 16:10 daylight frame with compact floating Live Smart ECG & BP (118/76)
+ *   and Nivar Doctor on video proof pills tucked cleanly at the bottom corners.
+ * - Desktop (>= 768px): Restored 4:5 arched portrait inside morning sun glow & 3 finite heartbeat
+ *   ripples, with floating BpCard and StatusCard.
+ */
+function HeroPhoto() {
+  return (
+    <figure className="@container relative mx-auto w-full max-md:order-first md:max-w-[430px] lg:max-w-[480px]">
+      <div className="relative">
+        {/* Morning light behind the portrait */}
+        <div
+          aria-hidden
+          className="absolute -top-10 -right-8 -z-10 size-44 rounded-full bg-[radial-gradient(closest-side,rgb(255_236_204/0.85),rgb(142_211_224/0.35)_55%,transparent)] md:-top-16 md:-right-14 md:size-64 lg:-top-20 lg:-right-20 lg:size-80"
+        />
+        {/* Desktop finite heartbeat ripples behind arch */}
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 hidden items-center justify-center md:flex">
+          {RIPPLES.map(({ start, rest }) => (
+            <span
+              key={start}
+              className="nv-hero-ripple motion-loop absolute aspect-square w-[118%] rounded-full border border-primary/25 bg-primary/[0.03]"
+              style={{ "--d": start, "--rest": rest } as CSSProperties}
+            />
+          ))}
+        </div>
+
+        <div className="nv-hero-photo hero-settle relative aspect-[16/10] max-h-[34svh] w-full overflow-hidden rounded-[1.5rem] bg-aqua shadow-[0_20px_42px_-26px_rgb(1_43_54/0.48)] ring-4 ring-white md:aspect-[4/5] md:max-h-none md:rounded-t-[50cqw] md:rounded-b-[2.5rem] md:shadow-[0_48px_90px_-40px_rgb(1_43_54/0.5)] md:ring-[10px]">
+          <ArtPicture
+            alt="A Nivar nurse in teal scrubs kneels beside an older woman on her sofa and fits a blood pressure cuff on her arm"
+            sources={HERO_PHONE}
+            fallback={{ src: "/img/nurse-bp-home.jpg", sizes: "(min-width: 1024px) 480px, 430px" }}
+            eager
+            imgClassName="object-cover object-[50%_36%] md:object-[50%_30%]"
+          />
+          <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-pond/40 via-pond/10 to-transparent" />
+
+          {/* Mobile compact floating clinical proof pills (Smart ECG & BP + Nivar Doctor on video) */}
+          <div aria-hidden className="absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-between gap-2 md:hidden">
+            <div className="hero-pop rounded-xl bg-white/95 px-2.5 py-1.5 text-ink shadow-[0_10px_24px_-12px_rgb(1_43_54/0.55)]" style={delay(220)}>
+              <span className="flex items-center gap-1 text-[0.75rem] leading-tight font-semibold whitespace-nowrap tabular-nums">
+                <Activity className="size-3.5 shrink-0 text-primary" strokeWidth={2.25} />
+                ECG &amp; BP 118/76
+              </span>
+              <span className="mt-0.5 flex items-center gap-1 text-[0.6875rem] leading-tight font-semibold text-signal-ink">
+                <span className="size-1.5 rounded-full bg-signal" />
+                Live · Normal
+              </span>
+            </div>
+
+            <div
+              className="hero-pop flex items-center gap-1.5 rounded-xl bg-pond/92 px-2.5 py-1.5 text-white shadow-[0_10px_24px_-12px_rgb(1_43_54/0.6)] ring-1 ring-white/15"
+              style={delay(340)}
+            >
+              <span className="live-dot text-trace" />
+              <span className="leading-tight">
+                <span className="block text-[0.75rem] font-semibold whitespace-nowrap">Nivar doctor</span>
+                <span className="block text-[0.6875rem] whitespace-nowrap text-on-pine-2">On video</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop floating BpCard & StatusCard */}
+        <FloatCard
+          position="top-[54%] -right-[8%] hidden w-[244px] lg:block lg:-right-[2%] xl:-right-[10%]"
+          className="px-4 py-3"
+          enter={450}
+          float="7.5s"
+          floatDelay="-3s"
+        >
+          <BpCard />
+        </FloatCard>
+        <FloatCard
+          position="bottom-[5%] -left-4 hidden md:block lg:-left-10"
+          enter={650}
+          float="9s"
+          floatDelay="-5s"
+        >
+          <StatusCard icon={Video} title="Your Nivar doctor" sub="On video when you need one" online />
+        </FloatCard>
+      </div>
+
+      <figcaption className="mt-2 text-right text-caption text-ink-3 md:mt-5 md:text-center md:text-note md:text-ink-2">
+        <span className="md:hidden">Photo and sample readings are illustrative.</span>
+        <span className="hidden lg:inline">Photo and readings are illustrative.</span>
+        <span className="hidden md:inline lg:hidden">Photo is illustrative.</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/* Mobile (< 768px) gets the 3:2 landscape crop so LCP carries only what shows. */
+const HERO_PHONE = [{ media: "(width < 48rem)", src: "/img/nurse-bp-home-3x2.jpg", sizes: "calc(100vw - 40px)" }] as const;
+
+/* Three rings, a third of a cycle apart. At rest (after six beats, or with motion off) they are three still circles. */
+const RIPPLES = [
+  { start: "0s", rest: 0.96 },
+  { start: "1.8s", rest: 1.08 },
+  { start: "3.6s", rest: 1.2 },
+];
+
+const CARD = "rounded-2xl bg-white/95 shadow-[0_20px_40px_-24px_rgb(1_43_54/0.45)] ring-1 ring-ink/5";
+
+function FloatCard({
+  position,
+  className,
+  enter,
+  float,
+  floatDelay,
+  children,
+}: {
+  position: string;
+  className?: string;
+  enter: number;
+  float: string;
+  floatDelay: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div aria-hidden className={cn("hero-pop absolute z-10", position)} style={delay(enter)}>
+      <div className={cn("nv-hero-float motion-loop", CARD, className)} style={{ "--t": float, "--fd": floatDelay } as CSSProperties}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function StatusCard({ icon: Icon, title, sub, online = false }: { icon: LucideIcon; title: string; sub: string; online?: boolean }) {
+  return (
+    <div className="flex items-center gap-3 py-3 pr-5 pl-3">
+      <span className="relative flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-white">
+        <Icon className="size-[1.125rem]" strokeWidth={2} />
+        {online && (
+          <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-white">
+            <span className="live-dot size-2! text-signal" />
+          </span>
+        )}
+      </span>
+      <span className="leading-snug">
+        <span className="block text-[0.9375rem] font-semibold whitespace-nowrap text-ink">{title}</span>
+        <span className="block text-note whitespace-nowrap text-ink-3">{sub}</span>
+      </span>
+    </div>
+  );
+}
+
+/** The reading in the photo, as the nurse's monitor would show it. Sample values. */
+function BpCard() {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2 text-note">
+        <span className="flex items-center gap-1.5 font-semibold whitespace-nowrap text-ink">
+          <Gauge className="size-4 text-rose" strokeWidth={2.25} />
+          Blood pressure
+        </span>
+        <span className="text-note whitespace-nowrap text-ink-3">Just now</span>
+      </div>
+      <div className="mt-2 flex items-baseline justify-between gap-2">
+        <span className="flex items-baseline gap-1">
+          <span className="text-xl font-semibold tracking-tight text-ink tabular-nums">118/76</span>
+          <span className="text-note font-medium text-ink-3">mmHg</span>
+        </span>
+        <span className="rounded-full bg-aqua px-2 py-0.5 text-note font-semibold text-primary">Normal</span>
+      </div>
+      <BpScale />
+    </>
+  );
+}
+
+function BpScale() {
+  return (
+    <span className="relative mt-3 block h-3.5">
+      <span className="nv-hero-bp-bands absolute inset-x-0 top-1/2 flex h-1.5 -translate-y-1/2 gap-0.5 overflow-hidden rounded-full">
+        <span className="basis-[43%] bg-signal" />
+        <span className="basis-[14%] bg-glyph-amber/45" />
+        <span className="flex-1 bg-rose/55" />
+      </span>
+      <span className="nv-hero-bp-slide absolute inset-0">
+        <span className="absolute top-0 left-[40%] size-3.5 -translate-x-1/2 rounded-full bg-white shadow-[0_2px_6px_rgb(1_43_54/0.35)] ring-2 ring-primary" />
+      </span>
+    </span>
   );
 }
