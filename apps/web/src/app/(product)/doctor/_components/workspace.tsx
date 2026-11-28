@@ -36,6 +36,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -155,7 +156,7 @@ function QueueSwitcher({ currentId }: { currentId: string }) {
         <DropdownMenuSeparator />
 
         {q.lane0Stat.length > 0 && (
-          <>
+          <DropdownMenuGroup>
             <DropdownMenuLabel className="text-[#9B1C1C]">Lane 0 · STAT ({q.lane0Stat.length})</DropdownMenuLabel>
             {q.lane0Stat.map((b) => (
               <DropdownMenuItem
@@ -167,11 +168,11 @@ function QueueSwitcher({ currentId }: { currentId: string }) {
                 <SeverityBadge tier="stat" label={`N2 ${b.news2Score ?? 0}`} size="xs" />
               </DropdownMenuItem>
             ))}
-          </>
+          </DropdownMenuGroup>
         )}
 
         {q.lane1LiveWaiting.length > 0 && (
-          <>
+          <DropdownMenuGroup>
             <DropdownMenuLabel>Lane 1 · Live Waiting ({q.lane1LiveWaiting.length})</DropdownMenuLabel>
             {q.lane1LiveWaiting.map((b) => (
               <DropdownMenuItem
@@ -183,11 +184,11 @@ function QueueSwitcher({ currentId }: { currentId: string }) {
                 <span className="font-mono text-[11px] text-muted-foreground">{b.code}</span>
               </DropdownMenuItem>
             ))}
-          </>
+          </DropdownMenuGroup>
         )}
 
         {q.lane2PreWarm.length > 0 && (
-          <>
+          <DropdownMenuGroup>
             <DropdownMenuLabel>Lane 2 · RN Pre-Warm ({q.lane2PreWarm.length})</DropdownMenuLabel>
             {q.lane2PreWarm.slice(0, 5).map((b) => (
               <DropdownMenuItem
@@ -199,11 +200,11 @@ function QueueSwitcher({ currentId }: { currentId: string }) {
                 <span className="text-[11px] text-muted-foreground">{b.status.replace("_", " ")}</span>
               </DropdownMenuItem>
             ))}
-          </>
+          </DropdownMenuGroup>
         )}
 
         {q.lane3AsyncSignoff.length > 0 && (
-          <>
+          <DropdownMenuGroup>
             <DropdownMenuLabel>Lane 3 · Async Reports ({q.lane3AsyncSignoff.length})</DropdownMenuLabel>
             {q.lane3AsyncSignoff.slice(0, 5).map((b) => (
               <DropdownMenuItem
@@ -215,7 +216,7 @@ function QueueSwitcher({ currentId }: { currentId: string }) {
                 <span className="font-mono text-[11px] text-muted-foreground">{b.code}</span>
               </DropdownMenuItem>
             ))}
-          </>
+          </DropdownMenuGroup>
         )}
 
         {totalActive === 0 && (

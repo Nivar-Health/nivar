@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -173,29 +174,31 @@ export function DutyStatusControl({
         <ChevronDown className="size-3.5 opacity-75" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel>Shift availability</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {options.map((opt) => {
-          const Icon = opt.icon;
-          const active = opt.value === currentValue;
-          return (
-            <DropdownMenuItem
-              key={opt.value}
-              onClick={() => void updateDuty(opt.value)}
-              className="items-start gap-2.5 py-2"
-            >
-              <span className={cn("mt-1 size-2 shrink-0 rounded-full", opt.dotClass)} aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                  <Icon className="size-3.5 text-muted-foreground" aria-hidden />
-                  {opt.label}
-                </p>
-                <p className="text-[11px] leading-snug text-muted-foreground">{opt.description}</p>
-              </div>
-              {active && <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />}
-            </DropdownMenuItem>
-          );
-        })}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Shift availability</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {options.map((opt) => {
+            const Icon = opt.icon;
+            const active = opt.value === currentValue;
+            return (
+              <DropdownMenuItem
+                key={opt.value}
+                onClick={() => void updateDuty(opt.value)}
+                className="items-start gap-2.5 py-2"
+              >
+                <span className={cn("mt-1 size-2 shrink-0 rounded-full", opt.dotClass)} aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                    <Icon className="size-3.5 text-muted-foreground" aria-hidden />
+                    {opt.label}
+                  </p>
+                  <p className="text-[11px] leading-snug text-muted-foreground">{opt.description}</p>
+                </div>
+                {active && <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
