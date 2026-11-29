@@ -27,6 +27,8 @@ import { DutyStatusControl } from "@/components/doctor/duty-status-control";
 import { usePatientHistory, type PatientHistoryResponse } from "@/components/doctor/longitudinal-history";
 import { RedFlagBanner } from "@/components/doctor/red-flag-banner";
 import { News2Badge, SeverityBadge } from "@/components/doctor/severity-badge";
+import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { StatusBadge } from "@/components/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -302,7 +304,7 @@ function ClinicalSafetyTopBar({
           <div className="flex flex-1 items-center gap-3">{loading && <Skeleton className="h-7 w-48" />}</div>
         )}
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {booking && <ConsultClock booking={booking} />}
           <DutyStatusControl role="doctor" compact className="hidden sm:inline-flex" />
           <Button
@@ -317,6 +319,16 @@ function ClinicalSafetyTopBar({
             <Keyboard className="size-3.5" />
             <kbd className="font-mono text-[10px] text-muted-foreground">?</kbd>
           </Button>
+          <FeedbackTrigger
+            variant="compact"
+            source="doctor_portal"
+            authenticated
+            bookingId={booking?.id ?? null}
+            label="Feedback"
+            iconOnlyOnMobile
+            className="hidden h-8 xl:inline-flex"
+          />
+          <NotificationBell align="end" className="size-8" />
           <UserMenu />
         </div>
       </div>

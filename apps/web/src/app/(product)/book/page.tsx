@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { UnifiedBookFlow } from "./_components/unified-book-flow";
 
 export const metadata: Metadata = {
-  title: "Book a Home Nurse Visit | Nivar Health",
+  title: "Book a Home Nurse Visit",
   description:
     "Book a registered nurse home check-up, Smart ECG, or upload your prescription in HSR Layout, Bengaluru. Pay at visit or online, ₹0 travel fee.",
   robots: { index: true, follow: true },

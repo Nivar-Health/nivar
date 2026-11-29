@@ -98,14 +98,17 @@ const AADHAAR_RE = /\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g;
 const INDIAN_PHONE_RE = /(?:\+91[\s-]?|\b91[\s-])?[6-9]\d{4}[\s-]?\d{5}\b/g;
 const SHARE_TOKEN_URL_RE = /(\/reports\/shared\/)[^/?#\s]+/gi;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const BOOKING_CODE_RE = /\bNV-\d{3,8}\b/gi;
 
-/** Scrub sensitive tokens, phones, emails, ABHA, and Aadhaar numbers from arbitrary free text. */
+/** Scrub sensitive tokens, UUIDs, booking codes, phones, emails, ABHA, and Aadhaar numbers from free text. */
 export function scrubPhiString(input: string): string {
   if (!input) return "";
   return input
     .replace(JWT_RE, "[REDACTED_JWT]")
     .replace(BEARER_RE, "Bearer [REDACTED_TOKEN]")
     .replace(SHARE_TOKEN_URL_RE, "$1:token")
+    .replace(UUID_RE, "[REDACTED_UUID]")
+    .replace(BOOKING_CODE_RE, "[REDACTED_CODE]")
     .replace(EMAIL_RE, "[REDACTED_EMAIL]")
     .replace(ABHA_RE, "[REDACTED_ABHA]")
     .replace(AADHAAR_RE, "[REDACTED_AADHAAR]")
