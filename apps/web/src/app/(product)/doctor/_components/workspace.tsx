@@ -26,7 +26,7 @@ import { CueBar } from "@/components/doctor/cue-bar";
 import { DutyStatusControl } from "@/components/doctor/duty-status-control";
 import { usePatientHistory, type PatientHistoryResponse } from "@/components/doctor/longitudinal-history";
 import { RedFlagBanner } from "@/components/doctor/red-flag-banner";
-import { News2Badge, SeverityBadge } from "@/components/doctor/severity-badge";
+import { News2Badge, SeverityBadge, news2Tier } from "@/components/doctor/severity-badge";
 import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { StatusBadge } from "@/components/status-badge";
@@ -119,7 +119,7 @@ function LiveIndicator({ live }: { live: boolean }) {
   }
   if (!live) return null;
   return (
-    <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-[#147A74]/40 bg-[#E6F4F3] px-2 text-[11px] font-semibold text-[#0F5C58]">
+    <span className="hidden h-6 shrink-0 items-center gap-1.5 rounded-full border border-[#147A74]/40 bg-[#E6F4F3] px-2 text-[11px] font-semibold text-[#0F5C58] sm:inline-flex">
       <span className="live-dot size-1.5 text-signal" /> Live
     </span>
   );
@@ -252,16 +252,16 @@ function ClinicalSafetyTopBar({
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md">
-      <div className="flex h-14 items-center gap-2.5 px-3 lg:px-4">
+      <div className="flex h-14 items-center gap-2 px-2.5 sm:gap-2.5 sm:px-3 lg:px-4">
         <QueueSwitcher currentId={booking?.id ?? ""} />
-        <span className="h-6 w-px shrink-0 bg-border" aria-hidden />
+        <span className="hidden h-6 w-px shrink-0 bg-border sm:block" aria-hidden />
 
         {booking ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <div className="min-w-0 shrink-0">
-              <p className="truncate text-sm leading-tight font-bold text-foreground">
-                {booking.patient.name}{" "}
-                <span className="font-normal text-muted-foreground">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:gap-2.5 [&::-webkit-scrollbar]:hidden">
+            <div className="min-w-0 flex-1 sm:flex-initial">
+              <p className="flex min-w-0 items-baseline gap-1 text-sm leading-tight font-bold text-foreground">
+                <span className="min-w-0 truncate">{booking.patient.name}</span>
+                <span className="shrink-0 font-normal text-muted-foreground">
                   {booking.patient.age}
                   {GENDER_SHORT[booking.patient.gender]}
                 </span>
@@ -272,12 +272,14 @@ function ClinicalSafetyTopBar({
             {/* Pinned Allergy Chip */}
             {allergies.length > 0 ? (
               <span
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border-2 border-[#DC2626] bg-[#FDE8E8] px-2.5 text-[11px] font-bold text-[#9B1C1C]"
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border-2 border-[#DC2626] bg-[#FDE8E8] px-1.5 text-[10px] font-bold text-[#9B1C1C] sm:px-2.5 sm:text-[11px]"
                 title={allergies.map((a) => a.substance).join(", ")}
               >
-                <AlertOctagon className="size-3.5 shrink-0" aria-hidden />
-                Allergy: {allergies.map((a) => a.substance).slice(0, 2).join(", ")}
-                {allergies.length > 2 ? ` +${allergies.length - 2}` : ""}
+                <AlertOctagon className="size-3 shrink-0 sm:size-3.5" aria-hidden />
+                <span className="max-w-[84px] truncate sm:max-w-none">
+                  Allergy: {allergies.map((a) => a.substance).slice(0, 2).join(", ")}
+                  {allergies.length > 2 ? ` +${allergies.length - 2}` : ""}
+                </span>
               </span>
             ) : (
               <span className="hidden h-6 shrink-0 items-center gap-1 rounded-full border border-[#16A34A]/30 bg-[#ECFDF5] px-2 text-[10px] font-semibold text-[#166534] lg:inline-flex">
@@ -288,12 +290,25 @@ function ClinicalSafetyTopBar({
 
             {/* Live NEWS2 Severity Badge */}
             {liveEval && (
-              <News2Badge
-                score={booking.news2Score ?? liveEval.news2Score}
-                severity={booking.highestAlertSeverity ?? liveEval.highestSeverity}
-                hasSingleParameter3={liveEval.hasSingleParameter3}
-                size="xs"
-              />
+              <>
+                <SeverityBadge
+                  tier={news2Tier(
+                    booking.news2Score ?? liveEval.news2Score,
+                    booking.highestAlertSeverity ?? liveEval.highestSeverity,
+                    liveEval.hasSingleParameter3,
+                  )}
+                  label={`NEWS2 ${booking.news2Score ?? liveEval.news2Score}`}
+                  size="xs"
+                  className="shrink-0 gap-1 px-1.5 sm:hidden"
+                />
+                <News2Badge
+                  score={booking.news2Score ?? liveEval.news2Score}
+                  severity={booking.highestAlertSeverity ?? liveEval.highestSeverity}
+                  hasSingleParameter3={liveEval.hasSingleParameter3}
+                  size="xs"
+                  className="hidden shrink-0 sm:inline-flex"
+                />
+              </>
             )}
 
             {/* Unhidden from md+ (#2) */}

@@ -337,6 +337,9 @@ create or replace trigger on_auth_user_updated
   after update of phone, email, phone_confirmed_at, raw_user_meta_data on auth.users
   for each row execute function public.handle_auth_user_updated();
 
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+revoke execute on function public.handle_auth_user_updated() from public, anon, authenticated;
+
 -- ---------------------------------------------------------------------------
 -- 8. Upgrade admin_dashboard_stats() with liveNow + feedback summary
 --    (100% backwards-compatible JSON contract)

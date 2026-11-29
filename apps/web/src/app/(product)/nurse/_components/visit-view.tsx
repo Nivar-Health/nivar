@@ -1685,7 +1685,7 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
           patientName={booking.patient.name}
           bookingCode={booking.code}
           counterpartName={doctor?.name}
-          className="bottom-28 md:bottom-24"
+          className="bottom-28 md:bottom-28"
         />
       )}
 
