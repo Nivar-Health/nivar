@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { MessageCircle, Phone, PhoneCall, Stethoscope, type LucideIcon } from "lucide-react";
 import { EcgLine } from "@/components/brand/ecg-line";
+import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
 import { bookingEnabled } from "@/lib/features";
 import { SITE } from "@/lib/site-facts";
 import { cn } from "@/lib/utils";
@@ -266,11 +267,29 @@ export function SiteFooter() {
               <EmergencyText text={SITE.emergency.full} tone="dark" />
             </span>
           </p>
-          <div className="flex flex-col gap-1.5 text-sm text-on-pine-3 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+          <div className="flex flex-col gap-2 text-sm text-on-pine-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
             <p className="text-pretty">
               General guidance, not a diagnosis. Illustrative photos.
             </p>
-            <div className="flex flex-wrap items-center justify-between gap-x-6 lg:shrink-0">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 lg:shrink-0">
+              <Link
+                href="/terms"
+                className="nv-foot-link -mx-2 inline-flex min-h-11 items-center rounded-xl px-2 text-sm focus-ring"
+              >
+                Terms &amp; Conditions
+              </Link>
+              <Link
+                href="/privacy"
+                className="nv-foot-link -mx-2 inline-flex min-h-11 items-center rounded-xl px-2 text-sm focus-ring"
+              >
+                Privacy Policy
+              </Link>
+              <FeedbackTrigger
+                variant="compact"
+                tone="dark"
+                source="landing_footer"
+                label="Share feedback"
+              />
               <p className="whitespace-nowrap">
                 {SITE.legalName}, {SITE.city}
               </p>

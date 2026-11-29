@@ -6,12 +6,15 @@ import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu } from "lucide-react";
 import { activeHref, useScrollPadding } from "@/components/app-shell";
 import { Logo } from "@/components/brand/logo";
+import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UserAvatar, UserMenu } from "@/components/user-menu";
 import { useAuth } from "@/lib/auth";
 import { useNotifications, useSocketConnected } from "@/lib/socket";
+import type { FeedbackSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export interface StaffNavItem {
@@ -194,6 +197,12 @@ export function StaffShell({
   };
 
   const homeHref = nav[0]?.href ?? "/";
+  const feedbackSource: FeedbackSource =
+    user?.role === "nurse"
+      ? "nurse_portal"
+      : user?.role === "doctor"
+        ? "doctor_portal"
+        : "admin_portal";
   const useBottomNav = mobileNav === "bottom" && nav.length > 1;
   // The phone header stays on screen: a control reached with Tab must not stop under it.
   const headerRef = useScrollPadding("top");
@@ -207,14 +216,24 @@ export function StaffShell({
           <Link href={homeHref} className="rounded-md outline-none focus-ring">
             <Logo size="sm" />
           </Link>
-          <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {roleLabel}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {roleLabel}
+            </span>
+            <NotificationBell side="right" align="start" sideOffset={12} />
+          </div>
         </div>
         <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pt-3">
           <NavList items={nav} active={active} />
         </nav>
-        <div className="flex flex-col gap-3 p-3">
+        <div className="flex flex-col gap-2.5 p-3">
+          <FeedbackTrigger
+            variant="compact"
+            source={feedbackSource}
+            authenticated
+            label="Share feedback"
+            className="w-full justify-start rounded-xl px-3"
+          />
           <RealtimeStatus className="px-2" />
           {user && <UserCard onSignOut={signOut} />}
         </div>
@@ -243,7 +262,14 @@ export function StaffShell({
                     <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pt-2">
                       <NavList items={nav} active={active} onNavigate={() => setMenuOpen(false)} />
                     </nav>
-                    <div className="flex flex-col gap-3 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                    <div className="flex flex-col gap-2.5 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                      <FeedbackTrigger
+                        variant="compact"
+                        source={feedbackSource}
+                        authenticated
+                        label="Share feedback"
+                        className="w-full justify-start rounded-xl px-3"
+                      />
                       <RealtimeStatus className="px-2" />
                       {user && <UserCard onSignOut={signOut} />}
                     </div>
@@ -260,7 +286,17 @@ export function StaffShell({
                 {roleLabel}
               </span>
             </div>
-            <UserMenu />
+            <div className="flex items-center gap-1.5">
+              <FeedbackTrigger
+                variant="compact"
+                source={feedbackSource}
+                authenticated
+                iconOnlyOnMobile
+                label="Feedback"
+              />
+              <NotificationBell />
+              <UserMenu />
+            </div>
           </div>
           <ConnectionBar />
         </header>

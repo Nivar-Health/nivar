@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CalendarPlus, CircleHelp, ClipboardList, House, UserRound } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { UserMenu } from "@/components/user-menu";
 import { useNotifications } from "@/lib/socket";
 import { cn } from "@/lib/utils";
@@ -137,13 +139,23 @@ export function AppShell({ children }: { children: ReactNode }) {
             })}
           </nav>
 
-          <UserMenu
-            links={[
-              { href: "/app/profile", label: "Profile", icon: <UserRound /> },
-              { href: "/app/bookings", label: "My bookings", icon: <ClipboardList /> },
-              { href: "/app/profile#help", label: "Help", icon: <CircleHelp /> },
-            ]}
-          />
+          <div className="flex items-center gap-1.5">
+            <FeedbackTrigger
+              variant="compact"
+              source="patient_app"
+              authenticated
+              iconOnlyOnMobile
+              label="Feedback"
+            />
+            <NotificationBell />
+            <UserMenu
+              links={[
+                { href: "/app/profile", label: "Profile", icon: <UserRound /> },
+                { href: "/app/bookings", label: "My bookings", icon: <ClipboardList /> },
+                { href: "/app/profile#help", label: "Help", icon: <CircleHelp /> },
+              ]}
+            />
+          </div>
         </div>
       </header>
 
