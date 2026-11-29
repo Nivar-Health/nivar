@@ -25,6 +25,14 @@ import { useBookingRoom, useSocketEvent } from "@/lib/socket";
 import type { BookingCue, CueActionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+function formatClinicianLabel(role: string, rawName?: string | null): string {
+  const clean = (rawName ?? "").replace(/^dr\.?\s*/i, "").trim();
+  const given = firstName(clean);
+  if (role === "doctor") return given ? `Dr. ${given}` : "Doctor";
+  if (role === "nurse") return given ? `RN ${given}` : "Bedside RN";
+  return given || "Ops";
+}
+
 const DOCTOR_QUICK_CUES = [
   "Reposition ECG leads",
   "Repeat BP (seated)",
@@ -222,7 +230,7 @@ export function CueBar({
 
   const quickCues = role === "doctor" ? DOCTOR_QUICK_CUES : NURSE_QUICK_CUES;
   const counterpartTag = counterpartName
-    ? `${role === "doctor" ? "RN" : "Dr."} ${firstName(counterpartName)}`
+    ? formatClinicianLabel(role === "doctor" ? "nurse" : "doctor", counterpartName)
     : role === "doctor"
       ? "Bedside RN"
       : "Doctor";
@@ -248,8 +256,8 @@ export function CueBar({
             <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#014C5E]">
               <span className="size-1.5 rounded-full bg-[#147A74]" aria-hidden />
               {peekCue.actionStatus === "done"
-                ? `✓ Completed by ${firstName(peekCue.senderName) || "RN"}`
-                : `${peekCue.senderRole === "doctor" ? "Dr." : "RN"} ${firstName(peekCue.senderName)}`}
+                ? `✓ Completed by ${counterpartName ? `RN ${firstName(counterpartName)}` : "the bedside nurse"}`
+                : formatClinicianLabel(peekCue.senderRole, peekCue.senderName)}
             </p>
             <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-foreground">
               {peekCue.cueType === "bedside_action"
@@ -380,7 +388,7 @@ export function CueBar({
                       )}
                       <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-muted-foreground">
                         <span>
-                          Dr. {firstName(c.senderName)} · {formatTime(c.createdAt)}
+                          {formatClinicianLabel(c.senderRole, c.senderName)} · {formatTime(c.createdAt)}
                         </span>
                         {isDone && c.completedAt && (
                           <span className="font-semibold text-[#166534] tabular-nums">
@@ -422,9 +430,7 @@ export function CueBar({
                   >
                     <div className="flex items-center justify-between gap-3 text-[10px] opacity-75">
                       <span className="font-semibold">
-                        {mine
-                          ? "You"
-                          : `${c.senderRole === "doctor" ? "Dr." : c.senderRole === "nurse" ? "RN" : "Ops"} ${firstName(c.senderName)}`}
+                        {mine ? "You" : formatClinicianLabel(c.senderRole, c.senderName)}
                       </span>
                       <span className="tabular-nums">{formatTime(c.createdAt)}</span>
                     </div>

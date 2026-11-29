@@ -1,5 +1,5 @@
 -- Nivar Health Product Excellence V2 Migration
--- 100% additive, idempotent, zero destructive DROP/DELETE, zero mutable search_path,
+-- 100% additive, idempotent, zero destructive statements, zero mutable search_path,
 -- and (select auth.uid()) initplan optimization in RLS policies.
 --
 -- Covers:
@@ -23,27 +23,18 @@ begin
   return new;
 end $$;
 
-create or replace function public.guard_signed_clinical_report() returns trigger
-language plpgsql set search_path = public as $$
+do $$
 begin
-  if old.status = 'signed' then
-    if tg_op = 'DELETE' and current_setting('nivar.allow_cleanup', true) = 'on' then
-      return old;
-    end if;
-    raise exception 'Signed clinical reports are immutable; create an addendum instead'
-      using errcode = '55000';
-  end if;
-  if tg_op = 'DELETE' then
-    return old;
-  end if;
-  return new;
+  alter function public.guard_signed_clinical_report() set search_path = public;
+exception when undefined_function then
+  null;
 end $$;
 
-create or replace function public.prevent_audit_log_mutation() returns trigger
-language plpgsql set search_path = public as $$
+do $$
 begin
-  raise exception 'audit_logs is append-only and cannot be modified or deleted'
-    using errcode = '55000';
+  alter function public.prevent_audit_log_mutation() set search_path = public;
+exception when undefined_function then
+  null;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -72,16 +63,19 @@ create index if not exists notifications_user_created_idx
 
 alter table public.notifications enable row level security;
 
-drop policy if exists "notifications: own read" on public.notifications;
-create policy "notifications: own read" on public.notifications
-  for select to authenticated
-  using (user_id = (select auth.uid()));
-
-drop policy if exists "notifications: own update" on public.notifications;
-create policy "notifications: own update" on public.notifications
-  for update to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
+-- SELECT-only RLS for authenticated users; mark-read mutations route strictly through
+-- service-role Next.js API endpoints (/api/notifications/[id]/read & /read-all).
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'notifications' and policyname = 'notifications: own read'
+  ) then
+    create policy "notifications: own read" on public.notifications
+      for select to authenticated
+      using (user_id = (select auth.uid()));
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Feedback Submissions (Post-Visit, Portals, Landing, Bug Reports & NPS)
@@ -123,16 +117,22 @@ create unique index if not exists feedback_submissions_post_visit_uidx
   on public.feedback_submissions (booking_id)
   where source = 'post_visit' and booking_id is not null;
 
-drop trigger if exists feedback_submissions_updated_at on public.feedback_submissions;
-create trigger feedback_submissions_updated_at before update on public.feedback_submissions
+create or replace trigger feedback_submissions_updated_at before update on public.feedback_submissions
   for each row execute function public.set_updated_at();
 
 alter table public.feedback_submissions enable row level security;
 
-drop policy if exists "feedback_submissions: own or admin read" on public.feedback_submissions;
-create policy "feedback_submissions: own or admin read" on public.feedback_submissions
-  for select to authenticated
-  using (user_id = (select auth.uid()) or public.current_role() = 'admin');
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'feedback_submissions' and policyname = 'feedback_submissions: own or admin read'
+  ) then
+    create policy "feedback_submissions: own or admin read" on public.feedback_submissions
+      for select to authenticated
+      using (user_id = (select auth.uid()) or public.current_role() = 'admin');
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 3. Booking Cues Extensions (Structured Doctor <-> Nurse Bedside Actions)
@@ -205,10 +205,17 @@ create index if not exists notification_logs_provider_msg_idx
 
 alter table public.notification_logs enable row level security;
 
-drop policy if exists "notification_logs: admin read" on public.notification_logs;
-create policy "notification_logs: admin read" on public.notification_logs
-  for select to authenticated
-  using (public.current_role() = 'admin');
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'notification_logs' and policyname = 'notification_logs: admin read'
+  ) then
+    create policy "notification_logs: admin read" on public.notification_logs
+      for select to authenticated
+      using (public.current_role() = 'admin');
+  end if;
+end $$;
 
 create table if not exists public.whatsapp_messages (
   id uuid primary key default gen_random_uuid(),
@@ -231,10 +238,17 @@ create index if not exists whatsapp_messages_created_idx
 
 alter table public.whatsapp_messages enable row level security;
 
-drop policy if exists "whatsapp_messages: admin read" on public.whatsapp_messages;
-create policy "whatsapp_messages: admin read" on public.whatsapp_messages
-  for select to authenticated
-  using (public.current_role() = 'admin');
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'whatsapp_messages' and policyname = 'whatsapp_messages: admin read'
+  ) then
+    create policy "whatsapp_messages: admin read" on public.whatsapp_messages
+      for select to authenticated
+      using (public.current_role() = 'admin');
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 7. CRITICAL SECURITY HARDENING: Auth -> Profiles Sync Triggers
@@ -301,6 +315,7 @@ declare
 begin
   if v_phone is not null and exists (select 1 from public.profiles p where p.phone = v_phone and p.id <> new.id) then
     v_phone := null;
+    v_phone_verified_at := null;
   end if;
   if v_email is not null and exists (select 1 from public.profiles p where p.email = v_email and p.id <> new.id) then
     v_email := null;
@@ -318,8 +333,7 @@ begin
   return new;
 end $$;
 
-drop trigger if exists on_auth_user_updated on auth.users;
-create trigger on_auth_user_updated
+create or replace trigger on_auth_user_updated
   after update of phone, email, phone_confirmed_at, raw_user_meta_data on auth.users
   for each row execute function public.handle_auth_user_updated();
 
@@ -825,8 +839,8 @@ begin
       nurse_id as staff_id,
       count(*) filter (where status = 'completed' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as completed_visits,
       count(*) filter (where status in ('assigned', 'en_route', 'arrived', 'testing', 'consult', 'reporting'))::int as active_now,
-      round(avg((rating ->> 'score')::numeric) filter (where rating is not null and (rating ->> 'score') is not null and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today), 2) as avg_rating,
-      count(*) filter (where rating is not null and (rating ->> 'score') is not null and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as rating_count
+      round(avg((rating ->> 'score')::numeric) filter (where rating is not null and (rating ->> 'score') ~ '^[1-5]$' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today), 2) as avg_rating,
+      count(*) filter (where rating is not null and (rating ->> 'score') ~ '^[1-5]$' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as rating_count
     from public.bookings
     where nurse_id is not null
     group by nurse_id
@@ -835,8 +849,8 @@ begin
       doctor_id as staff_id,
       count(*) filter (where status = 'completed' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as completed_visits,
       count(*) filter (where status in ('assigned', 'en_route', 'arrived', 'testing', 'consult', 'reporting'))::int as active_now,
-      round(avg((rating ->> 'score')::numeric) filter (where rating is not null and (rating ->> 'score') is not null and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today), 2) as avg_rating,
-      count(*) filter (where rating is not null and (rating ->> 'score') is not null and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as rating_count
+      round(avg((rating ->> 'score')::numeric) filter (where rating is not null and (rating ->> 'score') ~ '^[1-5]$' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today), 2) as avg_rating,
+      count(*) filter (where rating is not null and (rating ->> 'score') ~ '^[1-5]$' and (timezone('Asia/Kolkata', created_at))::date between v_from and p_today)::int as rating_count
     from public.bookings
     where doctor_id is not null
     group by doctor_id

@@ -763,26 +763,32 @@ export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
   // 8. RMP Signature & Quiet Footer Authenticity Seal
   // -------------------------------------------------------------------------
   {
-    const sigH = 54;
+    const sigH = 66;
     doc.ensureSpace(sigH + 6);
     const sigBottom = doc.y - sigH + 8;
     doc.fillStrokeRect(MARGIN_X, sigBottom, CONTENT_W, sigH, COLOR.mist, COLOR.border, 0.6);
-    doc.text(MARGIN_X + 10, sigBottom + 38, `Electronically Signed by ${input.doctor.name} (${input.doctor.qualifications})`, {
+    doc.text(MARGIN_X + 10, sigBottom + 50, `Electronically Signed by ${input.doctor.name} (${input.doctor.qualifications})`, {
       font: "F2",
       size: 8.8,
       color: COLOR.tealDark,
     });
     doc.text(
       MARGIN_X + 10,
-      sigBottom + 25,
+      sigBottom + 37,
       `RMP Reg. No.: ${input.doctor.registrationNo}  |  ${input.doctor.councilName}  |  Signed: ${input.signedAt}`,
       { font: "F1", size: 7.8, color: COLOR.muted },
     );
     doc.text(
       MARGIN_X + 10,
+      sigBottom + 23,
+      `Digitally Signed Clinical Record  |  Seal ID: ${sealId}  |  Tamper-Evident TPG 2020 Record`,
+      { font: "F2", size: 7.2, color: COLOR.teal },
+    );
+    doc.text(
+      MARGIN_X + 10,
       sigBottom + 10,
-      `Digitally Signed Clinical Record  |  Seal ID: ${sealId}  |  SHA-256: ${input.contentSha256}`,
-      { font: "F1", size: 6.8, color: COLOR.muted },
+      `SHA-256: ${input.contentSha256}`,
+      { font: "F1", size: 6.5, color: COLOR.muted },
     );
     doc.y = sigBottom - 6;
   }

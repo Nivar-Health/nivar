@@ -39,7 +39,13 @@ export async function POST(req: Request) {
   try {
     const rawBody = await req.text();
     const hookSecret = process.env.SUPABASE_SMS_HOOK_SECRET?.trim();
-    if (hookSecret && !verifyStandardWebhookSignature(req, rawBody, hookSecret)) {
+    if (!hookSecret) {
+      return json(
+        { error: { http_code: 503, message: "SUPABASE_SMS_HOOK_SECRET is not configured" } },
+        503,
+      );
+    }
+    if (!verifyStandardWebhookSignature(req, rawBody, hookSecret)) {
       throw unauthorized("Invalid webhook signature", "invalid_signature");
     }
 

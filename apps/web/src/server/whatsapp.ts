@@ -30,7 +30,9 @@ export interface SendWhatsAppTemplateInput {
 }
 
 export interface WhatsAppDispatchResult {
+  ok: boolean;
   status: "sent" | "skipped" | "failed";
+  skipped?: "opted_out" | "invalid_phone" | "duplicate" | "unconfigured";
   provider: "meta_cloud" | "console";
   waMessageId?: string | null;
   error?: string;
@@ -44,13 +46,13 @@ function normalizeWhatsAppPhone(input: string | null | undefined): string | null
   return null;
 }
 
-/** Verify Meta Cloud API `X-Hub-Signature-256` webhook header using timing-safe HMAC-SHA256. */
+/** Verify Meta Cloud API `X-Hub-Signature-256` webhook header using timing-safe HMAC-SHA256 (fail-closed). */
 export function verifyMetaWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
   appSecret: string | null | undefined,
 ): boolean {
-  if (!appSecret) return true; // Local dev without secret configured
+  if (!appSecret) return false;
   if (!signatureHeader || !signatureHeader.startsWith("sha256=")) return false;
   const provided = signatureHeader.slice("sha256=".length).trim();
   const expected = crypto.createHmac("sha256", appSecret).update(rawBody, "utf8").digest("hex");
@@ -70,7 +72,28 @@ export async function sendWhatsAppTemplate(input: SendWhatsAppTemplateInput): Pr
   const configured = Boolean(phoneNumberId && accessToken);
 
   if (!waPhone) {
-    return { status: "skipped", provider: configured ? "meta_cloud" : "console" };
+    return { ok: false, status: "skipped", skipped: "invalid_phone", provider: configured ? "meta_cloud" : "console" };
+  }
+
+  // Enforce DPDP WhatsApp communication opt-out centrally across all callers
+  if (input.recipientUserId) {
+    try {
+      const { data: prof } = await supabaseAdmin()
+        .from("profiles")
+        .select("whatsapp_opt_in")
+        .eq("id", input.recipientUserId)
+        .maybeSingle();
+      if (prof && prof.whatsapp_opt_in === false) {
+        return {
+          ok: false,
+          status: "skipped",
+          skipped: "opted_out",
+          provider: configured ? "meta_cloud" : "console",
+        };
+      }
+    } catch {
+      // If column not yet present in minimal local DB, continue best-effort
+    }
   }
 
   const contactHash = crypto.createHash("sha256").update(waPhone).digest("hex");
@@ -85,7 +108,9 @@ export async function sendWhatsAppTemplate(input: SendWhatsAppTemplateInput): Pr
         .maybeSingle();
       if (existing) {
         return {
+          ok: false,
           status: "skipped",
+          skipped: "duplicate",
           provider: configured ? "meta_cloud" : "console",
           waMessageId: (existing as { provider_message_id?: string | null }).provider_message_id ?? null,
         };
@@ -188,7 +213,9 @@ export async function sendWhatsAppTemplate(input: SendWhatsAppTemplateInput): Pr
   }
 
   return {
+    ok: status === "sent",
     status,
+    ...(status === "skipped" ? { skipped: "unconfigured" as const } : {}),
     provider: configured ? "meta_cloud" : "console",
     waMessageId,
     ...(errorMessage ? { error: errorMessage } : {}),

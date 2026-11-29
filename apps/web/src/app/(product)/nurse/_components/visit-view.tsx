@@ -1278,6 +1278,7 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
   const coolTimer = useRef<number | null>(null);
   const highlightTimer = useRef<number | null>(null);
   const status = booking.status;
+  const doctor = populated(booking.doctor);
   const booker = bookedBy(booking);
   const patientFirst = firstName(booking.patient.name);
   const family = booker ? "the family" : patientFirst;
@@ -1677,7 +1678,16 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
       </div>
 
       {/* Private RN <-> Doctor Bedside Cue Bar */}
-      {onSite && <CueBar bookingId={booking.id} role="nurse" />}
+      {onSite && (
+        <CueBar
+          bookingId={booking.id}
+          role="nurse"
+          patientName={booking.patient.name}
+          bookingCode={booking.code}
+          counterpartName={doctor?.name}
+          className="bottom-28 md:bottom-24"
+        />
+      )}
 
       {done && <DonePanel booking={booking} />}
       {status === "cancelled" && (

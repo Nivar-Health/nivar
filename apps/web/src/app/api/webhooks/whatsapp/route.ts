@@ -41,8 +41,14 @@ export async function POST(req: Request) {
   try {
     const rawBody = await req.text();
     const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
+    if (!appSecret) {
+      return json(
+        { error: { message: "WhatsApp webhook secret is not configured", code: "webhook_unconfigured" } },
+        503,
+      );
+    }
     const sig = req.headers.get("x-hub-signature-256");
-    if (appSecret && !verifyMetaWebhookSignature(rawBody, sig, appSecret)) {
+    if (!verifyMetaWebhookSignature(rawBody, sig, appSecret)) {
       throw unauthorized("Invalid Meta webhook signature", "invalid_signature");
     }
 

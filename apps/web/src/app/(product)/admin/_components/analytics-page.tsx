@@ -310,14 +310,25 @@ export function AnalyticsPage() {
   // Staff role filter
   const [staffRoleFilter, setStaffRoleFilter] = useState<"all" | "nurse" | "doctor">("all");
 
+  const tabParam = searchParams.get("tab");
+  const [seenTab, setSeenTab] = useState<string | null>(tabParam);
+
   // Feedback triage state
   const [fbStatus, setFbStatus] = useState<"all" | FeedbackStatus>("all");
   const [fbCategory, setFbCategory] = useState<string>("all");
   const [fbSource, setFbSource] = useState<string>("all");
-  const [fbLowScoreOnly, setFbLowScoreOnly] = useState<boolean>(searchParams.get("tab") === "feedback");
+  const [fbLowScoreOnly, setFbLowScoreOnly] = useState<boolean>(tabParam === "feedback");
   const [fbSearch, setFbSearch] = useState("");
   const [fbDebouncedSearch, setFbDebouncedSearch] = useState("");
   const [fbPage, setFbPage] = useState(1);
+
+  if (seenTab !== tabParam) {
+    setSeenTab(tabParam);
+    if (tabParam === "feedback") {
+      setFbLowScoreOnly(true);
+      setFbPage(1);
+    }
+  }
 
   const [fbState, setFbState] = useState<{
     query: string | null;

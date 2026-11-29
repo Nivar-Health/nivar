@@ -15,9 +15,7 @@ const patchSchema = z.object({
   gender: genderSchema.optional(),
   dob: z.union([z.iso.date(), z.iso.datetime(), z.null()]).optional(),
   addresses: z.array(addressInputSchema).max(10).optional(),
-  termsAcceptedAt: z.iso.datetime().optional(),
   termsVersion: z.string().trim().min(1).max(40).optional(),
-  privacyAcceptedAt: z.iso.datetime().optional(),
   privacyVersion: z.string().trim().min(1).max(40).optional(),
   emailClinicalReminders: z.boolean().optional(),
   marketingOptIn: z.boolean().optional(),
@@ -77,15 +75,14 @@ export const PATCH = withAuth(async (req, { user }) => {
     patch.phone = body.phone;
   }
 
-  if (body.termsAcceptedAt !== undefined) patch.terms_accepted_at = body.termsAcceptedAt;
+  // Always stamp consent acceptance timestamps server-side (never accept client-supplied timestamps)
   if (body.termsVersion !== undefined) {
     patch.terms_version = body.termsVersion;
-    if (body.termsAcceptedAt === undefined) patch.terms_accepted_at = nowIso;
+    patch.terms_accepted_at = nowIso;
   }
-  if (body.privacyAcceptedAt !== undefined) patch.privacy_accepted_at = body.privacyAcceptedAt;
   if (body.privacyVersion !== undefined) {
     patch.privacy_version = body.privacyVersion;
-    if (body.privacyAcceptedAt === undefined) patch.privacy_accepted_at = nowIso;
+    patch.privacy_accepted_at = nowIso;
   }
 
   let preferencesChanged = false;
@@ -110,11 +107,14 @@ export const PATCH = withAuth(async (req, { user }) => {
   const { data, error } = await sb.from("profiles").update(patch).eq("id", user.id).select("*").single();
   if (error) throw error;
 
-  if (preferencesChanged || body.termsVersion || body.privacyVersion) {
+  if (preferencesChanged || body.termsVersion !== undefined || body.privacyVersion !== undefined) {
     await writeAuditLog({
       actorId: user.id,
       actorRole: user.role,
-      action: body.termsVersion ? "TERMS_ACCEPTED" : "CONSENT_PREFERENCES_UPDATED",
+      action:
+        body.termsVersion !== undefined || body.privacyVersion !== undefined
+          ? "TERMS_ACCEPTED"
+          : "CONSENT_PREFERENCES_UPDATED",
       resourceType: "profile",
       resourceId: user.id,
       metadata: {

@@ -298,8 +298,10 @@ export function BedsideActionsCard({
                       {isStat ? "STAT" : urgency === "priority" ? "Priority" : "Bedside"}
                     </span>
                     <span className="text-[11px] text-muted-foreground tabular-nums">
-                      {cue.senderRole === "doctor" ? "Dr. " : ""}
-                      {cue.senderName} · {formatTime(cue.createdAt)}
+                      {cue.senderRole === "doctor"
+                        ? `Dr. ${cue.senderName.replace(/^dr\.?\s*/i, "").trim()}`
+                        : cue.senderName}{" "}
+                      · {formatTime(cue.createdAt)}
                     </span>
                   </div>
                   <p className="mt-1 text-sm leading-snug font-semibold text-foreground">{title}</p>
