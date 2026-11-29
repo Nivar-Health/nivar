@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
+  ArrowUp,
   BadgeCheck,
   Banknote,
   CalendarCheck,
   CalendarClock,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -19,6 +21,7 @@ import {
   Download,
   FileHeart,
   FilePenLine,
+  Gauge,
   House,
   LoaderCircle,
   MapPin,
@@ -73,11 +76,19 @@ import {
   type Booking,
   type BookingStatus,
   type PaymentStatus,
+  type RatingSubScores,
   type Slot,
   type SlotsResponse,
   type UserSummary,
+  type Vitals,
 } from "@/lib/types";
+import { useStatusAutoScroll } from "@/lib/use-status-auto-scroll";
 import { cn } from "@/lib/utils";
+import {
+  formatBpReadingsBreakdown,
+  formatScalarReadingsBreakdown,
+  getActiveReadingCount,
+} from "@/lib/vitals-avg";
 import { addDays } from "@/server/time";
 import { saveDraftFromVisit } from "./book-wizard";
 import { SHEET_BACKDROP, SHEET_POPUP, CheckoutDialog, chooseWithArrowKeys, useBackToClose } from "./checkout-dialog";
@@ -211,11 +222,181 @@ const BODY = "text-small leading-relaxed text-foreground-2";
 const META = "text-sm text-muted-foreground";
 const MAIN_ACTION = "h-14 w-full rounded-full text-base font-semibold sm:h-12";
 
+const PATIENT_SCROLL_TRIGGER_STATUSES: BookingStatus[] = [
+  "en_route",
+  "arrived",
+  "testing",
+  "consult",
+  "reporting",
+  "completed",
+];
+
+const PATIENT_STAGE_JUMP_LABELS: Partial<Record<BookingStatus, string>> = {
+  en_route: "Nurse is on the way — jump to live map",
+  arrived: "Your nurse has arrived — view update",
+  testing: "Tests started — jump to live readings",
+  consult: "Doctor video call is live — jump to join",
+  reporting: "Doctor is preparing your report",
+  completed: "Your medical report is ready — view now",
+};
+
+/** Formats "avg of 3: 138/88, 134/84, 132/82" -> "Avg of 3 readings (138/88 · 134/84 · 132/82)". */
+function formatReadingsPill(count: number, rawBreakdown: string): string {
+  const colonIdx = rawBreakdown.indexOf(":");
+  const valuesPart = colonIdx >= 0 ? rawBreakdown.slice(colonIdx + 1).trim() : rawBreakdown;
+  const dotted = valuesPart.split(/\s*,\s*/).join(" · ");
+  return `Avg of ${count} readings (${dotted})`;
+}
+
+/** Shows averaged BP & multi-reading provenance pills whenever 2-3 bedside readings were averaged. */
+function AveragedVitalsProvenance({ vitals }: { vitals?: Vitals | null }) {
+  if (!vitals) return null;
+
+  const bpCount = getActiveReadingCount(vitals, "bp");
+  const bpBreakdown = bpCount > 1 ? formatBpReadingsBreakdown(vitals) : null;
+
+  const scalarPills: { key: string; label: string; value: string; pill: string }[] = [];
+  const scalarDefs: {
+    key: "heartRate" | "spo2" | "sugar" | "temperatureF" | "respiratoryRate";
+    label: string;
+    unit: string;
+    decimals?: 0 | 1;
+  }[] = [
+    { key: "heartRate", label: "Heart rate", unit: " bpm" },
+    { key: "spo2", label: "SpO2", unit: "%" },
+    { key: "sugar", label: "Blood sugar", unit: " mg/dL" },
+    { key: "temperatureF", label: "Temperature", unit: " °F", decimals: 1 },
+    { key: "respiratoryRate", label: "Resp. rate", unit: " /min" },
+  ];
+
+  for (const d of scalarDefs) {
+    const count = getActiveReadingCount(vitals, d.key);
+    if (count <= 1) continue;
+    const raw = formatScalarReadingsBreakdown(vitals.readings?.[d.key], { decimals: d.decimals });
+    const avgVal = vitals[d.key];
+    if (!raw || avgVal == null) continue;
+    scalarPills.push({
+      key: d.key,
+      label: d.label,
+      value: `${d.decimals === 1 ? avgVal.toFixed(1) : Math.round(avgVal)}${d.unit}`,
+      pill: formatReadingsPill(count, raw),
+    });
+  }
+
+  if (!bpBreakdown && scalarPills.length === 0) return null;
+
+  return (
+    <Surface className="border-primary/25 bg-accent/35 p-3.5 sm:p-4">
+      <div className="flex flex-col gap-2">
+        {bpBreakdown && vitals.bpSystolic != null && vitals.bpDiastolic != null && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-small font-semibold text-foreground">
+              <Gauge className="size-4 shrink-0 text-primary" aria-hidden />
+              <span>
+                BP{" "}
+                <span className="tabular font-bold">
+                  {vitals.bpSystolic}/{vitals.bpDiastolic} mmHg
+                </span>
+              </span>
+            </span>
+            <span className="tabular inline-flex items-center rounded-full bg-card px-3 py-1 text-xs font-semibold text-primary ring-1 ring-primary/25 ring-inset">
+              {formatReadingsPill(bpCount, bpBreakdown)}
+            </span>
+          </div>
+        )}
+
+        {scalarPills.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {scalarPills.map((item) => (
+              <span
+                key={item.key}
+                className="tabular inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs font-medium text-foreground ring-1 ring-border ring-inset"
+              >
+                <span className="font-semibold">
+                  {item.label} {item.value}
+                </span>
+                <span className="text-muted-foreground">· {item.pill}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <p className="text-xs text-muted-foreground">
+          Multiple bedside readings were automatically averaged per clinical guidelines for accuracy.
+        </p>
+      </div>
+    </Surface>
+  );
+}
+
 export function BookingDetail({ id }: { id: string }) {
   const { booking, setBooking, loading, error, errorStatus, reload } = useBooking(id);
   const { catalog } = useCatalog();
   const lost = useConnectionLost();
+  const [highlightStage, setHighlightStage] = useState<BookingStatus | null>(null);
+  const [consultOffScreen, setConsultOffScreen] = useState(false);
+  const highlightTimer = useRef<number | null>(null);
   useCatchUp(reload);
+
+  useEffect(
+    () => () => {
+      if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+    },
+    [],
+  );
+
+  const resolvePatientStageTarget = useCallback((next: BookingStatus): HTMLElement | string | null => {
+    if (next === "consult") return document.querySelector<HTMLElement>("#stage-consult") ?? "#status-stage-anchor";
+    if (next === "en_route") return document.querySelector<HTMLElement>("#stage-en-route") ?? "#status-stage-anchor";
+    if (next === "testing") {
+      const vitalsEl = document.querySelector<HTMLElement>("#stage-vitals");
+      if (vitalsEl && vitalsEl.offsetHeight > 0) return vitalsEl;
+      return "#status-stage-anchor";
+    }
+    if (next === "completed") return document.querySelector<HTMLElement>("#stage-report") ?? "#status-stage-anchor";
+    if (next === "reporting") return document.querySelector<HTMLElement>("#stage-reporting") ?? "#status-stage-anchor";
+    return "#status-stage-anchor";
+  }, []);
+
+  const flashStageHighlight = useCallback((next: BookingStatus) => {
+    setHighlightStage(next);
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightStage(null), 1600);
+  }, []);
+
+  const { jumpPrompt, scrollToTarget, dismissPrompt } = useStatusAutoScroll(booking?.status, {
+    triggerStatuses: PATIENT_SCROLL_TRIGGER_STATUSES,
+    resolveTarget: resolvePatientStageTarget,
+    onBeforeScroll: flashStageHighlight,
+    block: "start",
+    guardTyping: true,
+    labels: PATIENT_STAGE_JUMP_LABELS,
+  });
+
+  // Watch #stage-consult during active video consult so seniors/families scrolled down always have a 1-tap jump pill.
+  const activeStatus = booking?.status;
+  useEffect(() => {
+    if (activeStatus !== "consult" || typeof IntersectionObserver === "undefined") return;
+    const el = document.querySelector<HTMLElement>("#stage-consult");
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setConsultOffScreen(!entry.isIntersecting);
+      },
+      { threshold: 0.15 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeStatus]);
+
+  const scrollToConsultCard = useCallback(() => {
+    const el = document.querySelector<HTMLElement>("#stage-consult");
+    if (!el) return;
+    const reduce =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, []);
 
   if (loading) return <DetailSkeleton />;
   if (!booking) {
@@ -247,9 +428,50 @@ export function BookingDetail({ id }: { id: string }) {
   const past = status === "completed" || status === "cancelled";
   const payAtVisit = isPayAtVisit(booking);
   const canReschedule = RESCHEDULABLE_STATUSES.includes(status);
+  const showConsultFloatingPill = status === "consult" && consultOffScreen && !jumpPrompt;
 
   return (
     <div className="space-y-5 pb-4">
+      {/* Floating jump pill if status changed while typing/focused OR patient scrolled away from active video consult */}
+      {jumpPrompt ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-18 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-fade-up items-center gap-2 rounded-full bg-primary py-1.5 pr-2 pl-4 text-sm font-semibold text-white shadow-lift"
+        >
+          <span className="live-dot size-2 shrink-0 text-trace" aria-hidden />
+          <button
+            type="button"
+            onClick={scrollToTarget}
+            className="inline-flex min-w-0 items-center gap-1.5 text-left text-white outline-none focus-ring"
+          >
+            <span className="truncate">{jumpPrompt.label}</span>
+            <ArrowUp className="size-4 shrink-0" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={dismissPrompt}
+            aria-label="Dismiss jump banner"
+            className="grid size-8 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white outline-none focus-ring"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        </div>
+      ) : showConsultFloatingPill ? (
+        <div className="fixed top-18 left-1/2 z-40 -translate-x-1/2 animate-fade-up">
+          <button
+            type="button"
+            onClick={scrollToConsultCard}
+            className="inline-flex h-11 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-white shadow-lift transition-colors hover:bg-primary-hover outline-none focus-ring"
+          >
+            <span className="live-dot size-2 shrink-0 text-trace" aria-hidden />
+            <Video className="size-4 shrink-0" aria-hidden />
+            <span className="truncate">Video consult is live · Jump to call</span>
+            <ArrowUp className="size-4 shrink-0" aria-hidden />
+          </button>
+        </div>
+      ) : null}
+
       <div>
         <BackLink past={past} />
         <header className="mt-2">
@@ -299,9 +521,30 @@ export function BookingDetail({ id }: { id: string }) {
         </header>
       </div>
 
-      <StatusPanel booking={booking} setBooking={setBooking} reload={reload} />
+      <div
+        id="status-stage-anchor"
+        className={cn(
+          "scroll-mt-20 rounded-2xl transition-shadow duration-300",
+          highlightStage &&
+            highlightStage !== "testing" &&
+            "ring-2 ring-primary/40 ring-offset-2 ring-offset-background",
+        )}
+      >
+        <StatusPanel booking={booking} setBooking={setBooking} reload={reload} />
+      </div>
 
-      {showVitals && <VitalsSection booking={booking} />}
+      {showVitals && (
+        <div
+          id="stage-vitals"
+          className={cn(
+            "scroll-mt-20 space-y-2.5 rounded-2xl transition-shadow duration-300",
+            highlightStage === "testing" && "ring-2 ring-primary/40 ring-offset-4 ring-offset-background",
+          )}
+        >
+          <VitalsSection booking={booking} />
+          <AveragedVitalsProvenance vitals={booking.vitals} />
+        </div>
+      )}
 
       {showTeamStrip && <TeamStrip nurse={nurse} doctor={doctor} />}
 
@@ -667,37 +910,39 @@ function EnRoutePanel({ booking, nurse }: { booking: Booking; nurse: UserSummary
   }
 
   return (
-    <Surface className="animate-fade-up overflow-hidden">
-      <div className="flex items-center gap-3 px-4 pt-4 pb-3 sm:px-5">
-        <span className="relative grid size-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground">
-          {!stale && <LiveDot />}
-          <STATUS_META.en_route.icon className="relative size-5" aria-hidden />
-        </span>
-        <div className="min-w-0 flex-1" aria-live="polite">
-          <p className="tabular text-base font-semibold">{title}</p>
-          <p className={cn("tabular", BODY)}>{line}</p>
-        </div>
-      </div>
-      <LiveMap
-        home={home}
-        nurse={live}
-        nurseName={nurse?.name}
-        height={280}
-        showEta={false}
-        touchScrollsPage
-        className="mx-0 rounded-none border-x-0"
-      />
-      {nurse && (
-        <div className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
-          <PersonAvatar name={nurse.name} tone="ink" size="sm" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-small font-semibold">{nurse.name}</p>
-            <p className={cn("truncate", META)}>{nurse.qualifications || "Registered nurse"}</p>
+    <div id="stage-en-route" className="scroll-mt-20">
+      <Surface className="animate-fade-up overflow-hidden">
+        <div className="flex items-center gap-3 px-4 pt-4 pb-3 sm:px-5">
+          <span className="relative grid size-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground">
+            {!stale && <LiveDot />}
+            <STATUS_META.en_route.icon className="relative size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1" aria-live="polite">
+            <p className="tabular text-base font-semibold">{title}</p>
+            <p className={cn("tabular", BODY)}>{line}</p>
           </div>
-          {nurse.phone && <CallButton phone={nurse.phone} name={nurse.name} primary />}
         </div>
-      )}
-    </Surface>
+        <LiveMap
+          home={home}
+          nurse={live}
+          nurseName={nurse?.name}
+          height={280}
+          showEta={false}
+          touchScrollsPage
+          className="mx-0 rounded-none border-x-0"
+        />
+        {nurse && (
+          <div className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+            <PersonAvatar name={nurse.name} tone="ink" size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-small font-semibold">{nurse.name}</p>
+              <p className={cn("truncate", META)}>{nurse.qualifications || "Registered nurse"}</p>
+            </div>
+            {nurse.phone && <CallButton phone={nurse.phone} name={nurse.name} primary />}
+          </div>
+        )}
+      </Surface>
+    </div>
   );
 }
 
@@ -740,7 +985,7 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
 
   return (
     <>
-      <div className="relative animate-fade-up overflow-hidden rounded-2xl bg-primary p-5 text-primary-foreground">
+      <div id="stage-consult" className="relative scroll-mt-20 animate-fade-up overflow-hidden rounded-2xl bg-primary p-5 text-primary-foreground">
         <EcgLine beats={4} thin className="pointer-events-none absolute inset-x-0 top-3 h-14 opacity-60" strokeClassName="stroke-white/30" glowClassName="stroke-trace" />
         <div className="relative">
           <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-white/12 px-2.5 text-sm font-medium">
@@ -824,25 +1069,27 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
 
 function ReportingPanel({ doctor }: { doctor: UserSummary | null }) {
   return (
-    <Surface className="animate-fade-up overflow-hidden">
-      <div className="flex items-start gap-3.5 p-4 sm:p-5">
-        <span className="relative grid size-11 shrink-0 place-items-center rounded-2xl border border-border bg-card text-foreground">
-          <LiveDot />
-          <FilePenLine className="relative size-5" aria-hidden />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-base font-semibold">{doctor?.name ?? "Your doctor"} is writing your report</p>
-          <p className={cn("mt-1", BODY)}>
-            Your diagnosis, prescription and advice will appear here as soon as the doctor publishes the report.
-          </p>
+    <div id="stage-reporting" className="scroll-mt-20">
+      <Surface className="animate-fade-up overflow-hidden">
+        <div className="flex items-start gap-3.5 p-4 sm:p-5">
+          <span className="relative grid size-11 shrink-0 place-items-center rounded-2xl border border-border bg-card text-foreground">
+            <LiveDot />
+            <FilePenLine className="relative size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold">{doctor?.name ?? "Your doctor"} is writing your report</p>
+            <p className={cn("mt-1", BODY)}>
+              Your diagnosis, prescription and advice will appear here as soon as the doctor publishes the report.
+            </p>
+          </div>
         </div>
-      </div>
-      <div className="space-y-2 border-t border-border px-4 py-4 sm:px-5" aria-hidden>
-        {["w-3/4", "w-full", "w-5/6", "w-2/5"].map((w, i) => (
-          <div key={w} className={cn("h-2.5 animate-pulse rounded-full bg-muted", w)} style={{ animationDelay: `${i * 150}ms` }} />
-        ))}
-      </div>
-    </Surface>
+        <div className="space-y-2 border-t border-border px-4 py-4 sm:px-5" aria-hidden>
+          {["w-3/4", "w-full", "w-5/6", "w-2/5"].map((w, i) => (
+            <div key={w} className={cn("h-2.5 animate-pulse rounded-full bg-muted", w)} style={{ animationDelay: `${i * 150}ms` }} />
+          ))}
+        </div>
+      </Surface>
+    </div>
   );
 }
 
@@ -890,7 +1137,7 @@ function CompletedPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div id="stage-report" className="scroll-mt-20 space-y-4">
       <Surface className="animate-fade-up overflow-hidden">
         <div className="relative border-b border-border px-4 pt-4 pb-4 sm:px-5">
           <div className="relative flex items-start gap-3.5">
@@ -1020,21 +1267,76 @@ function CompletedPanel({
   );
 }
 
+const SUB_RATING_FIELDS: ReadonlyArray<{ key: keyof RatingSubScores; label: string }> = [
+  { key: "nurseCare", label: "Nurse Care" },
+  { key: "doctorClarity", label: "Doctor Consult" },
+  { key: "smartDevice", label: "Smart Devices" },
+  { key: "bookingEase", label: "Booking Ease" },
+];
+
+const POSITIVE_TAGS = [
+  "Punctual nurse",
+  "Gentle bedside care",
+  "Clear doctor advice",
+  "Smooth video call",
+  "Easy booking",
+] as const;
+
+const IMPROVE_TAGS = [
+  "Arrival timing",
+  "Video / audio quality",
+  "Doctor explanation",
+  "Device setup",
+  "Booking flow",
+] as const;
+
+const NPS_SCORES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+function npsToneClass(n: number, selected: boolean): string {
+  if (!selected) return "border-border bg-card text-foreground hover:border-primary/40";
+  if (n >= 9) return "border-primary bg-primary text-white";
+  if (n >= 7) return "border-foreground bg-foreground text-background";
+  return "border-[#D97706] bg-[#D97706] text-white";
+}
+
 function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b: Booking) => void }) {
   const [score, setScore] = useState(0);
   const [hover, setHover] = useState(0);
+  const [subRatings, setSubRatings] = useState<RatingSubScores>({});
+  const [showSubRatings, setShowSubRatings] = useState(true);
+  const [npsScore, setNpsScore] = useState<number | null>(null);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [saving, setSaving] = useState(false);
   const rated = booking.rating?.score;
   const nurse = populated(booking.nurse);
 
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag].slice(0, 8)));
+  };
+
+  const setSubScore = (key: keyof RatingSubScores, val: number) => {
+    setSubRatings((prev) => ({
+      ...prev,
+      [key]: prev[key] === val ? undefined : val,
+    }));
+  };
+
   const submit = async () => {
     if (!score) return;
     setSaving(true);
     try {
+      const cleanedSubs: RatingSubScores = {};
+      for (const { key } of SUB_RATING_FIELDS) {
+        const v = subRatings[key];
+        if (typeof v === "number" && v >= 1 && v <= 5) cleanedSubs[key] = v;
+      }
       const { booking: next } = await api.post<{ booking: Booking }>(`/bookings/${booking.id}/rate`, {
         score,
         comment: comment.trim(),
+        ...(npsScore !== null ? { npsScore } : {}),
+        ...(Object.keys(cleanedSubs).length > 0 ? { subRatings: cleanedSubs } : {}),
+        ...(selectedTags.length > 0 ? { tags: selectedTags } : {}),
       });
       setBooking(next);
       toast.success("Thank you for your feedback");
@@ -1046,29 +1348,74 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
   };
 
   if (rated) {
+    const savedSubs = SUB_RATING_FIELDS.filter(({ key }) => typeof booking.rating?.subRatings?.[key] === "number");
+    const savedNps = booking.rating?.npsScore;
+    const savedTags = booking.rating?.tags ?? [];
+
     return (
-      <Surface className="flex items-center gap-3.5 p-4 sm:p-5">
-        <div className="flex gap-0.5" role="img" aria-label={`You rated ${rated} out of 5`}>
-          {[1, 2, 3, 4, 5].map((i) => (
-            <Star key={i} className={cn("size-5", i <= rated ? "fill-foreground text-foreground" : "text-border")} aria-hidden />
-          ))}
+      <Surface className="space-y-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex gap-0.5" role="img" aria-label={`You rated ${rated} out of 5`}>
+            {[1, 2, 3, 4, 5].map((i) => (
+              <Star key={i} className={cn("size-5", i <= rated ? "fill-foreground text-foreground" : "text-border")} aria-hidden />
+            ))}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-small font-semibold">Thanks for rating your visit</p>
+          </div>
+          {typeof savedNps === "number" && (
+            <span className="tabular inline-flex h-7 items-center rounded-full bg-accent px-2.5 text-xs font-semibold text-primary">
+              NPS {savedNps}/10
+            </span>
+          )}
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-small font-semibold">Thanks for rating your visit</p>
-          {booking.rating?.comment && <p className={cn("truncate", META)}>&ldquo;{booking.rating.comment}&rdquo;</p>}
-        </div>
+
+        {savedSubs.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {savedSubs.map(({ key, label }) => (
+              <span
+                key={key}
+                className="tabular inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-foreground-2"
+              >
+                {label}: <strong className="text-foreground">{booking.rating?.subRatings?.[key]}★</strong>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {savedTags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {savedTags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-0.5 text-xs text-muted-foreground"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {booking.rating?.comment && (
+          <p className={cn("text-sm italic", META)}>&ldquo;{booking.rating.comment}&rdquo;</p>
+        )}
       </Surface>
     );
   }
 
   const shown = hover || score;
   const LABELS = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
+  const tagChoices = score >= 4 ? POSITIVE_TAGS : IMPROVE_TAGS;
+  const subRatedCount = SUB_RATING_FIELDS.filter(({ key }) => typeof subRatings[key] === "number").length;
+
   return (
     <Surface className="p-4 sm:p-5">
       <p className="text-small font-semibold">How was your visit{nurse ? ` with ${firstName(nurse.name)}` : ""}?</p>
-      <p className={META}>Your rating helps our nurses and doctors.</p>
+      <p className={META}>Your feedback helps our nurses and doctors deliver better care.</p>
+
+      {/* Fast 1-tap 5-star overall rating */}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div role="radiogroup" aria-label="Rating" className="flex gap-0.5" onMouseLeave={() => setHover(0)} onKeyDown={chooseWithArrowKeys}>
+        <div role="radiogroup" aria-label="Overall rating" className="flex gap-0.5" onMouseLeave={() => setHover(0)} onKeyDown={chooseWithArrowKeys}>
           {[1, 2, 3, 4, 5].map((i) => (
             <button
               key={i}
@@ -1076,7 +1423,12 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
               role="radio"
               aria-checked={score === i}
               aria-label={`${i} star${i === 1 ? "" : "s"}, ${LABELS[i]}`}
-              onClick={() => setScore(i)}
+              onClick={() => {
+                const prevTier = score >= 4 ? "high" : "low";
+                const nextTier = i >= 4 ? "high" : "low";
+                if (score > 0 && prevTier !== nextTier) setSelectedTags([]);
+                setScore(i);
+              }}
               onMouseEnter={() => setHover(i)}
               className="grid size-11 place-items-center rounded-full outline-none focus-ring"
             >
@@ -1092,8 +1444,131 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
           {LABELS[shown]}
         </span>
       </div>
+
       {score > 0 && (
-        <div className="mt-3 animate-fade-up space-y-3">
+        <div className="mt-4 animate-fade-up space-y-4">
+          {/* Quick 1-tap tags */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">
+              {score >= 4 ? "What went well? (optional)" : "What could we improve? (optional)"}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {tagChoices.map((tag) => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleTag(tag)}
+                    className={cn(
+                      "h-8 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-ring",
+                      active
+                        ? "border-primary bg-primary text-white"
+                        : "border-border bg-background text-foreground-2 hover:border-primary/40",
+                    )}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Expandable / compact Sub-Ratings (Nurse Care, Doctor Consult, Smart Devices, Booking Ease) */}
+          <div className="rounded-xl border border-border bg-background/60 p-3">
+            <button
+              type="button"
+              onClick={() => setShowSubRatings((v) => !v)}
+              aria-expanded={showSubRatings}
+              className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-foreground outline-none focus-ring"
+            >
+              <span>
+                Rate each part of your care{" "}
+                <span className="font-normal text-muted-foreground">
+                  ({subRatedCount > 0 ? `${subRatedCount}/4 rated` : "optional"})
+                </span>
+              </span>
+              <ChevronDown
+                className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showSubRatings && "rotate-180")}
+                aria-hidden
+              />
+            </button>
+
+            {showSubRatings && (
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                {SUB_RATING_FIELDS.map(({ key, label }) => {
+                  const val = subRatings[key] ?? 0;
+                  return (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-2"
+                    >
+                      <span className="text-xs font-medium text-foreground">{label}</span>
+                      <div role="radiogroup" aria-label={label} className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            role="radio"
+                            aria-checked={val === n}
+                            aria-label={`${label}: ${n} out of 5`}
+                            onClick={() => setSubScore(key, n)}
+                            className="grid size-7 place-items-center rounded-full outline-none hover:bg-muted focus-ring"
+                          >
+                            <Star
+                              className={cn(
+                                "size-4 transition-colors",
+                                n <= val ? "fill-primary text-primary" : "text-input",
+                              )}
+                              strokeWidth={1.75}
+                              aria-hidden
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 0-10 NPS Selector */}
+          <div className="space-y-2 rounded-xl border border-border bg-background/60 p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">
+                How likely are you to recommend Nivar Health to family or friends?
+              </p>
+              <span className="shrink-0 text-[11px] text-muted-foreground">Optional</span>
+            </div>
+            <div role="radiogroup" aria-label="Recommendation score from 0 to 10" className="grid grid-cols-11 gap-1">
+              {NPS_SCORES.map((n) => {
+                const selected = npsScore === n;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={`${n} out of 10`}
+                    onClick={() => setNpsScore((prev) => (prev === n ? null : n))}
+                    className={cn(
+                      "tabular flex h-9 items-center justify-center rounded-lg border text-xs font-semibold transition-colors outline-none focus-ring",
+                      npsToneClass(n, selected),
+                    )}
+                  >
+                    {n}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>0 · Not likely</span>
+              <span>10 · Very likely</span>
+            </div>
+          </div>
+
           <Textarea
             value={comment}
             onChange={(e) => setComment(e.target.value)}
@@ -1103,8 +1578,9 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
             maxLength={1000}
             className="rounded-xl bg-card px-3.5 py-2.5 text-base md:text-base"
           />
+
           <Button onClick={submit} disabled={saving} className="h-12 w-full rounded-full text-small font-semibold">
-            {saving && <LoaderCircle className="animate-spin" aria-hidden />} Submit rating
+            {saving && <LoaderCircle className="animate-spin" aria-hidden />} Submit feedback
           </Button>
         </div>
       )}
