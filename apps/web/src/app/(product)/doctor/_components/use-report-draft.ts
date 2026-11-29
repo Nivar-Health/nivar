@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { formatSealId } from "@/lib/pdf-report";
 import type {
   Booking,
   BookingStatus,
@@ -353,7 +354,7 @@ export function useReportDraft(booking: Booking, setBooking: (b: Booking) => voi
       setSaveState({ kind: "saved", at: Date.now() });
       setBooking(res.booking);
       toast.success("Official clinical report signed & published", {
-        description: res.contentSha256 ? `SHA-256 sealed: ${res.contentSha256.slice(0, 14)}…` : undefined,
+        description: res.contentSha256 ? `Verified Seal ID: ${formatSealId(res.contentSha256)}` : undefined,
       });
       return {
         ok: true,

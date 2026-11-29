@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   BadgeCheck,
   Camera,
@@ -8,13 +8,16 @@ import {
   FlaskConical,
   House,
   Loader2,
+  Maximize2,
   Navigation,
   PhoneOff,
+  PictureInPicture2,
   PlayCircle,
   UserRoundCheck,
   Video,
 } from "lucide-react";
-import { VideoCall } from "@/components/live/video-call";
+import { BedsideSuggestionsTray } from "@/components/doctor/bedside-suggestions";
+import { VideoCall, type VideoHudContext } from "@/components/live/video-call";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,10 +30,12 @@ import {
 } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/user-menu";
 import { useAuth } from "@/lib/auth";
+import { evaluateClinicalAlerts } from "@/lib/clinical-alerts";
 import { firstName } from "@/lib/format";
 import { useSignalling, useSocketConnected } from "@/lib/socket";
 import { populated, type Booking } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { GENDER_SHORT } from "./clinical";
 
 function Participant({ name, role, tone }: { name: string; role: string; tone: "patient" | "nurse" }) {
   return (
@@ -96,7 +101,7 @@ const WAITING_STATES: Record<string, { icon: React.ReactNode; title: (nurse: str
   reporting: {
     icon: <FilePenLine />,
     title: () => "Consult ended — awaiting signature",
-    body: "Complete SOAP / e-Rx and sign to issue the SHA-256 clinical PDF.",
+    body: "Complete SOAP / e-Rx and sign to issue the official clinical PDF.",
   },
   completed: {
     icon: <BadgeCheck />,
@@ -114,18 +119,28 @@ const ENDED = ["reporting", "completed", "cancelled"];
 
 export function ConsultPanel({
   booking,
+  liveHeartRate,
   onStartConsult,
   starting = false,
   onEndConsult,
   ending,
+  pip = false,
+  onPipChange,
+  hideChrome = false,
 }: {
   booking: Booking;
+  liveHeartRate?: number | null;
   /** Allows assigned doctor to transition `testing -> consult` directly. */
   onStartConsult?: () => Promise<boolean>;
   starting?: boolean;
   /** Ends the consult for everyone (status reporting). Resolves true on success. */
   onEndConsult: () => Promise<boolean>;
   ending: boolean;
+  /** Floating PiP mode state synced with workspace so mobile tab switches keep PiP floating. */
+  pip?: boolean;
+  onPipChange?: (pip: boolean) => void;
+  /** When mobile doctor switches tabs while floating PiP is active, hide inline panel chrome while keeping VideoCall mounted. */
+  hideChrome?: boolean;
 }) {
   const { user } = useAuth();
   const signalling = useSignalling();
@@ -140,64 +155,104 @@ export function ConsultPanel({
   const waiting = WAITING_STATES[booking.status];
   const ended = ENDED.includes(booking.status);
 
+  const hudContext = useMemo<VideoHudContext>(() => {
+    const v = booking.vitals;
+    const parts: string[] = [];
+    if (v?.bpSystolic && v?.bpDiastolic) parts.push(`BP ${v.bpSystolic}/${v.bpDiastolic}`);
+    const hr = liveHeartRate ?? v?.heartRate ?? booking.ecg?.heartRate;
+    if (hr) parts.push(`HR ${Math.round(hr)}`);
+    if (v?.spo2) parts.push(`SpO2 ${v.spo2}%`);
+    if (typeof v?.sugar === "number") parts.push(`Sugar ${v.sugar}`);
+    const evalResult = evaluateClinicalAlerts(v, booking.ecg);
+    return {
+      patientName: booking.patient.name,
+      patientMeta: `${booking.patient.age}${GENDER_SHORT[booking.patient.gender]} · ${booking.code}`,
+      vitalsSummary: parts.length ? parts.join(" · ") : undefined,
+      news2Score: booking.news2Score ?? evalResult.news2Score,
+      alertSeverity: booking.highestAlertSeverity ?? evalResult.highestSeverity,
+    };
+  }, [booking, liveHeartRate]);
+
   return (
     <section
       id="video-consult"
       aria-label="Video consult"
       className={cn(
-        "flex flex-col gap-3 rounded-2xl border bg-card p-3.5 shadow-soft transition-shadow",
+        "scroll-mt-24 flex flex-col gap-3 rounded-2xl border bg-card p-3.5 shadow-soft transition-shadow",
         inConsult && !showCall && "border-[#147A74] ring-1 ring-[#147A74]/20",
+        hideChrome && "border-0 bg-transparent p-0 shadow-none",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className={cn(
-              "grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4",
-              inConsult ? "bg-primary text-primary-foreground" : "border border-border bg-card text-foreground",
+      {!hideChrome && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4",
+                inConsult ? "bg-primary text-primary-foreground" : "border border-border bg-card text-foreground",
+              )}
+            >
+              <Video />
+            </span>
+            <div className="min-w-0">
+              <h3 className="truncate text-sm leading-tight font-semibold">Live Video Consult</h3>
+              <p className="truncate text-xs text-muted-foreground">
+                {booking.patient.name}
+                {nurse ? ` · RN ${nurse.name}` : ""}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {inConsult ? (
+              <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-primary px-2.5 text-xs font-medium text-primary-foreground">
+                <span className="live-dot size-1.5 text-signal" />
+                {showCall ? "On call" : "Waiting for you"}
+              </span>
+            ) : (
+              <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground">
+                {booking.status === "reporting" || booking.status === "completed"
+                  ? "Ended"
+                  : booking.status === "cancelled"
+                    ? "Cancelled"
+                    : inTesting
+                      ? "Ready to start"
+                      : "Not started"}
+              </span>
             )}
-          >
-            <Video />
-          </span>
-          <div className="min-w-0">
-            <h3 className="truncate text-sm leading-tight font-semibold">Live Video Consult</h3>
-            <p className="truncate text-xs text-muted-foreground">
-              {booking.patient.name}
-              {nurse ? ` · RN ${nurse.name}` : ""}
-            </p>
+            {inConsult && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmEnd(true)}
+                disabled={ending}
+                className="h-7 px-2.5 text-xs"
+              >
+                {ending ? <Loader2 className="size-3.5 animate-spin" /> : <PhoneOff className="size-3.5" />}
+                End consult
+              </Button>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {inConsult ? (
-            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-primary px-2.5 text-xs font-medium text-primary-foreground">
-              <span className="live-dot size-1.5 text-signal" />
-              {showCall ? "On call" : "Waiting for you"}
-            </span>
-          ) : (
-            <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground">
-              {booking.status === "reporting" || booking.status === "completed"
-                ? "Ended"
-                : booking.status === "cancelled"
-                  ? "Cancelled"
-                  : inTesting
-                    ? "Ready to start"
-                    : "Not started"}
-            </span>
-          )}
-          {inConsult && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmEnd(true)}
-              disabled={ending}
-              className="h-7 px-2.5 text-xs"
-            >
-              {ending ? <Loader2 className="size-3.5 animate-spin" /> : <PhoneOff className="size-3.5" />}
-              End consult
-            </Button>
-          )}
+      )}
+
+      {/* Placeholder strip shown inline while VideoCall is floating in bottom-left PiP */}
+      {!hideChrome && showCall && pip && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#147A74]/35 bg-[#E6F4F3]/60 px-3 py-2.5 text-xs">
+          <span className="flex items-center gap-2 font-semibold text-[#014C5E]">
+            <PictureInPicture2 className="size-4 shrink-0 text-[#147A74]" aria-hidden />
+            Video call floating in bottom-left Picture-in-Picture
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onPipChange?.(false)}
+            className="h-7 bg-white px-2.5 text-xs"
+          >
+            <Maximize2 className="size-3" /> Restore inline
+          </Button>
         </div>
-      </div>
+      )}
 
       {showCall ? (
         <VideoCall
@@ -205,10 +260,19 @@ export function ConsultPanel({
           bookingId={booking.id}
           self={{ name: user?.name ?? "Doctor", role: "doctor" }}
           compact
-          onLeave={() => setJoined(false)}
+          hudContext={hudContext}
+          enablePip
+          enableFullscreen
+          pip={pip}
+          onPipChange={onPipChange}
+          fullscreenAccessory={<BedsideSuggestionsTray bookingId={booking.id} variant="dark" defaultExpanded />}
+          onLeave={() => {
+            setJoined(false);
+            onPipChange?.(false);
+          }}
           className="h-auto min-h-[290px]"
         />
-      ) : inConsult ? (
+      ) : !hideChrome && inConsult ? (
         <Stage>
           <div className="flex items-start justify-center gap-6">
             <Participant name={booking.patient.name} role="Patient" tone="patient" />
@@ -227,7 +291,7 @@ export function ConsultPanel({
             {connected ? "Join Video Consult" : "Connecting..."}
           </Button>
         </Stage>
-      ) : waiting ? (
+      ) : !hideChrome && waiting ? (
         <Stage className={ended ? "min-h-[124px] py-4" : "min-h-[190px]"}>
           <span className="grid size-11 place-items-center rounded-xl bg-white/10 text-white ring-1 ring-white/10 [&_svg]:size-5">
             {waiting.icon}
@@ -260,6 +324,11 @@ export function ConsultPanel({
         </Stage>
       ) : null}
 
+      {/* 1-Tap In-Call Doctor -> Nurse Bedside Suggestions Tray (testing & consult) */}
+      {!hideChrome && (inTesting || inConsult) && (
+        <BedsideSuggestionsTray bookingId={booking.id} variant="light" defaultExpanded={false} />
+      )}
+
       <Dialog open={confirmEnd} onOpenChange={(open) => !ending && setConfirmEnd(open)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -281,6 +350,7 @@ export function ConsultPanel({
                   if (ok) {
                     setConfirmEnd(false);
                     setJoined(false);
+                    onPipChange?.(false);
                   }
                 });
               }}
