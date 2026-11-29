@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, PhoneIncoming, ShieldAlert, UserPlus, Wifi, WifiOff } from "lucide-react";
+import { AlertTriangle, MessageSquareWarning, PhoneIncoming, ShieldAlert, UserPlus, Wifi, WifiOff } from "lucide-react";
 import { api } from "@/lib/api";
 import { useOnReconnect, useSocketConnected, useSocketEvent } from "@/lib/socket";
 import type { AdminStats } from "@/lib/types";
@@ -49,11 +49,13 @@ export function OpsRibbon() {
   useSocketEvent("alert:created", scheduleLoad);
   useOnReconnect(load);
 
+  const liveNow = stats?.liveNow ?? stats?.today.inProgress ?? 0;
   const redFlags = stats?.activeRedFlags ?? 0;
   const slaTotal = stats?.slaBreaches?.total ?? 0;
   const unassigned = stats?.statusBreakdown?.confirmed ?? 0;
   const pendingCallbacks = stats?.callbacks?.newCount ?? 0;
   const breachedCallbacks = stats?.callbacks?.breachedCount ?? 0;
+  const lowScoreFeedback = stats?.feedback?.lowScoreNewCount ?? 0;
 
   return (
     <div
@@ -61,21 +63,26 @@ export function OpsRibbon() {
       aria-label="Live operational status ribbon"
       className="mb-5 flex flex-wrap items-center gap-2 rounded-[14px] border border-border bg-card px-3 py-2 shadow-soft"
     >
-      {/* Realtime connection pill */}
-      <span
-        role="status"
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
+      {/* Clickable Live visits + Realtime status pill */}
+      <Link
+        href="/admin/bookings?status=live"
+        title={
           connected
-            ? "border-success/40 bg-success-bg text-success"
-            : "border-warning/50 bg-warning-bg text-warning",
+            ? `Realtime connected · ${liveNow} live visit${liveNow === 1 ? "" : "s"} in progress — click to filter`
+            : `Realtime reconnecting · ${liveNow} live visit${liveNow === 1 ? "" : "s"} in progress — click to filter`
+        }
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors outline-none focus-ring tabular-nums",
+          connected
+            ? "border-success/45 bg-success-bg text-success hover:bg-success/15"
+            : "border-warning/50 bg-warning-bg text-warning hover:bg-warning/15",
         )}
       >
         {connected ? (
           <>
             <Wifi className="size-3.5 shrink-0" aria-hidden />
             <span className="live-dot size-1.5 text-signal" aria-hidden />
-            <span>Live</span>
+            <span>Live now</span>
           </>
         ) : (
           <>
@@ -83,7 +90,19 @@ export function OpsRibbon() {
             <span>Reconnecting</span>
           </>
         )}
-      </span>
+        <span
+          className={cn(
+            "rounded-full px-1.5 py-px text-[11px] font-bold",
+            connected
+              ? liveNow > 0
+                ? "bg-success text-white"
+                : "bg-success/15 text-success"
+              : "bg-warning text-white",
+          )}
+        >
+          {liveNow}
+        </span>
+      </Link>
 
       <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden />
 
@@ -188,6 +207,20 @@ export function OpsRibbon() {
           <span className="hidden text-[10.5px] font-bold sm:inline">({breachedCallbacks} overdue)</span>
         )}
       </Link>
+
+      {/* Low-Score Feedback Alert Pill (shown when new low CSAT/NPS items need triage) */}
+      {lowScoreFeedback > 0 && (
+        <Link
+          href="/admin/analytics?tab=feedback#feedback"
+          className="inline-flex items-center gap-1.5 rounded-full border border-danger/50 bg-danger-bg px-2.5 py-1 text-xs font-semibold text-danger transition-colors outline-none hover:bg-danger/15 focus-ring tabular-nums"
+        >
+          <MessageSquareWarning className="size-3.5 shrink-0" aria-hidden />
+          <span>Low CSAT</span>
+          <span className="rounded-full bg-danger px-1.5 py-px text-[11px] font-bold text-white">
+            {lowScoreFeedback}
+          </span>
+        </Link>
+      )}
     </div>
   );
 }

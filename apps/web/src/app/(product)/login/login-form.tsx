@@ -4,12 +4,13 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { OTPField } from "@base-ui/react/otp-field";
-import { ArrowLeft, ArrowRight, Info, LoaderCircle, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Info, LoaderCircle, ShieldCheck, Sparkles } from "lucide-react";
 import { FullScreenLoader } from "@/components/full-screen-loader";
 import { SignedInNotice } from "@/components/signed-in-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { ApiError, tokenStore } from "@/lib/api";
 import { homePathForRole, safeNextPath, useAuth } from "@/lib/auth";
 import { demoMode } from "@/lib/features";
@@ -23,13 +24,39 @@ const RESEND_SECONDS = 30;
 /** How long "We sent a new OTP." stands in for the resend countdown. */
 const RESENT_NOTE_SECONDS = 4;
 const DEMO_PHONE = "9876543210";
+const LEGAL_VERSION = "2026-11";
 
-type Field = "phone" | "name" | "otp";
+type Field = "phone" | "name" | "otp" | "google";
+
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-5 shrink-0", className)}>
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.1A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28v-3.1H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.38l4.01-3.1Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.62l4.01 3.1c.95-2.85 3.6-4.95 6.72-4.95Z"
+      />
+    </svg>
+  );
+}
 
 function destinationFor(user: User, next: string | null): string {
   const home = homePathForRole(user.role);
   const safe = safeNextPath(next);
-  return safe && (safe === home || safe.startsWith(`${home}/`)) ? safe : home;
+  return safe && (safe === home || safe.startsWith(`${home}/`) || safe === "/book" || safe.startsWith("/book?"))
+    ? safe
+    : home;
 }
 
 /**
@@ -58,9 +85,17 @@ const otpBoxId = (index: number) => (index === 0 ? "otp" : `otp-${index + 1}`);
 const fieldError = "text-small text-destructive";
 const submitButton = "h-14 w-full rounded-full text-base font-semibold sm:h-12";
 
-export function CustomerLoginForm({ next, signedOut = false }: { next: string | null; signedOut?: boolean }) {
+export function CustomerLoginForm({
+  next,
+  signedOut = false,
+  initialPhone = "",
+}: {
+  next: string | null;
+  signedOut?: boolean;
+  initialPhone?: string;
+}) {
   const router = useRouter();
-  const { user, loading, requestOtp, loginWithOtp } = useAuth();
+  const { user, loading, requestOtp, loginWithOtp, loginWithGoogle, acceptConsent } = useAuth();
   const hasSession = useSyncExternalStore(
     tokenStore.subscribe,
     () => tokenStore.get() !== null,
@@ -68,13 +103,14 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
   );
 
   const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState(() => phoneDigits(initialPhone));
   const [otp, setOtp] = useState("");
   const [name, setName] = useState("");
   const [isNewUser, setIsNewUser] = useState(false);
   const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [error, setError] = useState<{ field: Field; message: string } | null>(null);
-  const [pending, setPending] = useState<"otp" | "verify" | null>(null);
+  const [smsUnconfigured, setSmsUnconfigured] = useState(false);
+  const [pending, setPending] = useState<"otp" | "verify" | "google" | null>(null);
   const [resendIn, setResendIn] = useState(0);
   const [resent, setResent] = useState(false);
   const phoneRef = useRef<HTMLInputElement>(null);
@@ -100,7 +136,7 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
     setError({ field, message });
     if (field === "phone") phoneRef.current?.focus();
     else if (field === "name") nameRef.current?.focus();
-    else document.getElementById(otpBoxId(Math.min(otpDigits, OTP_LENGTH - 1)))?.focus();
+    else if (field === "otp") document.getElementById(otpBoxId(Math.min(otpDigits, OTP_LENGTH - 1)))?.focus();
   };
 
   const sendOtp = async (digits = phone, resend = false) => {
@@ -111,7 +147,9 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
       return;
     }
     setError(null);
+    setSmsUnconfigured(false);
     setPending("otp");
+    trackEvent(ANALYTICS_EVENTS.AUTH_METHOD_SELECTED, { method: "mobile_otp", surface: "login" });
     try {
       const res = await requestOtp(check.phone);
       setDemoOtp(demoMode ? (res.demoOtp ?? null) : null);
@@ -123,9 +161,29 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
       // The Resend button gives way to the countdown, so the cursor goes back to the empty boxes.
       if (resend) requestAnimationFrame(() => document.getElementById(otpBoxId(0))?.focus());
     } catch (err) {
-      fail(resend ? "otp" : "phone", signInError(err, "send"));
+      if (err instanceof ApiError && err.code === "sms_provider_unconfigured") {
+        setSmsUnconfigured(true);
+      } else {
+        fail(resend ? "otp" : "phone", signInError(err, "send"));
+      }
     } finally {
       setPending(null);
+    }
+  };
+
+  const startGoogleSignIn = async () => {
+    if (pending) return;
+    setError(null);
+    setSmsUnconfigured(false);
+    setPending("google");
+    trackEvent(ANALYTICS_EVENTS.AUTH_METHOD_SELECTED, { method: "google", surface: "login" });
+    try {
+      await loginWithGoogle(next ?? undefined);
+    } catch (err) {
+      setPending(null);
+      const msg =
+        err instanceof ApiError ? err.message : "Google sign-in couldn't start right now. Try Mobile OTP instead.";
+      fail("google", msg);
     }
   };
 
@@ -143,6 +201,7 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
     setPending("verify");
     try {
       const signedIn = await loginWithOtp(phone, code, isNewUser ? name.trim() : undefined);
+      await acceptConsent({ termsVersion: LEGAL_VERSION, privacyVersion: LEGAL_VERSION }).catch(() => {});
       router.replace(destinationFor(signedIn, next));
     } catch (err) {
       setPending(null);
@@ -160,12 +219,37 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
     void verify();
   };
 
+  const legalNotice = (
+    <p className="text-center text-xs leading-relaxed text-muted-foreground">
+      By signing in or continuing, you agree to Nivar Health&apos;s{" "}
+      <Link
+        href="/terms"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+      >
+        Terms &amp; Conditions
+      </Link>{" "}
+      and{" "}
+      <Link
+        href="/privacy"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+      >
+        Privacy Policy
+      </Link>
+      .
+    </p>
+  );
+
   if (!demoMode && hasSession && (loading || alreadyIn) && pending === null) {
     return <FullScreenLoader label="One moment" />;
   }
 
   if (step === "phone") {
     const phoneError = error?.field === "phone" ? error.message : null;
+    const googleError = error?.field === "google" ? error.message : null;
     return (
       <div>
         {demoMode && <SignedInNotice roles={["customer"]} />}
@@ -179,13 +263,15 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
           </p>
         )}
         <h1 className="font-display text-[2rem] leading-tight font-semibold">Welcome to Nivar</h1>
-        <p className="mt-2 text-base text-muted-foreground">Sign in or create an account with your mobile number.</p>
+        <p className="mt-2 text-base text-muted-foreground">
+          Sign in or create an account with your mobile number or Google.
+        </p>
         {/* From 1024px the brand panel beside the form says this. */}
         <p className="mt-2 text-base text-muted-foreground lg:hidden">
           A registered nurse comes to your home, and a Nivar doctor joins on video when needed.
         </p>
 
-        <form method="post" onSubmit={onPhoneSubmit} className="mt-8 flex flex-col gap-5" noValidate>
+        <form method="post" onSubmit={onPhoneSubmit} className="mt-7 flex flex-col gap-4" noValidate>
           <div className="flex flex-col gap-2">
             <Label htmlFor="phone">Mobile number</Label>
             <div
@@ -212,6 +298,7 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
                 onChange={(e) => {
                   setPhone(phoneDigits(e.target.value));
                   setError(null);
+                  setSmsUnconfigured(false);
                 }}
                 aria-invalid={Boolean(phoneError)}
                 aria-describedby={phoneError ? "phone-error" : "phone-hint"}
@@ -224,10 +311,42 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
               </p>
             ) : (
               <p id="phone-hint" className="text-small text-foreground-2">
-                10-digit mobile number
+                10-digit Indian mobile number
               </p>
             )}
           </div>
+
+          {smsUnconfigured && (
+            <div
+              role="alert"
+              className="rounded-xl border border-warning/50 bg-warning-bg px-3.5 py-3 text-xs leading-relaxed text-foreground"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                <div className="space-y-1.5">
+                  {demoMode ? (
+                    <p>
+                      SMS OTP for live numbers isn&apos;t connected yet — use{" "}
+                      <strong>Continue with Google</strong> or demo number{" "}
+                      <strong className="whitespace-nowrap">98765 43210</strong> (OTP{" "}
+                      <strong className="font-mono">123456</strong>).
+                    </p>
+                  ) : (
+                    <p>
+                      SMS delivery is temporarily unavailable — try <strong>Continue with Google</strong> or{" "}
+                      <Link
+                        href="/book?mode=callback"
+                        className="font-semibold text-primary underline underline-offset-2"
+                      >
+                        request a callback
+                      </Link>
+                      .
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           <Button type="submit" disabled={pending !== null} aria-busy={pending === "otp"} className={submitButton}>
             {pending === "otp" ? (
@@ -243,6 +362,41 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
             )}
           </Button>
 
+          {/* Clean divider between Mobile OTP and Continue with Google (ONLY 2 options) */}
+          <div className="relative flex items-center py-0.5" aria-hidden>
+            <div className="flex-1 border-t border-border" />
+            <span className="px-3 text-xs font-medium text-muted-foreground">or</span>
+            <div className="flex-1 border-t border-border" />
+          </div>
+
+          <button
+            type="button"
+            disabled={pending !== null}
+            aria-busy={pending === "google"}
+            onClick={() => void startGoogleSignIn()}
+            className="inline-flex h-14 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-5 text-base font-semibold text-foreground shadow-xs transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60 sm:h-12"
+          >
+            {pending === "google" ? (
+              <>
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+                Connecting to Google…
+              </>
+            ) : (
+              <>
+                <GoogleMark />
+                <span>Continue with Google</span>
+              </>
+            )}
+          </button>
+
+          {googleError && (
+            <p role="alert" className={cn("text-center", fieldError)}>
+              {googleError}
+            </p>
+          )}
+
+          <div className="pt-0.5">{legalNotice}</div>
+
           {demoMode && (
             <button
               type="button"
@@ -251,7 +405,7 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
                 setPhone(DEMO_PHONE);
                 void sendOtp(DEMO_PHONE);
               }}
-              className="mx-auto inline-flex max-w-full min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted focus-ring disabled:opacity-60"
+              className="mx-auto inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted focus-ring disabled:opacity-60"
             >
               <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span>
@@ -261,9 +415,9 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
           )}
         </form>
 
-        <p className="mt-8 flex items-start gap-2.5 text-small text-foreground-2">
+        <p className="mt-7 flex items-start gap-2.5 text-small text-foreground-2">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          We use your number only for visit updates and reports.
+          We use your account only for visit updates and signed clinical reports.
         </p>
         <p className="mt-6 border-t border-border pt-6 text-small text-muted-foreground">
           Nivar doctor, nurse or admin?{" "}
@@ -402,6 +556,8 @@ export function CustomerLoginForm({ next, signedOut = false }: { next: string | 
             "Verify and continue"
           )}
         </Button>
+
+        {legalNotice}
 
         <div className="flex min-h-11 flex-col items-center justify-center text-center text-sm text-muted-foreground">
           <p role="status">{justResent ? "We sent a new OTP." : ""}</p>

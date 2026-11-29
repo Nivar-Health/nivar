@@ -1,11 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { OTPField } from "@base-ui/react/otp-field";
-import { ArrowLeft, ArrowRight, Globe2, LoaderCircle, MessageCircle, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Globe2,
+  LoaderCircle,
+  MessageCircle,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { demoMode } from "@/lib/features";
@@ -18,6 +29,30 @@ import { cn } from "@/lib/utils";
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
 const DEMO_PHONE = "9876543210";
+const LEGAL_VERSION = "2026-11";
+
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4.5 shrink-0", className)}>
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.1A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28v-3.1H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.38l4.01-3.1Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.62l4.01 3.1c.95-2.85 3.6-4.95 6.72-4.95Z"
+      />
+    </svg>
+  );
+}
 
 function otpErrorCopy(err: unknown, step: "send" | "verify"): string {
   const apiErr = err instanceof ApiError ? err : null;
@@ -46,7 +81,7 @@ export function InlineOtp({
   onSwitchToNri?: () => void;
   serviceSummary?: string;
 }) {
-  const { requestOtp, loginWithOtp } = useAuth();
+  const { requestOtp, loginWithOtp, loginWithGoogle, acceptConsent } = useAuth();
   const [step, setStep] = useState<"phone" | "otp">("phone");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
@@ -54,7 +89,8 @@ export function InlineOtp({
   const [isNewUser, setIsNewUser] = useState(false);
   const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<"send" | "verify" | null>(null);
+  const [smsUnconfigured, setSmsUnconfigured] = useState(false);
+  const [pending, setPending] = useState<"send" | "verify" | "google" | null>(null);
   const [resendIn, setResendIn] = useState(0);
   const autoSubmittedCode = useRef<string | null>(null);
 
@@ -74,7 +110,9 @@ export function InlineOtp({
       return;
     }
     setError(null);
+    setSmsUnconfigured(false);
     setPending("send");
+    trackEvent(ANALYTICS_EVENTS.AUTH_METHOD_SELECTED, { method: "mobile_otp", surface: "book_inline" });
     try {
       const res = await requestOtp(check.phone);
       setDemoOtp(demoMode ? (res.demoOtp ?? null) : null);
@@ -84,9 +122,29 @@ export function InlineOtp({
       setStep("otp");
       setResendIn(RESEND_SECONDS);
     } catch (err) {
-      setError(otpErrorCopy(err, "send"));
+      if (err instanceof ApiError && err.code === "sms_provider_unconfigured") {
+        setSmsUnconfigured(true);
+      } else {
+        setError(otpErrorCopy(err, "send"));
+      }
     } finally {
       setPending(null);
+    }
+  };
+
+  const startGoogleSignIn = async () => {
+    if (pending) return;
+    setError(null);
+    setSmsUnconfigured(false);
+    setPending("google");
+    trackEvent(ANALYTICS_EVENTS.AUTH_METHOD_SELECTED, { method: "google", surface: "book_inline" });
+    try {
+      const nextUrl =
+        typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/book";
+      await loginWithGoogle(nextUrl);
+    } catch (err) {
+      setPending(null);
+      setError(err instanceof ApiError ? err.message : "Couldn't start Google sign-in right now. Try Mobile OTP.");
     }
   };
 
@@ -106,13 +164,14 @@ export function InlineOtp({
       setPending("verify");
       try {
         const signedIn = await loginWithOtp(phone, codeToVerify, isNewUser ? effectiveName : undefined);
+        await acceptConsent({ termsVersion: LEGAL_VERSION, privacyVersion: LEGAL_VERSION }).catch(() => {});
         onVerified(signedIn);
       } catch (err) {
         setPending(null);
         setError(otpErrorCopy(err, "verify"));
       }
     },
-    [defaultName, isNewUser, loginWithOtp, name, onVerified, pending, phone],
+    [acceptConsent, defaultName, isNewUser, loginWithOtp, name, onVerified, pending, phone],
   );
 
   const handleOtpChange = (val: string) => {
@@ -137,11 +196,11 @@ export function InlineOtp({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-base font-semibold text-foreground">
-            {step === "phone" ? "Verify your mobile to confirm booking" : "Enter the 6-digit OTP"}
+            {step === "phone" ? "Sign in to confirm your booking" : "Enter the 6-digit OTP"}
           </p>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {step === "phone"
-              ? "Quick one-time SMS verification — your visit details stay right here."
+              ? "Quick mobile OTP or Google sign-in — your visit details stay right here."
               : `Sent to ${formatPhone(phone)} for live nurse tracking & report delivery.`}
           </p>
         </div>
@@ -189,6 +248,7 @@ export function InlineOtp({
                 onChange={(e) => {
                   setPhone(phoneDigits(e.target.value));
                   setError(null);
+                  setSmsUnconfigured(false);
                 }}
                 className="tabular h-full min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-muted-foreground/60"
               />
@@ -206,11 +266,63 @@ export function InlineOtp({
             </Button>
           </div>
 
+          {smsUnconfigured && (
+            <div
+              role="alert"
+              className="rounded-xl border border-warning/50 bg-warning-bg px-3.5 py-2.5 text-xs leading-relaxed text-foreground"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                <div>
+                  {demoMode ? (
+                    <p>
+                      SMS OTP for live numbers isn&apos;t connected yet — use{" "}
+                      <strong>Continue with Google</strong> or demo number{" "}
+                      <strong className="whitespace-nowrap">98765 43210</strong> (OTP{" "}
+                      <strong className="font-mono">123456</strong>).
+                    </p>
+                  ) : (
+                    <p>
+                      SMS delivery is temporarily unavailable — try <strong>Continue with Google</strong> or request a
+                      callback below.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {error && (
             <p role="alert" className="text-small font-medium text-destructive">
               {error}
             </p>
           )}
+
+          {/* Clean divider + Continue with Google (ONLY 2 customer sign-in options) */}
+          <div className="relative flex items-center py-0.5" aria-hidden>
+            <div className="flex-1 border-t border-border" />
+            <span className="px-3 text-xs font-medium text-muted-foreground">or</span>
+            <div className="flex-1 border-t border-border" />
+          </div>
+
+          <button
+            type="button"
+            disabled={pending !== null}
+            aria-busy={pending === "google"}
+            onClick={() => void startGoogleSignIn()}
+            className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-4 text-small font-semibold text-foreground shadow-xs transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60"
+          >
+            {pending === "google" ? (
+              <>
+                <LoaderCircle className="size-4 animate-spin" aria-hidden /> Connecting to Google…
+              </>
+            ) : (
+              <>
+                <GoogleMark />
+                <span>Continue with Google</span>
+              </>
+            )}
+          </button>
 
           {demoMode && (
             <button
@@ -328,8 +440,31 @@ export function InlineOtp({
         </form>
       )}
 
+      {/* Terms & Privacy acceptance notice */}
+      <p className="mt-3.5 text-xs leading-relaxed text-muted-foreground">
+        By signing in or continuing, you agree to Nivar Health&apos;s{" "}
+        <Link
+          href="/terms"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+        >
+          Terms &amp; Conditions
+        </Link>{" "}
+        and{" "}
+        <Link
+          href="/privacy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+        >
+          Privacy Policy
+        </Link>
+        .
+      </p>
+
       {/* Privacy reassurance & Overseas / NRI concierge handoff */}
-      <div className="mt-4 space-y-2 border-t border-border pt-3.5 text-sm text-foreground-2">
+      <div className="mt-3.5 space-y-2 border-t border-border pt-3.5 text-sm text-foreground-2">
         <p className="flex items-center gap-2">
           <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden />
           Used only for live nurse tracking &amp; your doctor&apos;s report — never spam.

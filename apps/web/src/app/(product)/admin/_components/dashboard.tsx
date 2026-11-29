@@ -150,6 +150,7 @@ export function AdminDashboard() {
           delta={deltaOf(visitsToday, visitsYesterday, "vs yesterday")}
           spark={sevenDays.map((d) => d.bookings)}
           sparkId="spark-visits"
+          href={`/admin/bookings?dateFrom=${today}&dateTo=${today}`}
           loading={statsLoading}
         />
         <KpiCard
@@ -159,6 +160,7 @@ export function AdminDashboard() {
           delta={deltaOf(revToday, revYesterday, "vs yesterday", formatINRCompact)}
           spark={sevenDays.map((d) => d.revenue)}
           sparkId="spark-revenue"
+          href="/admin/analytics?range=7d#revenue"
           loading={statsLoading}
         />
         <KpiCard
@@ -171,13 +173,17 @@ export function AdminDashboard() {
               : undefined
           }
           sub={typeof prevMtd !== "number" ? `${formatINRCompact(s?.revenue.total)} all time` : undefined}
+          href="/admin/analytics?range=30d#revenue"
           loading={statsLoading}
         />
         <KpiCard
           label="Live visits"
           icon={<Radio />}
-          value={formatNumber(bookings ? derived.live.length : s?.today.inProgress)}
+          value={formatNumber(
+            typeof s?.liveNow === "number" ? s.liveNow : bookings ? derived.live.length : s?.today.inProgress,
+          )}
           live
+          href="/admin/bookings?status=live"
           sub={
             derived.live.length
               ? [
@@ -196,6 +202,7 @@ export function AdminDashboard() {
           compact
           label="Completed today"
           icon={<BadgeCheck />}
+          href={`/admin/bookings?status=completed&dateFrom=${today}&dateTo=${today}`}
           value={
             <span className="tabular-nums">
               {completedToday}
@@ -218,6 +225,7 @@ export function AdminDashboard() {
           compact
           label="Nurses on duty"
           icon={<UserRound />}
+          href="/admin/staff?role=nurse&duty=on_duty"
           value={
             <span className="tabular-nums">
               {formatNumber(s?.counts.nursesOnDuty ?? s?.counts.nurses)}
@@ -233,6 +241,7 @@ export function AdminDashboard() {
           compact
           label="Doctors on duty"
           icon={<Stethoscope />}
+          href="/admin/staff?role=doctor&duty=on_duty"
           value={
             <span className="tabular-nums">
               {formatNumber(s?.counts.doctorsOnDuty ?? s?.counts.doctors)}
@@ -248,6 +257,8 @@ export function AdminDashboard() {
           compact
           label="Callbacks & Rx"
           icon={<PhoneIncoming />}
+          href="/admin/callbacks?status=new"
+          highlight={(s?.callbacks?.breachedCount ?? 0) > 0 ? "danger" : undefined}
           value={formatNumber(s?.callbacks?.newCount ?? pendingLeads.data?.total ?? 0)}
           sub={
             s?.callbacks
@@ -293,6 +304,14 @@ export function AdminDashboard() {
           title="Last 7 days"
           description="SQL-aggregated bookings and revenue collected (IST)"
           icon={<TrendingUp />}
+          action={
+            <Link
+              href="/admin/analytics"
+              className="rounded-md px-2 py-1 text-xs font-semibold text-primary transition-colors hover:bg-aqua/60 focus-ring"
+            >
+              Full analytics →
+            </Link>
+          }
           className="lg:col-span-2"
         >
           <TrendCharts stats={s} loading={statsLoading} />

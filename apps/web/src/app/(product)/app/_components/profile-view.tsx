@@ -1,15 +1,32 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { CircleCheck, House, LoaderCircle, LogOut, Pencil, Phone, Plus, Trash2 } from "lucide-react";
+import {
+  Bell,
+  CircleCheck,
+  House,
+  LoaderCircle,
+  LogOut,
+  Mail,
+  MessageSquare,
+  Pencil,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, errorMessage } from "@/lib/api";
+import { Switch } from "@/components/ui/switch";
+import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDateLong, formatPhone } from "@/lib/format";
+import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import type { Address, Gender, User } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { todayIST } from "@/server/time";
@@ -30,8 +47,31 @@ const iconButton = "size-11 shrink-0 rounded-full";
 const addressAction =
   "flex min-h-11 items-center justify-center gap-2 text-sm font-semibold text-foreground-2 transition-colors outline-none hover:bg-muted/50 hover:text-foreground focus-visible:bg-muted focus-ring focus-visible:-outline-offset-2";
 
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4 shrink-0", className)}>
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.1A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28v-3.1H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.38l4.01-3.1Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.62l4.01 3.1c.95-2.85 3.6-4.95 6.72-4.95Z"
+      />
+    </svg>
+  );
+}
+
 export function ProfileView() {
-  const { user, setUser, logout } = useAuth();
+  const { user, setUser, linkGoogleAccount, logout } = useAuth();
   const router = useRouter();
   const [editingName, setEditingName] = useState(false);
   const [name, setName] = useState("");
@@ -155,14 +195,23 @@ export function ProfileView() {
             <PersonAvatar name={user.name || "?"} size="lg" />
             <div className="min-w-0 flex-1 basis-36">
               <p className="truncate text-lg font-semibold">{user.name || "Add your name"}</p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-small text-foreground-2">
-                <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="tabular whitespace-nowrap">{formatPhone(user.phone)}</span>
-              </p>
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-                <CircleCheck className="size-4 shrink-0 text-primary" aria-hidden />
-                Number verified
-              </p>
+              {user.phone ? (
+                <>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-small text-foreground-2">
+                    <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="tabular whitespace-nowrap">{formatPhone(user.phone)}</span>
+                  </p>
+                  <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <CircleCheck className="size-4 shrink-0 text-primary" aria-hidden />
+                    Mobile linked for visit updates
+                  </p>
+                </>
+              ) : (
+                <p className="mt-0.5 flex items-center gap-1.5 text-small text-foreground-2">
+                  <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate">{user.email || "Google account"}</span>
+                </p>
+              )}
             </div>
             <Button
               variant="outline"
@@ -180,7 +229,11 @@ export function ProfileView() {
         )}
       </Surface>
 
+      <ConnectedSignInCard user={user} onSaved={setUser} onLinkGoogle={linkGoogleAccount} />
+
       <DetailsCard user={user} onSaved={setUser} />
+
+      <CommsPrivacyPreferencesCard user={user} onSaved={setUser} />
 
       <section aria-labelledby="profile-addresses">
         <SectionTitle id="profile-addresses">Saved addresses</SectionTitle>
@@ -322,6 +375,421 @@ export function ProfileView() {
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
     </div>
+  );
+}
+
+/** Connected Sign-In card: verified mobile status + Google link (`linkGoogleAccount`) + optional receipt email. */
+function ConnectedSignInCard({
+  user,
+  onSaved,
+  onLinkGoogle,
+}: {
+  user: User;
+  onSaved: (user: User) => void;
+  onLinkGoogle: (nextPath?: string) => Promise<void>;
+}) {
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [addingPhone, setAddingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState("");
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [emailInput, setEmailInput] = useState(user.email ?? "");
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+
+  const handleLinkGoogle = async () => {
+    if (linkingGoogle) return;
+    setLinkingGoogle(true);
+    try {
+      await onLinkGoogle("/app/profile");
+    } catch (err) {
+      setLinkingGoogle(false);
+      toast.error("Couldn't connect Google", {
+        description: err instanceof ApiError ? err.message : "Try again in a moment.",
+      });
+    }
+  };
+
+  const handleSavePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingPhone) return;
+    const check = checkPhone(phoneInput);
+    if (!check.ok) {
+      setPhoneError(check.message);
+      return;
+    }
+    setSavingPhone(true);
+    setPhoneError(null);
+    try {
+      await api.post<{ available: boolean }>("/auth/phone/check", { phone: check.phone });
+      const { user: updated } = await api.patch<{ user: User }>("/me", { phone: check.phone });
+      onSaved(updated);
+      setAddingPhone(false);
+      setPhoneInput("");
+      toast.success("Mobile number added");
+    } catch (err) {
+      setPhoneError(errorMessage(err, "Couldn't add mobile number."));
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
+  const handleSaveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingEmail) return;
+    const trimmed = emailInput.trim();
+    setSavingEmail(true);
+    setEmailError(null);
+    try {
+      const { user: updated } = await api.patch<{ user: User }>("/me", { email: trimmed || null });
+      onSaved(updated);
+      setEditingEmail(false);
+      toast.success(trimmed ? "Email saved for receipts & report links" : "Email removed");
+    } catch (err) {
+      setEmailError(errorMessage(err, "Enter a valid email address."));
+    } finally {
+      setSavingEmail(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="profile-signin">
+      <SectionTitle id="profile-signin">Connected sign-in</SectionTitle>
+      <Surface className="divide-y divide-border overflow-hidden">
+        {/* Verified Mobile row */}
+        <div className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-card text-primary">
+                <Phone className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-small font-semibold text-foreground">Mobile OTP</p>
+                <p className="text-sm text-foreground-2">
+                  {user.phone ? (
+                    <span className="tabular">{formatPhone(user.phone)}</span>
+                  ) : (
+                    "Add a 10-digit Indian mobile for nurse arrival calls"
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {user.phone ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-success/35 bg-success-bg px-3 py-1 text-xs font-semibold text-success">
+                <CircleCheck className="size-3.5" aria-hidden />
+                {user.phoneVerifiedAt ? "Verified" : "Linked"}
+              </span>
+            ) : (
+              !addingPhone && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setAddingPhone(true);
+                    setPhoneError(null);
+                  }}
+                  className="h-9 rounded-full px-3.5 text-xs font-semibold"
+                >
+                  Add mobile
+                </Button>
+              )
+            )}
+          </div>
+
+          {addingPhone && !user.phone && (
+            <form method="post" onSubmit={handleSavePhone} className="mt-3.5 space-y-2.5" noValidate>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="flex h-11 flex-1 items-center overflow-hidden rounded-xl border border-input bg-card focus-within:border-ring">
+                  <span className="flex h-full items-center border-r border-input bg-muted/60 px-3 text-sm font-medium text-foreground/80">
+                    +91
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    placeholder="98765 43210"
+                    value={groupDigits(phoneInput)}
+                    onChange={(e) => {
+                      setPhoneInput(phoneDigits(e.target.value));
+                      setPhoneError(null);
+                    }}
+                    className="tabular h-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" disabled={savingPhone} className="h-11 rounded-full px-4 text-xs font-semibold">
+                    {savingPhone && <LoaderCircle className="size-3.5 animate-spin" aria-hidden />} Save
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={savingPhone}
+                    onClick={() => setAddingPhone(false)}
+                    className="h-11 rounded-full px-4 text-xs"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+              {phoneError && (
+                <p role="alert" className={fieldErrorClass}>
+                  {phoneError}
+                </p>
+              )}
+            </form>
+          )}
+        </div>
+
+        {/* Google Sign-In link row */}
+        <div className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-card">
+                <GoogleMark />
+              </span>
+              <div className="min-w-0">
+                <p className="text-small font-semibold text-foreground">Google account</p>
+                <p className="truncate text-sm text-foreground-2">
+                  {user.email ? user.email : "Sign in seamlessly without waiting for SMS"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {user.email ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-aqua/65 px-3 py-1 text-xs font-semibold text-primary">
+                  <CircleCheck className="size-3.5" aria-hidden />
+                  Connected
+                </span>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={linkingGoogle}
+                onClick={() => void handleLinkGoogle()}
+                className="h-9 rounded-full px-3.5 text-xs font-semibold"
+              >
+                {linkingGoogle ? (
+                  <>
+                    <LoaderCircle className="size-3.5 animate-spin" aria-hidden /> Connecting…
+                  </>
+                ) : user.email ? (
+                  "Link Google"
+                ) : (
+                  "Connect Google"
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {/* Optional email for receipts & zero-PHI report alerts */}
+          <div className="mt-3 border-t border-border/60 pt-3">
+            {editingEmail ? (
+              <form method="post" onSubmit={handleSaveEmail} className="space-y-2.5" noValidate>
+                <label htmlFor="profile-email" className={fieldLabelClass}>
+                  Email for receipts &amp; report notifications
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="profile-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={emailInput}
+                    onChange={(e) => {
+                      setEmailInput(e.target.value);
+                      setEmailError(null);
+                    }}
+                    className="h-11 rounded-xl bg-card text-sm"
+                  />
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={savingEmail} className="h-11 rounded-full px-4 text-xs font-semibold">
+                      {savingEmail && <LoaderCircle className="size-3.5 animate-spin" aria-hidden />} Save
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={savingEmail}
+                      onClick={() => {
+                        setEditingEmail(false);
+                        setEmailInput(user.email ?? "");
+                        setEmailError(null);
+                      }}
+                      className="h-11 rounded-full px-4 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+                {emailError && (
+                  <p role="alert" className={fieldErrorClass}>
+                    {emailError}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <Mail className="size-3.5" aria-hidden />
+                  {user.email ? `Receipts & alerts sent to ${user.email}` : "Add an email for visit receipts & report alerts"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailInput(user.email ?? "");
+                    setEmailError(null);
+                    setEditingEmail(true);
+                  }}
+                  className="font-semibold text-primary underline underline-offset-4 outline-none focus-ring"
+                >
+                  {user.email ? "Change email" : "Add email"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </Surface>
+    </section>
+  );
+}
+
+/** DPDP Act 2023 §6 Communication & Privacy Preferences card with 1-click withdrawal symmetry. */
+function CommsPrivacyPreferencesCard({ user, onSaved }: { user: User; onSaved: (user: User) => void }) {
+  const [busyKey, setBusyKey] = useState<"emailClinicalReminders" | "whatsappOptIn" | "marketingOptIn" | null>(null);
+
+  const emailReminders = user.emailClinicalReminders !== false;
+  const whatsappUpdates = user.whatsappOptIn !== false;
+  const marketingGuides = Boolean(user.marketingOptIn);
+
+  const updatePref = async (
+    key: "emailClinicalReminders" | "whatsappOptIn" | "marketingOptIn",
+    nextVal: boolean,
+    label: string,
+  ) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    const optimistic: User = { ...user, [key]: nextVal };
+    onSaved(optimistic);
+    try {
+      const { user: updated } = await api.patch<{ user: User }>("/me", { [key]: nextVal });
+      onSaved(updated);
+      toast.success(`${label} ${nextVal ? "enabled" : "turned off"}`);
+    } catch (err) {
+      onSaved(user);
+      toast.error("Couldn't save preference", { description: errorMessage(err) });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <section id="privacy-preferences" aria-labelledby="profile-comms-privacy" className="scroll-mt-20">
+      <SectionTitle id="profile-comms-privacy">Communication &amp; privacy preferences</SectionTitle>
+      <Surface className="divide-y divide-border overflow-hidden">
+        <div className="flex items-start justify-between gap-4 p-4 sm:p-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-card text-primary">
+              <Bell className="size-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <label htmlFor="pref-email-clinical" className="block cursor-pointer text-small font-semibold text-foreground">
+                Clinical email reminders
+              </label>
+              <p className="mt-0.5 text-sm text-foreground-2">
+                Doctor-advised follow-up reminders &amp; preventive check-up cadences. Zero medical values in emails.
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="pref-email-clinical"
+            checked={emailReminders}
+            disabled={busyKey === "emailClinicalReminders"}
+            onCheckedChange={(v) => void updatePref("emailClinicalReminders", v, "Clinical email reminders")}
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 p-4 sm:p-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-card text-primary">
+              <MessageSquare className="size-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <label htmlFor="pref-whatsapp" className="block cursor-pointer text-small font-semibold text-foreground">
+                WhatsApp visit updates
+              </label>
+              <p className="mt-0.5 text-sm text-foreground-2">
+                Nurse assignment, live arrival ETA, gate pass heads-up, and secure 30-min report links.
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="pref-whatsapp"
+            checked={whatsappUpdates}
+            disabled={busyKey === "whatsappOptIn"}
+            onCheckedChange={(v) => void updatePref("whatsappOptIn", v, "WhatsApp visit updates")}
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 p-4 sm:p-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-card text-primary">
+              <Sparkles className="size-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <label htmlFor="pref-marketing" className="block cursor-pointer text-small font-semibold text-foreground">
+                Health guides &amp; wellness updates{" "}
+                <span className="font-normal text-muted-foreground">(Optional)</span>
+              </label>
+              <p className="mt-0.5 text-sm text-foreground-2">
+                Occasional Bengaluru seasonal health tips and family care guides. Turn off in 1 tap anytime.
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="pref-marketing"
+            checked={marketingGuides}
+            disabled={busyKey === "marketingOptIn"}
+            onCheckedChange={(v) => void updatePref("marketingOptIn", v, "Health guides & wellness updates")}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/35 px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden />
+            DPDP Act 2023 compliant
+            {user.termsVersion ? ` · Accepted v${user.termsVersion}` : ""}
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/terms"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              Terms
+            </Link>
+            <Link
+              href="/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              Privacy Policy
+            </Link>
+            <a
+              href="mailto:privacy@nivarhealth.in"
+              className="font-medium text-foreground-2 underline underline-offset-2 hover:text-foreground"
+            >
+              Data requests
+            </a>
+          </div>
+        </div>
+      </Surface>
+    </section>
   );
 }
 

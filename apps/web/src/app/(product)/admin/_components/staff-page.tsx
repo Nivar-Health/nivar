@@ -1,10 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   Award,
   Briefcase,
+  CheckCircle2,
   Mail,
   MapPin,
   Pencil,
@@ -220,12 +222,39 @@ function StaffCard({
   );
 }
 
+function parseStaffRoleParam(v: string | null): StaffRole {
+  if (v === "doctor" || v === "admin" || v === "nurse") return v;
+  return "nurse";
+}
+
 export function StaffPage() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
   const clinical = useStaff(null);
   const admins = useStaff("admin");
   const zonesRes = useAdminResource<{ zones: ServiceZone[] }>("/admin/zones");
 
-  const [tab, setTab] = useState<StaffRole>("nurse");
+  const tab = parseStaffRoleParam(searchParams.get("role"));
+  const dutyOnly = searchParams.get("duty") === "on_duty" && tab !== "admin";
+
+  const updateUrl = (patch: { role?: StaffRole; duty?: "on_duty" | null }) => {
+    const sp = new URLSearchParams(searchParams.toString());
+    const nextRole = patch.role ?? tab;
+    if (nextRole === "nurse") sp.delete("role");
+    else sp.set("role", nextRole);
+    if (nextRole === "admin") {
+      sp.delete("duty");
+    } else if ("duty" in patch) {
+      if (patch.duty === "on_duty") sp.set("duty", "on_duty");
+      else sp.delete("duty");
+    }
+    const qs = sp.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  const setTab = (nextRole: StaffRole) => updateUrl({ role: nextRole });
   const [query, setQuery] = useState("");
   const [overrides, setOverrides] = useState<Record<string, StaffMember>>({});
   const [added, setAdded] = useState<StaffMember[]>([]);
@@ -263,6 +292,7 @@ export function StaffPage() {
 
   const visible = all
     .filter((s) => s.role === tab)
+    .filter((s) => (!dutyOnly ? true : s.isActive !== false && s.dutyStatus !== "off_duty"))
     .filter((s) => {
       const q = query.trim().toLowerCase();
       if (!q) return true;
@@ -357,31 +387,53 @@ export function StaffPage() {
       />
 
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as StaffRole)}>
-          <TabsList className="h-9 bg-muted/80 p-1 group-data-horizontal/tabs:h-9">
-            <TabsTrigger value="nurse" className="px-3">
-              <UserRound />
-              Nurses
-              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
-                {counts.nurse}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Tabs value={tab} onValueChange={(v) => setTab(v as StaffRole)}>
+            <TabsList className="h-9 bg-muted/80 p-1 group-data-horizontal/tabs:h-9">
+              <TabsTrigger value="nurse" className="px-3">
+                <UserRound />
+                Nurses
+                <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                  {counts.nurse}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="doctor" className="px-3">
+                <Stethoscope />
+                Doctors
+                <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                  {counts.doctor}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="admin" className="px-3">
+                <Shield />
+                Admins
+                <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
+                  {counts.admin}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          {tab !== "admin" && (
+            <button
+              type="button"
+              aria-pressed={dutyOnly}
+              onClick={() => updateUrl({ duty: dutyOnly ? null : "on_duty" })}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors outline-none focus-ring tabular-nums",
+                dutyOnly
+                  ? "border-success bg-success-bg text-success"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+              <span>On duty only</span>
+              <span className="rounded-full bg-foreground/8 px-1.5 py-px text-[11px] font-bold">
+                {onDutyCount(tab)}
               </span>
-            </TabsTrigger>
-            <TabsTrigger value="doctor" className="px-3">
-              <Stethoscope />
-              Doctors
-              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
-                {counts.doctor}
-              </span>
-            </TabsTrigger>
-            <TabsTrigger value="admin" className="px-3">
-              <Shield />
-              Admins
-              <span className="ml-0.5 rounded-full bg-foreground/8 px-1.5 text-[11px] text-foreground-2 tabular-nums">
-                {counts.admin}
-              </span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+            </button>
+          )}
+        </div>
         <SearchInput value={query} onChange={setQuery} placeholder={`Search ${tab}s`} className="sm:w-72" />
       </div>
 
@@ -401,8 +453,27 @@ export function StaffPage() {
         <div className="rounded-[14px] border border-border bg-card">
           <EmptyState
             icon={<UsersRound />}
-            title={query ? "No one matches that search" : `No ${tab}s yet`}
-            body={query ? "Try a name, reg no., hub, or specialty." : "Add a staff member to get started."}
+            title={
+              query
+                ? "No one matches that search"
+                : dutyOnly
+                  ? `No ${tab}s currently on duty`
+                  : `No ${tab}s yet`
+            }
+            body={
+              query
+                ? "Try a name, reg no., hub, or specialty."
+                : dutyOnly
+                  ? "Show all staff to update shift duty status."
+                  : "Add a staff member to get started."
+            }
+            action={
+              dutyOnly ? (
+                <Button variant="outline" size="sm" onClick={() => updateUrl({ duty: null })}>
+                  Show all {tab}s
+                </Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (

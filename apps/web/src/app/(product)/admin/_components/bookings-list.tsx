@@ -284,7 +284,12 @@ export function BookingsList() {
   const setParams = (patch: Record<string, string | null>) => {
     const sp = new URLSearchParams(params.toString());
     sp.delete("view");
-    sp.delete("date");
+    const legacyDate = sp.get("date");
+    if (legacyDate) {
+      if (!sp.has("dateFrom") && !("dateFrom" in patch)) sp.set("dateFrom", legacyDate);
+      if (!sp.has("dateTo") && !("dateTo" in patch)) sp.set("dateTo", legacyDate);
+      sp.delete("date");
+    }
     for (const [k, v] of Object.entries(patch)) {
       if (!v || v === "all") sp.delete(k);
       else sp.set(k, v);
@@ -305,6 +310,54 @@ export function BookingsList() {
     severity !== "all" ||
     Boolean(debouncedQuery);
 
+  const quickPills: Array<{
+    key: string;
+    label: string;
+    active: boolean;
+    live?: boolean;
+    danger?: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      key: "all",
+      label: "All",
+      active: status === "all" && severity === "all",
+      onClick: () => setParams({ status: null, severity: null }),
+    },
+    {
+      key: "live",
+      label: "Live now",
+      active: status === "live" && severity === "all",
+      live: true,
+      onClick: () => setParams({ status: "live", severity: null }),
+    },
+    {
+      key: "confirmed",
+      label: "Needs Assignment",
+      active: status === "confirmed" && severity === "all",
+      onClick: () => setParams({ status: "confirmed", severity: null }),
+    },
+    {
+      key: "red_flags",
+      label: "Red Flags",
+      active: severity === "critical",
+      danger: true,
+      onClick: () => setParams({ severity: severity === "critical" ? null : "critical" }),
+    },
+    {
+      key: "completed",
+      label: "Completed",
+      active: status === "completed" && severity === "all",
+      onClick: () => setParams({ status: "completed", severity: null }),
+    },
+    {
+      key: "cancelled",
+      label: "Cancelled",
+      active: status === "cancelled" && severity === "all",
+      onClick: () => setParams({ status: "cancelled", severity: null }),
+    },
+  ];
+
   return (
     <>
       <PageHeader
@@ -321,6 +374,45 @@ export function BookingsList() {
           </Button>
         }
       />
+
+      {/* 1-click quick-filter pills (preserves dateFrom/dateTo cleanly) */}
+      <div
+        role="toolbar"
+        aria-label="Quick booking filters"
+        className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1"
+      >
+        {quickPills.map((pill) => (
+          <button
+            key={pill.key}
+            type="button"
+            aria-pressed={pill.active}
+            onClick={pill.onClick}
+            className={cn(
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors outline-none focus-ring",
+              pill.active
+                ? pill.danger
+                  ? "border-danger bg-danger text-white"
+                  : pill.live
+                    ? "border-success bg-success text-white"
+                    : "border-primary bg-primary text-primary-foreground"
+                : pill.danger
+                  ? "border-danger/35 bg-danger-bg/60 text-danger hover:bg-danger-bg"
+                  : pill.live
+                    ? "border-success/40 bg-success-bg/65 text-success hover:bg-success-bg"
+                    : "border-border bg-card text-foreground-2 hover:bg-muted hover:text-foreground",
+            )}
+          >
+            {pill.live && (
+              <span
+                className={cn("live-dot size-1.5", pill.active ? "text-white" : "text-signal")}
+                aria-hidden
+              />
+            )}
+            {pill.danger && <ShieldAlert className="size-3.5 shrink-0" aria-hidden />}
+            <span>{pill.label}</span>
+          </button>
+        ))}
+      </div>
 
       {/* Primary filter row */}
       <div className="mb-3 flex flex-col gap-2.5 lg:flex-row lg:items-center">
