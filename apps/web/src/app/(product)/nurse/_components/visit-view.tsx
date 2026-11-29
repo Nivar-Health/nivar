@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Banknote,
   Check,
   CheckCircle2,
@@ -29,6 +30,7 @@ import {
   Route,
   ShieldCheck,
   Video,
+  X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -53,6 +55,7 @@ import { Switch } from "@/components/ui/switch";
 import { UserAvatar } from "@/components/user-menu";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import type { BedsideActionTargetSection } from "@/lib/bedside-actions";
 import { demoMode } from "@/lib/features";
 import { EXPRESS_SLOT, firstName, formatINR, formatPhone, formatTime, scheduleLabel, vitalAssessment } from "@/lib/format";
 import { phoneDigits } from "@/lib/phone";
@@ -66,7 +69,10 @@ import {
   type ServiceCode,
   type TelemedConsent,
 } from "@/lib/types";
+import { useStatusAutoScroll } from "@/lib/use-status-auto-scroll";
 import { cn } from "@/lib/utils";
+import { formatBpReadingsBreakdown, formatScalarReadingsBreakdown } from "@/lib/vitals-avg";
+import { BedsideActionsCard } from "./bedside-actions-card";
 import { DeviceCard } from "./device-card";
 import { TestChips } from "./visit-bits";
 import {
@@ -144,12 +150,14 @@ function NurseProgress({ status }: { status: BookingStatus }) {
 }
 
 function Panel({
+  id,
   title,
   icon,
   action,
   children,
   className,
 }: {
+  id?: string;
   title?: string;
   icon?: ReactNode;
   action?: ReactNode;
@@ -157,7 +165,10 @@ function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-soft", className)}>
+    <section
+      id={id}
+      className={cn("flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-soft", className)}
+    >
       {title && (
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold [&_svg]:size-4 [&_svg]:text-muted-foreground">
@@ -700,11 +711,12 @@ function AddReadings({ booking, devices, children }: { booking: Booking; devices
   return (
     <section className="flex flex-col gap-3 pt-2">
       <button
+        id="add-readings-trigger"
         type="button"
         aria-expanded={open}
         aria-controls="add-readings"
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-dashed border-input bg-card px-4 py-3 text-left transition-colors outline-none hover:bg-muted/50 focus-ring"
+        className="flex min-h-14 w-full scroll-mt-24 items-center gap-3 rounded-2xl border border-dashed border-input bg-card px-4 py-3 text-left transition-colors outline-none hover:bg-muted/50 focus-ring"
       >
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-background">
           <Plus className="size-[18px]" aria-hidden />
@@ -732,6 +744,7 @@ function Workspace({
   onLeaveCall,
   onFinish,
   onFailedChange,
+  highlightStage,
 }: {
   booking: Booking;
   setBooking: (b: Booking) => void;
@@ -739,6 +752,7 @@ function Workspace({
   onLeaveCall: () => void;
   onFinish: () => void;
   onFailedChange: (title: string, failed: boolean) => void;
+  highlightStage?: BookingStatus | null;
 }) {
   const { user } = useAuth();
   const signalling = useSignalling();
@@ -752,21 +766,30 @@ function Workspace({
   const hasBookedVitals = nurseTests(booking.serviceCodes).some((c) => !isDevice(c));
 
   const deviceCard = (kind: DeviceKind) => (
-    <DeviceCard
-      key={kind}
-      kind={kind}
-      booking={booking}
-      booked={bookedDevice(kind)}
-      doctorName={doctor?.name}
-      heartRateHint={hr}
-      onSaved={setBooking}
-    />
+    <div key={kind} id={`nurse-device-${kind}`} className="scroll-mt-24">
+      <DeviceCard
+        kind={kind}
+        booking={booking}
+        booked={bookedDevice(kind)}
+        doctorName={doctor?.name}
+        heartRateHint={hr}
+        onSaved={setBooking}
+      />
+    </div>
   );
 
   return (
     <>
       {consult ? (
-        <Panel title="Doctor consult" icon={<Video />} className="border-foreground">
+        <Panel
+          id="nurse-consult-panel"
+          title="Doctor consult"
+          icon={<Video />}
+          className={cn(
+            "scroll-mt-20 border-foreground transition-shadow duration-300",
+            highlightStage === "consult" && "ring-2 ring-primary/45 ring-offset-2 ring-offset-background",
+          )}
+        >
           <DoctorCard booking={booking} />
           {/* The app cannot know whether the doctor is watching yet: say only what was done. */}
           <p className="text-sm text-muted-foreground">
@@ -793,38 +816,59 @@ function Workspace({
         <ReadinessPanel booking={booking} />
       )}
 
-      {hasBookedVitals && <SectionHeading>Vitals</SectionHeading>}
-      <VitalsPanel booking={booking} onSaved={setBooking} group="booked" onFailedChange={onFailedChange} />
+      <div
+        id="nurse-vitals-section"
+        className={cn(
+          "flex scroll-mt-20 flex-col gap-4 rounded-2xl transition-shadow duration-300",
+          highlightStage === "testing" && "ring-2 ring-primary/40 ring-offset-4 ring-offset-background",
+        )}
+      >
+        {hasBookedVitals && <SectionHeading>Vitals</SectionHeading>}
+        <VitalsPanel booking={booking} onSaved={setBooking} group="booked" onFailedChange={onFailedChange} />
 
-      {booked.length > 0 && (
-        <>
-          <SectionHeading aside={<span className="text-xs text-muted-foreground">Streams live to the doctor</span>}>
-            Smart devices
-          </SectionHeading>
-          {booked.map(deviceCard)}
-        </>
-      )}
+        {booked.length > 0 && (
+          <>
+            <SectionHeading aside={<span className="text-xs text-muted-foreground">Streams live to the doctor</span>}>
+              Smart devices
+            </SectionHeading>
+            {booked.map(deviceCard)}
+          </>
+        )}
 
-      <AddReadings booking={booking} devices={extra}>
-        <VitalsPanel booking={booking} onSaved={setBooking} group="optional" onFailedChange={onFailedChange} />
-        {extra.map(deviceCard)}
-      </AddReadings>
+        <AddReadings booking={booking} devices={extra}>
+          <VitalsPanel booking={booking} onSaved={setBooking} group="optional" onFailedChange={onFailedChange} />
+          {extra.map(deviceCard)}
+        </AddReadings>
+      </div>
     </>
   );
 }
 
-function SummaryRow({ label, value, flag }: { label: string; value: string; flag?: string | null }) {
+function SummaryRow({
+  label,
+  value,
+  sub,
+  flag,
+}: {
+  label: string;
+  value: string;
+  sub?: string | null;
+  flag?: string | null;
+}) {
   return (
-    <div className="flex items-center justify-between gap-3 py-2.5 text-sm first:pt-0 last:pb-0">
+    <div className="flex items-start justify-between gap-3 py-2.5 text-sm first:pt-0 last:pb-0">
       <span className="text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-2 text-right font-medium tabular-nums">
-        {value}
-        {flag && flag !== "Normal" && (
-          <span className="rounded-full bg-background px-1.5 py-px text-[10px] font-medium text-saffron ring-1 ring-saffron/35 ring-inset">
-            {flag}
-          </span>
-        )}
-      </span>
+      <div className="flex flex-col items-end gap-0.5 text-right">
+        <span className="flex items-center gap-2 font-medium tabular-nums">
+          {value}
+          {flag && flag !== "Normal" && (
+            <span className="rounded-full bg-background px-1.5 py-px text-[10px] font-medium text-saffron ring-1 ring-saffron/35 ring-inset">
+              {flag}
+            </span>
+          )}
+        </span>
+        {sub && <span className="text-[11px] text-muted-foreground tabular-nums">{sub}</span>}
+      </div>
     </div>
   );
 }
@@ -832,11 +876,12 @@ function SummaryRow({ label, value, flag }: { label: string; value: string; flag
 function DonePanel({ booking }: { booking: Booking }) {
   const v = booking.vitals ?? {};
   const doctor = populated(booking.doctor);
-  const rows: { label: string; value: string; flag?: string | null }[] = [];
+  const rows: { label: string; value: string; sub?: string | null; flag?: string | null }[] = [];
   if (v.bpSystolic != null && v.bpDiastolic != null)
     rows.push({
       label: "Blood pressure",
       value: `${v.bpSystolic}/${v.bpDiastolic} mmHg`,
+      sub: formatBpReadingsBreakdown(v),
       flag: vitalAssessment("bp", {
         systolic: v.bpSystolic,
         diastolic: v.bpDiastolic,
@@ -846,25 +891,36 @@ function DonePanel({ booking }: { booking: Booking }) {
     rows.push({
       label: "Blood sugar",
       value: `${v.sugar} mg/dL`,
+      sub: formatScalarReadingsBreakdown(v.readings?.sugar),
       flag: vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType }).label,
     });
   if (v.heartRate != null)
     rows.push({
       label: "Heart rate",
       value: `${v.heartRate} bpm`,
+      sub: formatScalarReadingsBreakdown(v.readings?.heartRate),
       flag: vitalAssessment("heartRate", v.heartRate).label,
     });
   if (v.spo2 != null)
     rows.push({
       label: "Oxygen (SpO2)",
       value: `${v.spo2}%`,
+      sub: formatScalarReadingsBreakdown(v.readings?.spo2),
       flag: vitalAssessment("spo2", v.spo2).label,
     });
   if (v.temperatureF != null)
     rows.push({
       label: "Temperature",
       value: `${v.temperatureF} °F`,
+      sub: formatScalarReadingsBreakdown(v.readings?.temperatureF, { decimals: 1 }),
       flag: vitalAssessment("temperature", v.temperatureF).label,
+    });
+  if (v.respiratoryRate != null)
+    rows.push({
+      label: "Respiratory rate",
+      value: `${v.respiratoryRate} /min`,
+      sub: formatScalarReadingsBreakdown(v.readings?.respiratoryRate),
+      flag: v.respiratoryRate <= 11 ? "Low" : v.respiratoryRate >= 21 ? "High" : "Normal",
     });
   if (v.weightKg != null) rows.push({ label: "Weight", value: `${v.weightKg} kg` });
   if (booking.ecg)
@@ -878,7 +934,7 @@ function DonePanel({ booking }: { booking: Booking }) {
   const lastNurseStep = [...booking.timeline].reverse().find((t) => t.status === "consult" || t.status === "reporting");
 
   return (
-    <>
+    <div id="nurse-done-panel" className="flex scroll-mt-20 flex-col gap-4">
       <section className="flex flex-col items-center gap-3 rounded-3xl border border-border bg-card px-6 py-8 text-center">
         <span className="relative flex size-16 items-center justify-center">
           <span className="absolute inset-0 animate-ping rounded-full bg-signal/20 [animation-iteration-count:2]" />
@@ -903,7 +959,7 @@ function DonePanel({ booking }: { booking: Booking }) {
           </div>
         </Panel>
       )}
-    </>
+    </div>
   );
 }
 
@@ -1200,6 +1256,16 @@ function plural(n: number, word: string) {
 
 type Confirm = "share" | "arrive" | "consult" | "finish";
 
+const NURSE_SCROLL_TRIGGER_STATUSES: BookingStatus[] = ["arrived", "testing", "consult", "reporting", "completed"];
+
+const NURSE_STAGE_JUMP_LABELS: Partial<Record<BookingStatus, string>> = {
+  arrived: "Marked arrived — view prep checklist",
+  testing: "Tests started — jump to Vitals & Devices",
+  consult: "Doctor started video consult — jump to call",
+  reporting: "Consult ended — view visit summary",
+  completed: "Doctor published report — view summary",
+};
+
 function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b: Booking) => void }) {
   const { user } = useAuth();
   const [pending, setPending] = useState<BookingStatus | null>(null);
@@ -1207,8 +1273,10 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [inCall, setInCall] = useState(false);
   const [unsaved, setUnsaved] = useState<string[]>([]);
+  const [highlightStage, setHighlightStage] = useState<BookingStatus | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const coolTimer = useRef<number | null>(null);
+  const highlightTimer = useRef<number | null>(null);
   const status = booking.status;
   const booker = bookedBy(booking);
   const patientFirst = firstName(booking.patient.name);
@@ -1226,9 +1294,63 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
   useEffect(
     () => () => {
       if (coolTimer.current) window.clearTimeout(coolTimer.current);
+      if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
     },
     [],
   );
+
+  const resolveStageTarget = useCallback((next: BookingStatus): HTMLElement | string | null => {
+    if (next === "consult") {
+      return document.querySelector<HTMLElement>("#nurse-consult-panel") ?? "#nurse-stage-top";
+    }
+    if (next === "testing") {
+      return document.querySelector<HTMLElement>("#nurse-vitals-section") ?? "#nurse-stage-top";
+    }
+    if (next === "reporting" || next === "completed") {
+      return document.querySelector<HTMLElement>("#nurse-done-panel") ?? "#nurse-stage-top";
+    }
+    return "#nurse-stage-top";
+  }, []);
+
+  const flashStageHighlight = useCallback((next: BookingStatus) => {
+    setHighlightStage(next);
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightStage(null), 1600);
+  }, []);
+
+  const { jumpPrompt, scrollToTarget, dismissPrompt } = useStatusAutoScroll(status, {
+    triggerStatuses: NURSE_SCROLL_TRIGGER_STATUSES,
+    resolveTarget: resolveStageTarget,
+    onBeforeScroll: flashStageHighlight,
+    block: "start",
+    guardTyping: true,
+    labels: NURSE_STAGE_JUMP_LABELS,
+  });
+
+  const jumpToBedsideTarget = useCallback((target: BedsideActionTargetSection, actionCode?: string | null) => {
+    let selector = "#nurse-stage-top";
+    if (actionCode === "REPEAT_BP_5M" || actionCode === "POSTURAL_BP") selector = "#vital-card-bp";
+    else if (actionCode === "RECHECK_SPO2") selector = "#vital-card-spo2";
+    else if (actionCode === "CHECK_GRBS") selector = "#vital-card-sugar";
+    else if (actionCode === "TEMP_RECHECK") selector = "#vital-card-temperature";
+    else if (target === "vitals") selector = "#nurse-vitals-section";
+    else if (target === "ecg") selector = "#nurse-device-ecg";
+    else if (target === "stethoscope") selector = "#nurse-device-stethoscope";
+    else if (target === "video") selector = "#nurse-consult-panel";
+
+    let el = document.querySelector<HTMLElement>(selector);
+    // If target card is inside collapsed "Add another reading", jump to its trigger button instead.
+    if (!el || el.offsetParent === null) {
+      el =
+        document.querySelector<HTMLElement>("#add-readings-trigger") ??
+        document.querySelector<HTMLElement>("#nurse-vitals-section") ??
+        document.querySelector<HTMLElement>("#nurse-stage-top");
+    }
+    if (!el) return;
+    const reduce =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, []);
 
   const onFailedChange = useCallback((title: string, failed: boolean) => {
     setUnsaved((prev) => {
@@ -1247,9 +1369,11 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
         setCooling(true);
         if (coolTimer.current) window.clearTimeout(coolTimer.current);
         coolTimer.current = window.setTimeout(() => setCooling(false), STEP_GUARD_MS);
-        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         headingRef.current?.focus({ preventScroll: true });
-        window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+        if (to === "en_route") {
+          const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+        }
       } catch (err) {
         toast.error(errorMessage(err, "Couldn't update the visit."));
       } finally {
@@ -1485,37 +1609,72 @@ function VisitScreen({ booking, setBooking }: { booking: Booking; setBooking: (b
 
   return (
     <div className="flex flex-col gap-4 pb-28">
+      {/* Floating stage jump pill when a transition arrives while the nurse is typing a vital */}
+      {jumpPrompt && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-fade-up items-center gap-2 rounded-full bg-primary py-1.5 pr-2 pl-3.5 text-xs font-semibold text-white shadow-lift lg:left-[calc(50%+8rem)]"
+        >
+          <span className="live-dot size-2 shrink-0 text-signal" aria-hidden />
+          <button
+            type="button"
+            onClick={scrollToTarget}
+            className="inline-flex min-w-0 items-center gap-1.5 text-left text-white outline-none focus-ring"
+          >
+            <span className="truncate">{jumpPrompt.label}</span>
+            <ArrowUp className="size-3.5 shrink-0" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={dismissPrompt}
+            aria-label="Dismiss stage jump banner"
+            className="grid size-7 shrink-0 place-items-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white outline-none focus-ring"
+          >
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      )}
+
       <VisitHeader booking={booking} headingRef={headingRef} />
       <NurseProgress status={status} />
       <p role="status" className="sr-only">
         {STEP_ANNOUNCEMENT[status] ?? ""}
       </p>
 
-      {/* Immediate NEWS2 / Critical Vital Red-Flag Warning Banner */}
-      {status !== "cancelled" && <RedFlagBanner booking={booking} mode="nurse" />}
+      <div id="nurse-stage-top" className="flex scroll-mt-20 flex-col gap-4">
+        {/* Immediate NEWS2 / Critical Vital Red-Flag Warning Banner */}
+        {status !== "cancelled" && <RedFlagBanner booking={booking} mode="nurse" />}
 
-      {/* Tweak #2: Pay-at-Visit Collection Card (arrived..completed) */}
-      <CollectPaymentPanel booking={booking} onSaved={setBooking} />
+        {/* Item #7: Live Doctor Bedside Action Suggestions Checklist */}
+        {status !== "cancelled" && (
+          <BedsideActionsCard bookingId={booking.id} onJumpToTarget={jumpToBedsideTarget} />
+        )}
 
-      {/* TPG 2020 §4.3 Bedside Informed Consent Toggle */}
-      {onSite && <TelemedConsentPanel booking={booking} onSaved={setBooking} />}
+        {/* Tweak #2: Pay-at-Visit Collection Card (arrived..completed) */}
+        <CollectPaymentPanel booking={booking} onSaved={setBooking} />
 
-      {status === "assigned" && <VisitBrief booking={booking} />}
-      {(status === "assigned" || status === "en_route") && (
-        <TripPanel booking={booking} sharing={sharing} nurseName={user?.name} family={family} />
-      )}
-      {status === "assigned" && <ReviewingDoctor booking={booking} />}
-      {status === "arrived" && <ArrivedPanel booking={booking} />}
-      {workspace && (
-        <Workspace
-          booking={booking}
-          setBooking={setBooking}
-          inCall={inCall}
-          onLeaveCall={() => setInCall(false)}
-          onFinish={() => setConfirm("finish")}
-          onFailedChange={onFailedChange}
-        />
-      )}
+        {/* TPG 2020 §4.3 Bedside Informed Consent Toggle */}
+        {onSite && <TelemedConsentPanel booking={booking} onSaved={setBooking} />}
+
+        {status === "assigned" && <VisitBrief booking={booking} />}
+        {(status === "assigned" || status === "en_route") && (
+          <TripPanel booking={booking} sharing={sharing} nurseName={user?.name} family={family} />
+        )}
+        {status === "assigned" && <ReviewingDoctor booking={booking} />}
+        {status === "arrived" && <ArrivedPanel booking={booking} />}
+        {workspace && (
+          <Workspace
+            booking={booking}
+            setBooking={setBooking}
+            inCall={inCall}
+            onLeaveCall={() => setInCall(false)}
+            onFinish={() => setConfirm("finish")}
+            onFailedChange={onFailedChange}
+            highlightStage={highlightStage}
+          />
+        )}
+      </div>
 
       {/* Private RN <-> Doctor Bedside Cue Bar */}
       {onSite && <CueBar bookingId={booking.id} role="nurse" />}
