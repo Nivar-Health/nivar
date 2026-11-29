@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { fetchAuthenticatedFile, openAuthenticatedFile } from "@/components/doctor/auth-file";
+import { ClinicalVisitTracker } from "@/components/doctor/clinical-visit-tracker";
 import { LongitudinalHistory, type PatientHistoryResponse } from "@/components/doctor/longitudinal-history";
 import { Button } from "@/components/ui/button";
 import {
@@ -243,15 +244,18 @@ function CareTeam({ booking }: { booking: Booking }) {
   return (
     <Panel title="Bedside RN Care Team" icon={<Users />}>
       {nurse ? (
-        <div className="flex items-center gap-2.5">
-          <UserAvatar name={nurse.name} size="sm" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold">{nurse.name}</p>
-            <p className="truncate text-[11px] text-muted-foreground">{nurse.qualifications ?? "Nivar RN"}</p>
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <UserAvatar name={nurse.name} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold">{nurse.name}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{nurse.qualifications ?? "Nivar RN"}</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
+              {statusText[booking.status] ?? "RN"}
+            </span>
           </div>
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
-            {statusText[booking.status] ?? "RN"}
-          </span>
+          <ClinicalVisitTracker booking={booking} compact className="rounded-xl border border-border/70 bg-muted/35 p-2" />
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">No nurse assigned yet.</p>

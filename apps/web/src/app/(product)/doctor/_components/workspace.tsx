@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Activity,
   AlertOctagon,
+  ArrowDown,
   ArrowLeft,
   ChevronDown,
   FilePenLine,
@@ -17,8 +18,10 @@ import {
   Timer,
   UserRound,
   Video,
+  X,
 } from "lucide-react";
 import { LogoMark } from "@/components/brand/logo";
+import { ClinicalVisitTracker } from "@/components/doctor/clinical-visit-tracker";
 import { CueBar } from "@/components/doctor/cue-bar";
 import { DutyStatusControl } from "@/components/doctor/duty-status-control";
 import { usePatientHistory, type PatientHistoryResponse } from "@/components/doctor/longitudinal-history";
@@ -55,7 +58,8 @@ import {
   useSocketEvent,
   type DeviceStatusMap,
 } from "@/lib/socket";
-import type { Booking, BookingRemovedEvent, ClinicalAlert } from "@/lib/types";
+import { populated, type Booking, type BookingRemovedEvent, type BookingStatus, type ClinicalAlert } from "@/lib/types";
+import { useStatusAutoScroll } from "@/lib/use-status-auto-scroll";
 import { cn } from "@/lib/utils";
 import { GENDER_SHORT } from "./clinical";
 import { ConsultPanel } from "./consult-panel";
@@ -251,7 +255,7 @@ function ClinicalSafetyTopBar({
         <span className="h-6 w-px shrink-0 bg-border" aria-hidden />
 
         {booking ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="min-w-0 shrink-0">
               <p className="truncate text-sm leading-tight font-bold text-foreground">
                 {booking.patient.name}{" "}
@@ -290,7 +294,8 @@ function ClinicalSafetyTopBar({
               />
             )}
 
-            <StatusBadge status={booking.status} audience="staff" size="sm" className="hidden 2xl:inline-flex" />
+            {/* Unhidden from md+ (#2) */}
+            <StatusBadge status={booking.status} audience="staff" size="sm" className="hidden md:inline-flex" />
             <LiveIndicator live={live} />
           </div>
         ) : (
@@ -320,10 +325,11 @@ function ClinicalSafetyTopBar({
 }
 
 // ---------------------------------------------------------------------------
-// Zero-Scroll 3-Column Cockpit Body (+ Responsive Tablet / Mobile Tabs)
+// Zero-Scroll 3-Column Cockpit Body (+ Single-Mount Zero-Drop Mobile Tabs)
 // ---------------------------------------------------------------------------
 
 type MobilePane = "stage" | "patient" | "clinical";
+const DOCTOR_AUTO_SCROLL_STATUSES: BookingStatus[] = ["consult", "reporting", "completed"];
 
 function WorkspaceBody({
   booking,
@@ -347,14 +353,54 @@ function WorkspaceBody({
   onOpenShortcuts: () => void;
 }) {
   const report = useReportDraft(booking, setBooking);
-  const [clinicalTab, setClinicalTab] = useState<ClinicalTab>("soap");
+  const [clinicalTab, setClinicalTab] = useState<ClinicalTab>(() =>
+    booking.status === "reporting" ? "orders" : "soap",
+  );
   const [mobilePane, setMobilePane] = useState<MobilePane>(() =>
     booking.status === "reporting" || booking.status === "completed" ? "clinical" : "stage",
   );
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [videoPip, setVideoPip] = useState(false);
 
   const completed = booking.status === "completed";
   const cancelled = booking.status === "cancelled";
+  const nurse = populated(booking.nurse);
+
+  // Smart status-transition auto-scroll (#12):
+  // - `consult` -> focus Video Stage
+  // - `reporting` -> focus Step 3 Review & Publish
+  // - `completed` -> focus Sealed Summary
+  // Guards active typing by showing a 1-tap non-intrusive jump pill!
+  const resolveAutoScrollTarget = useCallback((next: BookingStatus) => {
+    if (next === "consult") return "#video-consult";
+    if (next === "reporting") return "#doctor-clinical-editor";
+    if (next === "completed") return "#doctor-clinical-summary";
+    return null;
+  }, []);
+
+  const handleBeforeAutoScroll = useCallback((next: BookingStatus) => {
+    if (next === "consult") {
+      setMobilePane("stage");
+    } else if (next === "reporting") {
+      setMobilePane("clinical");
+      setClinicalTab("orders");
+    } else if (next === "completed") {
+      setMobilePane("clinical");
+    }
+  }, []);
+
+  const { jumpPrompt, scrollToTarget, dismissPrompt } = useStatusAutoScroll(booking.status, {
+    triggerStatuses: DOCTOR_AUTO_SCROLL_STATUSES,
+    resolveTarget: resolveAutoScrollTarget,
+    onBeforeScroll: handleBeforeAutoScroll,
+    block: "start",
+    guardTyping: true,
+    labels: {
+      consult: "Video consult is live — Jump to video stage",
+      reporting: "Consult ended — Jump to Step 3 Review & Publish",
+      completed: "Report signed & published — View summary",
+    },
+  });
 
   const focusRedFlag = useCallback(() => {
     const el = document.getElementById("red-flag-alert-banner");
@@ -390,67 +436,45 @@ function WorkspaceBody({
     },
   });
 
-  const col1Content = (
-    <PatientColumn booking={booking} history={history} historyLoading={historyLoading} />
-  );
-
-  const col2Content = (
-    <div className="flex flex-col gap-3">
-      <ConsultPanel
-        booking={booking}
-        onStartConsult={report.startConsult}
-        starting={report.busy === "starting"}
-        onEndConsult={report.endCall}
-        ending={report.busy === "ending"}
-      />
-      <VitalsStrip vitals={booking.vitals} liveHeartRate={ecg.heartRate} />
-      <section className="flex flex-col gap-4 rounded-2xl border bg-card p-3.5 shadow-soft" aria-label="Telemetry deck">
-        <EcgPanel
-          booking={booking}
-          feed={ecg}
-          status={devices}
-          draft={completed ? undefined : report.draft}
-          onUpdateDraft={completed ? undefined : report.setDraft}
-          readOnly={completed || cancelled}
-          onNeedFullSamples={reload}
-        />
-        <div className="h-px bg-border" />
-        <StethPanel
-          booking={booking}
-          feed={steth}
-          status={devices}
-          draft={completed ? undefined : report.draft}
-          onUpdateDraft={completed ? undefined : report.setDraft}
-          readOnly={completed || cancelled}
-          onNeedFullSamples={reload}
-        />
-      </section>
-      {!cancelled && <CueBar bookingId={booking.id} role="doctor" compact />}
-    </div>
-  );
-
-  const col3Content =
-    completed && booking.report ? (
-      <ReportSummary booking={booking} report={booking.report} onBookingUpdated={setBooking} />
-    ) : cancelled ? (
-      <div className="rounded-2xl border border-dashed bg-card px-5 py-10 text-center text-sm text-muted-foreground">
-        This visit was cancelled{booking.cancelReason ? ` (${booking.cancelReason})` : ""}. No clinical report is required.
-      </div>
-    ) : (
-      <ReportEditor
-        booking={booking}
-        report={report}
-        onBookingUpdated={setBooking}
-        activeTab={clinicalTab}
-        onTabChange={setClinicalTab}
-        previewOpen={previewOpen}
-        onPreviewOpenChange={setPreviewOpen}
-        onJumpToEcg={jumpToEcg}
-      />
-    );
+  // Keep VideoCall mounted via CSS visibility on mobile (never unmounts when switching tabs!).
+  // When floating PiP is active on mobile and user switches to `patient` or `clinical` tab,
+  // keep the stage wrapper rendered while hiding only the inline non-PiP telemetry cards.
+  const stageHiddenOnMobile = mobilePane !== "stage";
+  const keepStageWrapperForPip = stageHiddenOnMobile && videoPip;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* Slim 38px Pinned Live Nurse & Patient Visit Progress Strip (#2) */}
+      <ClinicalVisitTracker booking={booking} />
+
+      {/* Non-intrusive Auto-Scroll Jump Pill when Doctor is actively typing (#12) */}
+      {jumpPrompt && (
+        <div
+          role="status"
+          className="fixed top-[104px] left-1/2 z-40 -translate-x-1/2 animate-in fade-in slide-in-from-top-2 duration-200"
+        >
+          <div className="flex items-center gap-2 rounded-full border border-white/15 bg-primary py-1.5 pr-2 pl-3.5 text-xs font-semibold text-white shadow-lift">
+            <span className="live-dot size-1.5 text-signal" aria-hidden />
+            <span>{jumpPrompt.label}</span>
+            <button
+              type="button"
+              onClick={scrollToTarget}
+              className="inline-flex h-6 items-center gap-1 rounded-full bg-white px-2.5 text-[11px] font-bold text-ink hover:bg-white/90"
+            >
+              Jump <ArrowDown className="size-3" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss jump prompt"
+              onClick={dismissPrompt}
+              className="grid size-6 place-items-center rounded-full text-white/75 hover:bg-white/15 hover:text-white"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Pinned Closed-Loop Red-Flag Alert Banner */}
       <div className="shrink-0 px-3 pt-2.5 lg:px-4">
         <RedFlagBanner booking={booking} mode="doctor" onBookingUpdated={setBooking} />
@@ -463,7 +487,7 @@ function WorkspaceBody({
             [
               { id: "stage", label: "Video & Telemetry", icon: Activity },
               { id: "patient", label: "Patient & EHR", icon: UserRound },
-              { id: "clinical", label: completed ? "Signed Report" : "SOAP, e-Rx & Sign", icon: FilePenLine },
+              { id: "clinical", label: completed ? "Signed Report" : "Rx & Sign", icon: FilePenLine },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -488,25 +512,109 @@ function WorkspaceBody({
         </div>
       </div>
 
-      {/* Desktop >= 1280px: Zero-Scroll 3-Column Clinical Cockpit (24% | 38% | 38%) */}
-      <div className="hidden min-h-0 flex-1 gap-3.5 p-3.5 xl:grid xl:grid-cols-[24%_minmax(0,38%)_minmax(0,38%)] xl:overflow-hidden">
-        <aside className="min-h-0 overflow-y-auto pr-1" aria-label="Patient context and longitudinal history">
-          {col1Content}
+      {/* Single Unified Responsive 3-Column Clinical Cockpit (Zero-Drop Mounted Video!)
+          - Desktop >= 1280px (`xl:`): 24% | 38% | 38% with `pb-16` clearance for bottom PiP & Chat Dock.
+          - Tablet / Mobile (< 1280px): toggles pane visibility via CSS `hidden` so <VideoCall> NEVER unmounts! */}
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 px-3 py-3.5 pb-28 xl:grid xl:grid-cols-[24%_minmax(0,38%)_minmax(0,38%)] xl:overflow-hidden xl:p-3.5 xl:pb-16">
+        {/* Column 1: Patient & Longitudinal History */}
+        <aside
+          className={cn("min-h-0 xl:block xl:overflow-y-auto xl:pr-1", mobilePane !== "patient" && "hidden")}
+          aria-label="Patient context and longitudinal history"
+        >
+          <PatientColumn booking={booking} history={history} historyLoading={historyLoading} />
         </aside>
-        <section className="min-h-0 overflow-y-auto pr-1" aria-label="Video, vitals, telemetry and RN cues">
-          {col2Content}
+
+        {/* Column 2: Video Call, Bedside Suggestions, Vitals Deck, ECG & Stethoscope */}
+        <section
+          className={cn(
+            "min-h-0 xl:block xl:overflow-y-auto xl:pr-1",
+            stageHiddenOnMobile && !keepStageWrapperForPip && "hidden",
+          )}
+          aria-label="Video, vitals and live telemetry"
+        >
+          <div className="flex flex-col gap-3">
+            <ConsultPanel
+              booking={booking}
+              liveHeartRate={ecg.heartRate}
+              onStartConsult={report.startConsult}
+              starting={report.busy === "starting"}
+              onEndConsult={report.endCall}
+              ending={report.busy === "ending"}
+              pip={videoPip}
+              onPipChange={setVideoPip}
+              hideChrome={keepStageWrapperForPip}
+            />
+            <div className={cn("flex flex-col gap-3", keepStageWrapperForPip && "hidden xl:flex")}>
+              <VitalsStrip vitals={booking.vitals} liveHeartRate={ecg.heartRate} />
+              <section
+                className="flex flex-col gap-4 rounded-2xl border bg-card p-3.5 shadow-soft"
+                aria-label="Telemetry deck"
+              >
+                <EcgPanel
+                  booking={booking}
+                  feed={ecg}
+                  status={devices}
+                  draft={completed ? undefined : report.draft}
+                  onUpdateDraft={completed ? undefined : report.setDraft}
+                  readOnly={completed || cancelled}
+                  onNeedFullSamples={reload}
+                />
+                <div className="h-px bg-border" />
+                <StethPanel
+                  booking={booking}
+                  feed={steth}
+                  status={devices}
+                  draft={completed ? undefined : report.draft}
+                  onUpdateDraft={completed ? undefined : report.setDraft}
+                  readOnly={completed || cancelled}
+                  onNeedFullSamples={reload}
+                />
+              </section>
+            </div>
+          </div>
         </section>
-        <section className="flex min-h-0 flex-col overflow-hidden" aria-label="SOAP, e-Rx and report sign-off">
-          {col3Content}
+
+        {/* Column 3: 3-Step Guided Clinical & Prescription Wizard OR Sealed Report Summary */}
+        <section
+          id={completed ? "doctor-clinical-summary" : "doctor-clinical-editor"}
+          className={cn(
+            "scroll-mt-24 flex min-h-0 flex-col xl:flex xl:overflow-hidden",
+            mobilePane !== "clinical" && "hidden",
+          )}
+          aria-label="Clinical assessment, e-Rx and report sign-off"
+        >
+          {completed && booking.report ? (
+            <ReportSummary booking={booking} report={booking.report} onBookingUpdated={setBooking} />
+          ) : cancelled ? (
+            <div className="rounded-2xl border border-dashed bg-card px-5 py-10 text-center text-sm text-muted-foreground">
+              This visit was cancelled{booking.cancelReason ? ` (${booking.cancelReason})` : ""}. No clinical report is
+              required.
+            </div>
+          ) : (
+            <ReportEditor
+              booking={booking}
+              report={report}
+              onBookingUpdated={setBooking}
+              activeTab={clinicalTab}
+              onTabChange={setClinicalTab}
+              previewOpen={previewOpen}
+              onPreviewOpenChange={setPreviewOpen}
+              onJumpToEcg={jumpToEcg}
+            />
+          )}
         </section>
       </div>
 
-      {/* Tablet & Mobile (< 1280px): Tabbed Triage Layout */}
-      <div className="flex-1 px-3 py-3.5 pb-10 xl:hidden">
-        {mobilePane === "stage" && col2Content}
-        {mobilePane === "patient" && col1Content}
-        {mobilePane === "clinical" && col3Content}
-      </div>
+      {/* LinkedIn-Style Collapsible Floating Bottom-Right Clinical Chat Dock (#3) */}
+      {!cancelled && (
+        <CueBar
+          bookingId={booking.id}
+          role="doctor"
+          patientName={booking.patient.name}
+          bookingCode={booking.code}
+          counterpartName={nurse?.name}
+        />
+      )}
     </div>
   );
 }
@@ -644,7 +752,7 @@ export function ConsultWorkspace({ bookingId }: { bookingId: string }) {
           </DialogHeader>
           <dl className="flex flex-col divide-y divide-border text-sm">
             {[
-              { keys: "Alt + 1 / 2 / 3", desc: "Switch clinical tabs: SOAP / e-Rx / Orders & Sign" },
+              { keys: "Alt + 1 / 2 / 3", desc: "Jump wizard steps: 1 Assessment / 2 e-Rx / 3 Review & Publish" },
               { keys: "Alt + A", desc: "Focus active Red-Flag Clinical Alert banner" },
               { keys: "⌘ / Ctrl + S", desc: "Force-save clinical draft to server" },
               { keys: "⌘ / Ctrl + Enter", desc: "Open Annexure-2 Preview & Sign modal (never silent publish)" },

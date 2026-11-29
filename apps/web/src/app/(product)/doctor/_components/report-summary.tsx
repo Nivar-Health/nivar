@@ -13,14 +13,20 @@ import {
   HeartPulse,
   Loader2,
   MessageCircle,
-  Pill,
-  ShieldCheck,
   Siren,
   Sparkles,
   Stethoscope,
 } from "lucide-react";
 import { toast } from "sonner";
+import { LogoMark } from "@/components/brand/logo";
 import { openAuthenticatedFile } from "@/components/doctor/auth-file";
+import {
+  AveragedVitalsStrip,
+  PrescriptionTimetable,
+  QuietSealFooter,
+  ReturnPrecautionsBox,
+  VerifiedRecordPill,
+} from "@/components/doctor/prescription-blocks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,7 +43,6 @@ import { api, errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { populated, type Booking, type ClinicalReport, type Report } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { frequencyLabel } from "./clinical";
 
 interface ShareResponse {
   token: string;
@@ -50,10 +55,11 @@ interface ShareResponse {
 }
 
 /**
- * Post-Publish Sealed Clinical Report View.
- * Displays immutable SHA-256 verification badge, RMP Reg # + Qualification (supports MBBS alone),
- * authenticated PDF download (`/api/files/[pdfFileId]`), DPDP-safe WhatsApp/Copy share link,
- * and immutable signed Addendum workflow (`POST /api/bookings/[id]/report/addendum`).
+ * Post-Publish Branded Clinical Report View (Doctor Portal #5).
+ * - Deep Nivar Teal letterhead + calm green Verified Clinical Record pill (no noisy top SHA-256 hex bar)
+ * - Averaged vitals provenance + Doctor-signed ECG/Stethoscope + UPPERCASE M-A-N prescription timetable
+ * - Quiet Seal ID footer (`Seal ID: NV-XXXX-XXXX`) with expandable Authenticity details
+ * - Authenticated Official PDF download, DPDP-safe WhatsApp/Copy share link, and signed Addendum workflow.
  */
 export function ReportSummary({
   booking,
@@ -82,7 +88,6 @@ export function ReportSummary({
   const emergencyReferral = Boolean(report.emergencyReferral ?? clinical?.emergencyReferral);
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [copiedHash, setCopiedHash] = useState(false);
 
   // Share state
   const [sharing, setSharing] = useState(false);
@@ -111,18 +116,6 @@ export function ReportSummary({
       toast.error(err instanceof Error ? err.message : "Couldn't download PDF.");
     } finally {
       setDownloadingPdf(false);
-    }
-  };
-
-  const handleCopySha = async () => {
-    if (!sha256) return;
-    try {
-      await navigator.clipboard.writeText(sha256);
-      setCopiedHash(true);
-      toast.success("Full SHA-256 verification hash copied");
-      window.setTimeout(() => setCopiedHash(false), 2000);
-    } catch {
-      toast.error("Couldn't copy hash.");
     }
   };
 
@@ -182,24 +175,42 @@ export function ReportSummary({
   };
 
   return (
-    <article className={cn("flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-soft", className)}>
-      {/* Sealed Header + Verification Badge + Actions */}
-      <header className="flex flex-col gap-3 border-b bg-[#ECFDF5]/45 px-4 py-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#16A34A]/50 bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#166534] uppercase">
-                <ShieldCheck className="size-3" aria-hidden />
-                Immutable Sealed · v{version}
-              </span>
-              {report.publishedAt && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-                  <CheckCircle2 className="size-3 text-success" />
-                  {formatDateTime(report.publishedAt)}
-                </span>
-              )}
+    <article
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-soft",
+        className,
+      )}
+    >
+      {/* Branded Deep Nivar Teal Clinic Letterhead + Actions */}
+      <header className="shrink-0">
+        <div className="bg-primary px-4 py-3 text-white">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <LogoMark variant="light" className="size-8 shrink-0" />
+              <div>
+                <p className="font-display text-lg leading-none font-semibold tracking-tight">nivar.</p>
+                <p className="mt-0.5 text-[10.5px] text-white/80">
+                  Signed Clinical Record · <span className="font-mono">{booking.code}</span>
+                </p>
+              </div>
             </div>
-            <h3 className="mt-1 font-display text-lg leading-tight text-foreground">
+            {report.publishedAt && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10.5px] font-medium text-white tabular-nums">
+                <CheckCircle2 className="size-3 text-[#86EFAC]" aria-hidden />
+                {formatDateTime(report.publishedAt)}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="h-1 bg-[#147A74]/35" />
+
+        <div className="flex flex-col gap-2.5 border-b bg-[#F6FAFB]/90 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <VerifiedRecordPill version={version} />
+          </div>
+
+          <div>
+            <h3 className="font-display text-lg leading-tight font-semibold text-foreground">
               {report.diagnosis || "Not specified"}
             </h3>
             {icd10Codes.length > 0 && (
@@ -207,7 +218,7 @@ export function ReportSummary({
                 {icd10Codes.map((c) => (
                   <span
                     key={c}
-                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground"
+                    className="rounded border border-border bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground"
                   >
                     {c}
                   </span>
@@ -215,100 +226,107 @@ export function ReportSummary({
               </div>
             )}
           </div>
-        </div>
 
-        {/* Cryptographic SHA-256 Pill */}
-        {sha256 && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#16A34A]/30 bg-white px-2.5 py-1.5 text-[11px]">
-            <span className="truncate font-mono text-[#166534]">
-              <strong>SHA-256:</strong> {sha256.slice(0, 24)}…{sha256.slice(-8)}
-            </span>
-            <button
+          {clinical?.addendumReason && (
+            <div className="rounded-lg border border-[#3B82F6]/35 bg-[#EFF6FF] px-2.5 py-1.5 text-xs text-[#1E40AF]">
+              <strong>Addendum v{version} Reason:</strong> {clinical.addendumReason}
+            </div>
+          )}
+
+          {emergencyReferral && (
+            <div className="flex items-center gap-2 rounded-lg border-2 border-[#DC2626] bg-[#FDE8E8] px-2.5 py-1.5 text-xs font-bold text-[#9B1C1C]">
+              <Siren className="size-4 shrink-0" aria-hidden />
+              EMERGENCY REFERRAL (108 / ER) ADVISED
+            </div>
+          )}
+
+          {/* Primary Post-Publish Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
               type="button"
-              onClick={() => void handleCopySha()}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold text-foreground hover:bg-muted"
+              size="sm"
+              disabled={!pdfFileId || downloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="h-8 flex-1 text-xs"
             >
-              {copiedHash ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-              {copiedHash ? "Copied" : "Copy hash"}
-            </button>
+              {downloadingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+              Download Official PDF
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={sharing}
+              onClick={() => void handleGenerateShare()}
+              className="h-8 flex-1 bg-white text-xs"
+            >
+              {sharing ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <MessageCircle className="size-3.5 text-[#14794f]" />
+              )}
+              Share DPDP Link
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setAddendumDiagnosis(report.diagnosis || "");
+                setAddendumSummary(report.summary || "");
+                setAddendumFollowUp(report.followUp || "");
+                setAddendumEmergency(emergencyReferral);
+                setAddendumOpen(true);
+              }}
+              className="h-8 bg-white text-xs"
+            >
+              <FilePlus2 className="size-3.5" />
+              Addendum
+            </Button>
           </div>
-        )}
-
-        {/* Addendum Reason Banner (when v2+) */}
-        {clinical?.addendumReason && (
-          <div className="rounded-lg border border-[#3B82F6]/35 bg-[#EFF6FF] px-2.5 py-1.5 text-xs text-[#1E40AF]">
-            <strong>Addendum v{version} Reason:</strong> {clinical.addendumReason}
-          </div>
-        )}
-
-        {emergencyReferral && (
-          <div className="flex items-center gap-2 rounded-lg border-2 border-[#DC2626] bg-[#FDE8E8] px-2.5 py-1.5 text-xs font-bold text-[#9B1C1C]">
-            <Siren className="size-4 shrink-0" aria-hidden />
-            EMERGENCY REFERRAL (108 / ER) ADVISED
-          </div>
-        )}
-
-        {/* Primary Post-Publish Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            disabled={!pdfFileId || downloadingPdf}
-            onClick={() => void handleDownloadPdf()}
-            className="h-8 flex-1 text-xs"
-          >
-            {downloadingPdf ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-            Download Official PDF
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={sharing}
-            onClick={() => void handleGenerateShare()}
-            className="h-8 flex-1 bg-white text-xs"
-          >
-            {sharing ? <Loader2 className="size-3.5 animate-spin" /> : <MessageCircle className="size-3.5 text-[#14794f]" />}
-            Share DPDP Link
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setAddendumDiagnosis(report.diagnosis || "");
-              setAddendumSummary(report.summary || "");
-              setAddendumFollowUp(report.followUp || "");
-              setAddendumEmergency(emergencyReferral);
-              setAddendumOpen(true);
-            }}
-            className="h-8 bg-white text-xs"
-          >
-            <FilePlus2 className="size-3.5" />
-            Issue Addendum
-          </Button>
         </div>
       </header>
 
       {/* Sealed Content Body */}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 text-xs">
+        {/* Averaged Vitals Summary Strip */}
+        <AveragedVitalsStrip vitals={booking.vitals} compact />
+
         {/* SOAP / Summary */}
-        {(soap?.chiefComplaint || soap?.hpi || soap?.examFindings || soap?.assessment || soap?.plan) ? (
-          <section className="flex flex-col gap-2 rounded-xl border bg-muted/25 p-3">
-            <h4 className="text-[11px] font-bold tracking-wide text-muted-foreground uppercase">Structured SOAP Note</h4>
+        {soap?.chiefComplaint || soap?.hpi || soap?.examFindings || soap?.assessment || soap?.plan ? (
+          <section className="flex flex-col gap-1.5 rounded-xl border bg-[#F6FAFB]/60 p-3">
+            <h4 className="text-[11px] font-bold tracking-wide text-[#014C5E] uppercase">Structured SOAP Note</h4>
             {soap.chiefComplaint && (
-              <p><strong className="text-foreground">Chief Complaint:</strong> {soap.chiefComplaint}</p>
+              <p>
+                <strong className="text-foreground">Chief Complaint:</strong> {soap.chiefComplaint}
+              </p>
             )}
-            {soap.hpi && <p><strong className="text-foreground">HPI:</strong> {soap.hpi}</p>}
+            {soap.hpi && (
+              <p>
+                <strong className="text-foreground">HPI:</strong> {soap.hpi}
+              </p>
+            )}
             {soap.examFindings && (
-              <p className="whitespace-pre-line"><strong className="text-foreground">Exam Findings:</strong> {soap.examFindings}</p>
+              <p className="whitespace-pre-line">
+                <strong className="text-foreground">Exam Findings:</strong> {soap.examFindings}
+              </p>
             )}
-            {soap.assessment && <p><strong className="text-foreground">Assessment:</strong> {soap.assessment}</p>}
-            {soap.plan && <p><strong className="text-foreground">Plan:</strong> {soap.plan}</p>}
+            {soap.assessment && (
+              <p>
+                <strong className="text-foreground">Assessment:</strong> {soap.assessment}
+              </p>
+            )}
+            {soap.plan && (
+              <p>
+                <strong className="text-foreground">Plan:</strong> {soap.plan}
+              </p>
+            )}
           </section>
         ) : report.summary ? (
           <section>
-            <h4 className="mb-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">Clinical Summary</h4>
+            <h4 className="mb-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+              Clinical Summary
+            </h4>
             <p className="leading-relaxed whitespace-pre-line text-foreground">{report.summary}</p>
           </section>
         ) : null}
@@ -318,7 +336,7 @@ export function ReportSummary({
           <section className="grid gap-2 sm:grid-cols-2">
             {(report.ecgRhythm || report.ecgInterpretation) && (
               <div className="rounded-xl border bg-background p-2.5">
-                <p className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+                <p className="flex items-center gap-1 text-[11px] font-semibold text-[#014C5E]">
                   <HeartPulse className="size-3.5" /> Signed ECG Interpretation
                 </p>
                 <p className="mt-1 font-semibold text-foreground">{report.ecgRhythm}</p>
@@ -327,7 +345,7 @@ export function ReportSummary({
             )}
             {report.stethInterpretation && (
               <div className="rounded-xl border bg-background p-2.5">
-                <p className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+                <p className="flex items-center gap-1 text-[11px] font-semibold text-[#014C5E]">
                   <Stethoscope className="size-3.5" /> Auscultation Interpretation
                 </p>
                 <p className="mt-1 text-foreground/90">{report.stethInterpretation}</p>
@@ -336,46 +354,13 @@ export function ReportSummary({
           </section>
         )}
 
-        {/* Prescription */}
+        {/* Prescription (UPPERCASE Medicine Names + Visual M · A · N Chips) */}
         <section>
-          <h4 className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
-            <Pill className="size-3.5" /> TPG 2020 e-Prescription ({report.prescription?.length ?? 0})
+          <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-[#014C5E] uppercase">
+            <span className="font-display text-base leading-none normal-case italic">℞</span>
+            Prescription ({report.prescription?.length ?? 0})
           </h4>
-          {report.prescription?.length ? (
-            <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/60 text-[10px] text-muted-foreground uppercase">
-                  <tr>
-                    <th className="px-2.5 py-1.5 font-semibold">Medicine</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Dose / Route</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Freq</th>
-                    <th className="px-2.5 py-1.5 font-semibold">Duration</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {report.prescription.map((p, i) => (
-                    <tr key={i} className="align-top">
-                      <td className="px-2.5 py-2">
-                        <span className="font-semibold text-foreground">{p.medicine}</span>
-                        {p.genericName && <span className="block text-[11px] text-muted-foreground">{p.genericName}</span>}
-                        {p.notes && <span className="block text-[11px] text-muted-foreground">{p.notes}</span>}
-                      </td>
-                      <td className="px-2.5 py-2">
-                        {[p.dosage, p.route].filter(Boolean).join(" · ") || "-"}
-                      </td>
-                      <td className="px-2.5 py-2">
-                        {p.frequency ? frequencyLabel(p.frequency) : "-"}
-                        {p.timing && <span className="block text-[10px] text-muted-foreground">{p.timing}</span>}
-                      </td>
-                      <td className="px-2.5 py-2">{p.duration || "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-muted-foreground">No medicines prescribed.</p>
-          )}
+          <PrescriptionTimetable items={report.prescription ?? []} compact />
         </section>
 
         {/* Diagnostic & RN Orders */}
@@ -413,7 +398,7 @@ export function ReportSummary({
           </section>
         )}
 
-        {/* Advice & Follow-up */}
+        {/* Advice, Follow-Up & Return Precautions */}
         {report.advice?.length ? (
           <section>
             <h4 className="mb-1 flex items-center gap-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
@@ -422,7 +407,7 @@ export function ReportSummary({
             <ul className="flex flex-col gap-1">
               {report.advice.map((a, i) => (
                 <li key={i} className="flex gap-2">
-                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground" />
+                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
                   {a}
                 </li>
               ))}
@@ -431,27 +416,31 @@ export function ReportSummary({
         ) : null}
 
         {report.followUp && (
-          <section className="flex items-start gap-2 rounded-xl border bg-muted/40 px-3 py-2.5">
+          <section className="flex items-start gap-2 rounded-xl border border-[#147A74]/25 bg-[#E6F4F3]/60 px-3 py-2.5">
             <CalendarCheck className="mt-0.5 size-4 shrink-0 text-primary" />
             <div>
-              <h4 className="text-[11px] font-semibold text-muted-foreground">Follow-up</h4>
+              <h4 className="text-[11px] font-bold text-[#014C5E] uppercase">Follow-up</h4>
               <p className="font-medium text-foreground">{report.followUp}</p>
             </div>
           </section>
         )}
 
-        {/* RMP Sign-Off Attestation Block */}
+        <ReturnPrecautionsBox />
+
+        {/* RMP Sign-Off Attestation + Quiet Seal ID Footer */}
         {doctor && (
           <section className="mt-auto border-t pt-3">
-            <p className="font-display text-base leading-tight italic text-foreground">{doctor.name}</p>
+            <p className="font-display text-base leading-tight text-primary italic">{doctor.name}</p>
             <p className="text-[11px] text-muted-foreground">
               {[quals, regNo ? `Reg. ${regNo}` : null, council].filter(Boolean).join(" · ")}
             </p>
           </section>
         )}
+
+        <QuietSealFooter sha256={sha256} version={version} className="mt-1 pt-2.5" />
       </div>
 
-      {/* DPDP-Safe Share Dialog (WhatsApp OR Copy Fallback — Tweak #5!) */}
+      {/* DPDP-Safe Share Dialog */}
       <Dialog open={shareData !== null} onOpenChange={(open) => !open && setShareData(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -485,7 +474,8 @@ export function ReportSummary({
                   </a>
                 ) : (
                   <p className="w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    WhatsApp Business number is not configured in this environment — copy the secure message below to share via any channel.
+                    WhatsApp Business number is not configured in this environment — copy the secure message below to
+                    share via any channel.
                   </p>
                 )}
                 <Button
@@ -517,7 +507,7 @@ export function ReportSummary({
             </DialogTitle>
             <DialogDescription>
               Original sealed report v{version} remains immutable in the legal audit ledger. This creates a new linked,
-              SHA-256 sealed addendum PDF and notifies the patient.
+              sealed addendum PDF and notifies the patient.
             </DialogDescription>
           </DialogHeader>
 

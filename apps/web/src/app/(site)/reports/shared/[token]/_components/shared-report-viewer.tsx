@@ -5,17 +5,27 @@ import Link from "next/link";
 import {
   AlertTriangle,
   BadgeCheck,
+  CalendarCheck,
   Clock,
   Download,
   FileHeart,
+  HeartPulse,
   LoaderCircle,
   Lock,
   Printer,
   ShieldCheck,
+  Stethoscope,
   TimerOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import { LogoMark } from "@/components/brand/logo";
+import {
+  PrescriptionTimetable,
+  QuietSealFooter,
+  ReturnPrecautionsBox,
+  VerifiedRecordPill,
+  buildAveragedVitalRows,
+} from "@/components/doctor/prescription-blocks";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -25,9 +35,7 @@ import {
   EXPRESS_SLOT,
   formatDateLong,
   formatDateTimeLong,
-  frequencyInWords,
   slotLabel,
-  vitalAssessment,
 } from "@/lib/format";
 import { requestJson } from "@/lib/http";
 import { SITE } from "@/lib/site-facts";
@@ -266,13 +274,12 @@ export function SharedReportViewer({ token }: { token: string }) {
     return (
       <div className="mx-auto max-w-lg px-4 py-10 sm:px-6 sm:py-16">
         <div className="overflow-hidden rounded-3xl border border-border bg-card shadow-soft">
-          {/* Nivar Teal verification header */}
-          <div className="bg-primary px-6 py-6 text-primary-foreground">
+          <div className="bg-primary px-6 py-6 text-white">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <LogoMark variant="light" className="size-10 shrink-0" />
                 <div>
-                  <p className="text-caption font-semibold tracking-wider text-primary-foreground/80 uppercase">
+                  <p className="text-caption font-semibold tracking-wider text-white/80 uppercase">
                     Secure Clinical Record
                   </p>
                   <p className="tabular font-mono text-base font-semibold">{prompt.bookingCode}</p>
@@ -348,6 +355,7 @@ export function SharedReportViewer({ token }: { token: string }) {
   const doctor = populated(booking.doctor);
   const nurse = populated(booking.nurse);
   const report = booking.report;
+  const versionNum = clinicalReport?.version ?? report?.version ?? 1;
   const sha256 = clinicalReport?.contentSha256 || report?.contentSha256 || null;
   const rmpQual = clinicalReport?.doctorQualificationSnapshot || doctor?.qualifications || null;
   const rmpRegNo = clinicalReport?.doctorRegNoSnapshot || doctor?.registrationNo || null;
@@ -364,30 +372,8 @@ export function SharedReportViewer({ token }: { token: string }) {
   const stethInterpretation = clinicalReport?.stethInterpretation ?? report?.stethInterpretation ?? booking.stethoscope?.findings ?? null;
   const soap = clinicalReport?.soap ?? report?.soap ?? null;
   const icd10Codes = clinicalReport?.icd10Codes?.length ? clinicalReport.icd10Codes : (report?.icd10Codes ?? []);
-  const v = booking.vitals;
+  const vitalRows = buildAveragedVitalRows(booking.vitals);
   const rem = formatRemaining(expiresAt, nowMs);
-
-  const vitalRows: Array<{ label: string; value: string; unit: string; status: string; abnormal: boolean }> = [];
-  if (v?.bpSystolic != null && v?.bpDiastolic != null) {
-    const a = vitalAssessment("bp", { systolic: v.bpSystolic, diastolic: v.bpDiastolic });
-    vitalRows.push({ label: "Blood Pressure", value: `${v.bpSystolic}/${v.bpDiastolic}`, unit: "mmHg", status: a.label, abnormal: a.level !== "normal" });
-  }
-  if (v?.heartRate != null) {
-    const a = vitalAssessment("heartRate", v.heartRate);
-    vitalRows.push({ label: "Heart Rate", value: String(v.heartRate), unit: "bpm", status: a.label, abnormal: a.level !== "normal" });
-  }
-  if (v?.spo2 != null) {
-    const a = vitalAssessment("spo2", v.spo2);
-    vitalRows.push({ label: "Oxygen Saturation (SpO2)", value: String(v.spo2), unit: "%", status: a.label, abnormal: a.level !== "normal" });
-  }
-  if (v?.sugar != null) {
-    const a = vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType });
-    vitalRows.push({ label: `Blood Sugar (${v.sugarType ?? "random"})`, value: String(v.sugar), unit: "mg/dL", status: a.label, abnormal: a.level !== "normal" });
-  }
-  if (v?.temperatureF != null) {
-    const a = vitalAssessment("temperature", v.temperatureF);
-    vitalRows.push({ label: "Temperature", value: String(v.temperatureF), unit: "°F", status: a.label, abnormal: a.level !== "normal" });
-  }
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
@@ -416,210 +402,254 @@ export function SharedReportViewer({ token }: { token: string }) {
         </div>
       </div>
 
-      {/* Signed Clinical Summary Card */}
-      <article className="space-y-6 rounded-3xl border border-border bg-white p-5 text-ink shadow-soft sm:p-9">
-        <div className="flex flex-col gap-3 border-b-2 border-primary pb-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-center gap-3">
-            <LogoMark className="size-11" />
-            <div>
-              <p className="font-display text-2xl leading-none font-semibold">nivar.</p>
-              <p className="mt-1 text-caption font-medium text-muted-foreground">Verified Shared Clinical Report · {SITE.legalName}</p>
+      {/* Branded Hospital-Grade Shared Clinical Summary Card */}
+      <article className="overflow-hidden rounded-3xl border border-border bg-white text-ink shadow-soft">
+        {/* Deep Nivar Teal Clinic Letterhead */}
+        <header className="bg-primary px-5 py-6 text-white sm:px-9">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-center gap-3">
+              <LogoMark variant="light" className="size-11 shrink-0" />
+              <div>
+                <p className="font-display text-2xl leading-none font-semibold tracking-tight">nivar.</p>
+                <p className="mt-1 text-xs font-medium text-white/80">
+                  Verified Shared Clinical Record · {SITE.legalName}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-0.5 border-t border-white/15 pt-3 text-xs sm:border-t-0 sm:pt-0 sm:text-right">
+              <p className="text-sm font-bold text-white">{doctor?.name ?? "Nivar RMP"}</p>
+              {(rmpQual || doctor?.specialization) && (
+                <p className="text-white/90">{[rmpQual, doctor?.specialization].filter(Boolean).join(" · ")}</p>
+              )}
+              {(rmpRegNo || rmpCouncil) && (
+                <p className="tabular text-white/80">
+                  {[rmpRegNo ? `Reg. ${rmpRegNo}` : null, rmpCouncil].filter(Boolean).join(" · ")}
+                </p>
+              )}
             </div>
           </div>
-          <div className="text-sm text-muted-foreground sm:text-right">
-            <p className="tabular font-mono font-semibold text-foreground">Ref {booking.code}</p>
-            <p className="tabular">{formatDateTimeLong(clinicalReport?.signedAt || report?.publishedAt)}</p>
-          </div>
-        </div>
+        </header>
+        <div className="h-1.5 bg-[#147A74]/35" />
 
-        {sha256 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success/25 bg-success-bg/60 px-3.5 py-2.5 text-caption">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-success">
-              <ShieldCheck className="size-4 shrink-0" aria-hidden />
-              Cryptographically sealed clinical record (v{clinicalReport?.version ?? 1})
-            </span>
-            <span className="tabular font-mono text-foreground-2">
-              SHA-256: {sha256.slice(0, 18)}…{sha256.slice(-8)}
-            </span>
+        <div className="space-y-6 p-5 sm:p-9">
+          {/* Calm Verified Trust Pill + Visit Ref (Zero noisy top hex SHA-256 bar!) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <VerifiedRecordPill version={versionNum} />
+            <div className="text-xs text-muted-foreground sm:text-right">
+              <p className="tabular font-mono font-semibold text-foreground">Ref {booking.code}</p>
+              <p className="tabular">{formatDateTimeLong(clinicalReport?.signedAt || report?.publishedAt)}</p>
+            </div>
           </div>
-        )}
 
-        {(clinicalReport?.emergencyReferral || report?.emergencyReferral) && (
-          <div role="alert" className="flex items-start gap-3 rounded-xl border border-danger/40 bg-danger-bg px-4 py-3 text-small">
-            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden />
+          {(clinicalReport?.emergencyReferral || report?.emergencyReferral) && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-xl border-2 border-[#DC2626] bg-[#FDE8E8] px-4 py-3 text-small"
+            >
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-[#DC2626]" aria-hidden />
+              <div>
+                <p className="font-bold text-[#9B1C1C]">URGENT HOSPITAL / ER EVALUATION ADVISED</p>
+                <p className="mt-0.5 text-[#7F1D1D]">
+                  Proceed to the nearest Emergency Room or call <strong>108 / 112</strong> immediately.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Patient & Visit Meta */}
+          <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-[#F6FAFB] p-4 text-sm sm:grid-cols-4">
             <div>
-              <p className="font-semibold text-danger">Urgent In-Person / ER Evaluation Advised</p>
-              <p className="mt-0.5 text-foreground">
-                Proceed to the nearest emergency department or call 112 / 108 immediately.
+              <p className="text-caption text-muted-foreground">Patient</p>
+              <p className="font-semibold text-foreground">{booking.patient.name}</p>
+            </div>
+            <div>
+              <p className="text-caption text-muted-foreground">Age / Gender</p>
+              <p className="font-medium">
+                {booking.patient.age} yrs / {GENDER_LABEL[booking.patient.gender] ?? booking.patient.gender}
               </p>
             </div>
-          </div>
-        )}
+            <div>
+              <p className="text-caption text-muted-foreground">Visit date</p>
+              <p className="tabular font-medium">
+                {formatDateLong(booking.scheduledDate)} ·{" "}
+                {booking.slot === EXPRESS_SLOT ? EARLIEST_VISIT.label : slotLabel(booking.slot)}
+              </p>
+            </div>
+            <div>
+              <p className="text-caption text-muted-foreground">Bedside nurse</p>
+              <p className="font-medium">{nurse?.name ?? "Nivar RN"}</p>
+            </div>
+          </section>
 
-        {/* Patient & Visit Meta */}
-        <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-muted/50 p-4 text-sm sm:grid-cols-4">
-          <div>
-            <p className="text-caption text-muted-foreground">Patient</p>
-            <p className="font-semibold text-foreground">{booking.patient.name}</p>
-          </div>
-          <div>
-            <p className="text-caption text-muted-foreground">Age / Gender</p>
-            <p className="font-medium">
-              {booking.patient.age} yrs / {GENDER_LABEL[booking.patient.gender] ?? booking.patient.gender}
-            </p>
-          </div>
-          <div>
-            <p className="text-caption text-muted-foreground">Visit date</p>
-            <p className="tabular font-medium">
-              {formatDateLong(booking.scheduledDate)} · {booking.slot === EXPRESS_SLOT ? EARLIEST_VISIT.label : slotLabel(booking.slot)}
-            </p>
-          </div>
-          <div>
-            <p className="text-caption text-muted-foreground">Attending nurse</p>
-            <p className="font-medium">{nurse?.name ?? "Nivar RN"}</p>
-          </div>
-        </section>
-
-        {/* Vitals */}
-        {vitalRows.length > 0 && (
+          {/* Diagnosis & Clinical Assessment */}
           <section className="space-y-2.5">
-            <h2 className="text-base font-semibold text-foreground">Vital signs</h2>
-            <div className="overflow-x-auto rounded-xl border border-border">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-muted/60 text-caption font-semibold text-muted-foreground uppercase">
-                    <th className="px-3.5 py-2.5">Parameter</th>
-                    <th className="px-3.5 py-2.5 text-right">Reading</th>
-                    <th className="px-3.5 py-2.5 text-right">Assessment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vitalRows.map((row) => (
-                    <tr key={row.label} className="border-b border-border/60 last:border-0">
-                      <td className="px-3.5 py-2.5 font-medium">{row.label}</td>
-                      <td className={cn("tabular px-3.5 py-2.5 text-right font-semibold", row.abnormal && "text-danger")}>
-                        {row.value} <span className="font-normal text-muted-foreground">{row.unit}</span>
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right">
-                        <span className={cn("font-semibold", row.abnormal ? "text-danger" : "text-success")}>{row.status}</span>
-                      </td>
+            <h2 className="text-base font-semibold text-foreground">Diagnosis &amp; clinical assessment</h2>
+            <p className="text-lg font-bold text-ink">{diagnosis}</p>
+            {icd10Codes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {icd10Codes.map((c) => (
+                  <span
+                    key={c}
+                    className="rounded-md border border-border bg-[#F6FAFB] px-2 py-0.5 font-mono text-caption text-foreground-2"
+                  >
+                    ICD-10: {c}
+                  </span>
+                ))}
+              </div>
+            )}
+            {report?.summary && (
+              <p className="text-small leading-relaxed whitespace-pre-line text-foreground-2">{report.summary}</p>
+            )}
+            {soap && (soap.chiefComplaint || soap.hpi || soap.examFindings || soap.assessment || soap.plan) && (
+              <dl className="grid gap-3 rounded-2xl border border-border bg-[#F6FAFB]/70 p-4 text-sm sm:grid-cols-2">
+                {soap.chiefComplaint && (
+                  <div>
+                    <dt className="text-caption font-semibold text-muted-foreground uppercase">Chief complaint</dt>
+                    <dd className="mt-0.5 text-foreground">{soap.chiefComplaint}</dd>
+                  </div>
+                )}
+                {soap.hpi && (
+                  <div>
+                    <dt className="text-caption font-semibold text-muted-foreground uppercase">History</dt>
+                    <dd className="mt-0.5 text-foreground">{soap.hpi}</dd>
+                  </div>
+                )}
+                {soap.examFindings && (
+                  <div>
+                    <dt className="text-caption font-semibold text-muted-foreground uppercase">Exam findings</dt>
+                    <dd className="mt-0.5 text-foreground">{soap.examFindings}</dd>
+                  </div>
+                )}
+                {soap.plan && (
+                  <div>
+                    <dt className="text-caption font-semibold text-muted-foreground uppercase">Clinical plan</dt>
+                    <dd className="mt-0.5 text-foreground">{soap.plan}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+          </section>
+
+          {/* Hero Prescription Timetable (UPPERCASE + Visual M · A · N Chips) */}
+          <section className="space-y-2.5">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <span className="font-display text-2xl leading-none font-bold text-primary italic">℞</span>
+              Prescription
+            </h2>
+            <PrescriptionTimetable items={prescription} />
+          </section>
+
+          {/* Averaged Vitals with multi-reading provenance */}
+          {vitalRows.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-base font-semibold text-foreground">Recorded vital signs</h2>
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-[#F6FAFB] text-caption font-semibold text-[#014C5E] uppercase">
+                      <th className="px-3.5 py-2.5">Parameter</th>
+                      <th className="px-3.5 py-2.5 text-right">Reading</th>
+                      <th className="px-3.5 py-2.5 text-right">Assessment</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {/* ECG & Stethoscope (only factual recorded/doctor-signed values) */}
-        {(booking.ecg || ecgInterpretation || ecgRhythm || stethInterpretation) && (
-          <section className="grid gap-3 sm:grid-cols-2">
-            {(booking.ecg || ecgInterpretation || ecgRhythm) && (
-              <div className="rounded-2xl border border-border bg-muted/30 p-4 text-sm">
-                <p className="font-semibold text-foreground">Smart ECG Summary</p>
-                <p className="tabular mt-1 text-foreground-2">
-                  {booking.ecg?.heartRate ? `HR ${Math.round(booking.ecg.heartRate)} bpm` : "ECG recorded"}
-                  {ecgRhythm ? ` · ${ecgRhythm}` : ""}
-                </p>
-                {ecgInterpretation && <p className="mt-1.5 leading-relaxed text-foreground">{ecgInterpretation}</p>}
+                  </thead>
+                  <tbody>
+                    {vitalRows.map((row) => (
+                      <tr key={row.key} className="border-b border-border/60 last:border-0">
+                        <td className="px-3.5 py-2.5 font-medium">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span>{row.label}</span>
+                            {row.readingCount > 1 && (
+                              <span className="rounded-full bg-[#E6F4F3] px-1.5 py-px text-[10px] font-bold text-[#014C5E]">
+                                Avg of {row.readingCount}
+                              </span>
+                            )}
+                          </span>
+                          {row.breakdown && (
+                            <span className="mt-0.5 block text-xs font-normal text-muted-foreground tabular-nums">
+                              ({row.breakdown})
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className={cn(
+                            "tabular px-3.5 py-2.5 text-right font-bold whitespace-nowrap",
+                            row.abnormal ? (row.elevatedOnly ? "text-saffron" : "text-danger") : "text-ink",
+                          )}
+                        >
+                          {row.value} <span className="font-normal text-muted-foreground">{row.unit}</span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              !row.abnormal ? "text-success" : row.elevatedOnly ? "text-saffron" : "text-danger",
+                            )}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            )}
-            {stethInterpretation && (
-              <div className="rounded-2xl border border-border bg-muted/30 p-4 text-sm">
-                <p className="font-semibold text-foreground">Smart Stethoscope</p>
-                <p className="mt-1 leading-relaxed text-foreground">{stethInterpretation}</p>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Assessment & SOAP */}
-        <section className="space-y-2.5">
-          <h2 className="text-base font-semibold text-foreground">Diagnosis &amp; clinical assessment</h2>
-          <p className="text-lg font-semibold text-foreground">{diagnosis}</p>
-          {icd10Codes.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {icd10Codes.map((c) => (
-                <span key={c} className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-caption text-foreground-2">
-                  ICD-10: {c}
-                </span>
-              ))}
-            </div>
+            </section>
           )}
-          {report?.summary && <p className="text-small leading-relaxed whitespace-pre-line text-foreground-2">{report.summary}</p>}
-          {soap && (soap.chiefComplaint || soap.hpi || soap.examFindings || soap.assessment || soap.plan) && (
-            <dl className="grid gap-3 rounded-2xl border border-border bg-muted/35 p-4 text-sm sm:grid-cols-2">
-              {soap.chiefComplaint && (
-                <div>
-                  <dt className="text-caption font-semibold text-muted-foreground uppercase">Chief complaint</dt>
-                  <dd className="mt-0.5 text-foreground">{soap.chiefComplaint}</dd>
-                </div>
-              )}
-              {soap.hpi && (
-                <div>
-                  <dt className="text-caption font-semibold text-muted-foreground uppercase">History</dt>
-                  <dd className="mt-0.5 text-foreground">{soap.hpi}</dd>
-                </div>
-              )}
-              {soap.examFindings && (
-                <div>
-                  <dt className="text-caption font-semibold text-muted-foreground uppercase">Exam findings</dt>
-                  <dd className="mt-0.5 text-foreground">{soap.examFindings}</dd>
-                </div>
-              )}
-              {soap.plan && (
-                <div>
-                  <dt className="text-caption font-semibold text-muted-foreground uppercase">Clinical plan</dt>
-                  <dd className="mt-0.5 text-foreground">{soap.plan}</dd>
-                </div>
-              )}
-            </dl>
-          )}
-        </section>
 
-        {/* Prescription */}
-        <section className="space-y-2.5">
-          <h2 className="text-base font-semibold text-foreground">Prescription (Rx)</h2>
-          {prescription.length > 0 ? (
-            <ol className="space-y-2">
-              {prescription.map((rx, i) => (
-                <li key={i} className="rounded-xl border border-border bg-muted/25 px-4 py-3 text-sm">
-                  <p className="font-semibold text-foreground">
-                    {i + 1}. {rx.medicine}
-                    {rx.dosage ? <span className="font-normal text-muted-foreground"> · {rx.dosage}</span> : null}
+          {/* ECG & Stethoscope */}
+          {(booking.ecg || ecgInterpretation || ecgRhythm || stethInterpretation) && (
+            <section className="grid gap-3 sm:grid-cols-2">
+              {(booking.ecg || ecgInterpretation || ecgRhythm) && (
+                <div className="rounded-2xl border border-border bg-[#F6FAFB] p-4 text-sm">
+                  <p className="flex items-center gap-1.5 font-semibold text-[#014C5E]">
+                    <HeartPulse className="size-4" aria-hidden /> Smart ECG Summary
                   </p>
-                  {rx.genericName && <p className="text-caption text-muted-foreground">{rx.genericName}</p>}
-                  <p className="mt-0.5 text-foreground-2">
-                    {[frequencyInWords(rx.frequency), rx.duration, rx.timing].filter(Boolean).join(" · ")}
+                  <p className="tabular mt-1 text-foreground-2">
+                    {booking.ecg?.heartRate ? `HR ${Math.round(booking.ecg.heartRate)} bpm` : "ECG recorded"}
+                    {ecgRhythm ? ` · ${ecgRhythm}` : ""}
                   </p>
-                  {rx.notes && <p className="mt-1 text-foreground-2">{rx.notes}</p>}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="text-sm text-muted-foreground">No medicines prescribed.</p>
+                  {ecgInterpretation && <p className="mt-1.5 leading-relaxed text-foreground">{ecgInterpretation}</p>}
+                </div>
+              )}
+              {stethInterpretation && (
+                <div className="rounded-2xl border border-border bg-[#F6FAFB] p-4 text-sm">
+                  <p className="flex items-center gap-1.5 font-semibold text-[#014C5E]">
+                    <Stethoscope className="size-4" aria-hidden /> Smart Stethoscope
+                  </p>
+                  <p className="mt-1 leading-relaxed text-foreground">{stethInterpretation}</p>
+                </div>
+              )}
+            </section>
           )}
-        </section>
 
-        {/* Diagnostic Orders */}
-        {diagnosticOrders.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-base font-semibold text-foreground">Recommended tests</h2>
-            <ul className="space-y-1.5 text-sm">
-              {diagnosticOrders.map((d, i) => (
-                <li key={i} className="rounded-xl border border-border bg-muted/25 px-3.5 py-2">
-                  <span className="font-semibold">{d.test}</span>
-                  {d.notes ? <span className="text-foreground-2"> — {d.notes}</span> : null}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+          {/* Diagnostic Orders */}
+          {diagnosticOrders.length > 0 && (
+            <section className="space-y-2">
+              <h2 className="text-base font-semibold text-foreground">Recommended tests</h2>
+              <ul className="space-y-1.5 text-sm">
+                {diagnosticOrders.map((d, i) => (
+                  <li
+                    key={i}
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-[#F6FAFB] px-3.5 py-2"
+                  >
+                    <span className="font-semibold">{d.test}</span>
+                    {d.priority === "urgent" && (
+                      <span className="rounded-full bg-[#FDE8E8] px-2 py-0.5 text-caption font-bold text-[#9B1C1C]">
+                        URGENT
+                      </span>
+                    )}
+                    {d.notes ? <span className="text-foreground-2">— {d.notes}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-        {/* Advice & follow-up */}
-        {(advice.length > 0 || followUp) && (
-          <section className="space-y-2">
-            <h2 className="text-base font-semibold text-foreground">Advice &amp; follow-up</h2>
+          {/* Advice, Follow-Up & Red-Flag Return Precautions */}
+          <section className="space-y-3">
+            {(advice.length > 0 || followUp) && (
+              <h2 className="text-base font-semibold text-foreground">Advice &amp; follow-up</h2>
+            )}
             {advice.length > 0 && (
               <ul className="space-y-1.5 text-sm text-foreground-2">
                 {advice.map((a, i) => (
@@ -631,35 +661,36 @@ export function SharedReportViewer({ token }: { token: string }) {
               </ul>
             )}
             {followUp && (
-              <p className="rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-sm">
-                <strong className="font-semibold text-foreground">Follow-up:</strong> {followUp}
-              </p>
+              <div className="flex items-start gap-2.5 rounded-xl border border-[#147A74]/30 bg-[#E6F4F3]/75 px-4 py-3 text-sm">
+                <CalendarCheck className="mt-0.5 size-4 shrink-0 text-[#014C5E]" aria-hidden />
+                <div>
+                  <p className="text-xs font-bold tracking-wide text-[#014C5E] uppercase">Next Follow-Up</p>
+                  <p className="mt-0.5 font-medium text-ink">{followUp}</p>
+                </div>
+              </div>
             )}
+            <ReturnPrecautionsBox />
           </section>
-        )}
 
-        {/* RMP Signature Block (MBBS alone cleanly supported — Tweak #4) */}
-        <section className="flex flex-col-reverse items-start justify-between gap-4 border-t border-border pt-6 sm:flex-row sm:items-end">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-accent/50 px-4 py-2 text-sm font-semibold text-primary">
-            <BadgeCheck className="size-4 shrink-0" aria-hidden />
-            Signed electronically · {SITE.legalName}
-          </div>
-          <div className="text-sm sm:text-right">
-            <p className="font-display text-xl text-primary italic">{doctor?.name ?? "Nivar RMP"}</p>
-            <p className="mt-1 font-semibold text-foreground">{doctor?.name}</p>
-            {rmpQual && <p className="text-foreground-2">{rmpQual}</p>}
-            {doctor?.specialization && <p className="text-muted-foreground">{doctor.specialization}</p>}
-            {rmpRegNo && <p className="tabular text-muted-foreground">RMP Reg. No. {rmpRegNo}</p>}
-            {rmpCouncil && <p className="text-muted-foreground">{rmpCouncil}</p>}
-          </div>
-        </section>
+          {/* RMP Signature Block (MBBS alone cleanly supported) */}
+          <section className="flex flex-col-reverse items-start justify-between gap-4 border-t border-border pt-6 sm:flex-row sm:items-end">
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-[#E6F4F3]/70 px-4 py-2 text-sm font-semibold text-primary">
+              <BadgeCheck className="size-4 shrink-0" aria-hidden />
+              Signed electronically · {SITE.legalName}
+            </div>
+            <div className="text-sm sm:text-right">
+              <p className="font-display text-xl text-primary italic">{doctor?.name ?? "Nivar RMP"}</p>
+              <p className="mt-1 font-semibold text-foreground">{doctor?.name}</p>
+              {rmpQual && <p className="text-foreground-2">{rmpQual}</p>}
+              {doctor?.specialization && <p className="text-muted-foreground">{doctor.specialization}</p>}
+              {rmpRegNo && <p className="tabular text-muted-foreground">RMP Reg. No. {rmpRegNo}</p>}
+              {rmpCouncil && <p className="text-muted-foreground">{rmpCouncil}</p>}
+            </div>
+          </section>
 
-        <footer className="border-t border-dashed border-border pt-3 text-caption leading-relaxed text-muted-foreground">
-          {sha256 && <p className="tabular font-mono break-all">SHA-256: {sha256}</p>}
-          <p className="mt-1">
-            Issued under India&apos;s Telemedicine Practice Guidelines (2020). {SITE.emergency.full}
-          </p>
-        </footer>
+          {/* Quiet Cryptographic Seal Footer with Expandable Authenticity Disclosure (#5/#6) */}
+          <QuietSealFooter sha256={sha256} version={versionNum} legalNote={SITE.emergency.full} />
+        </div>
       </article>
     </div>
   );

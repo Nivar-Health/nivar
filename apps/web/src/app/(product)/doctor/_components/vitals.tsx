@@ -13,6 +13,11 @@ import {
 } from "@/lib/format";
 import type { Vitals } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import {
+  formatBpReadingsBreakdown,
+  formatScalarReadingsBreakdown,
+  getActiveReadingCount,
+} from "@/lib/vitals-avg";
 
 export interface VitalRow {
   key: string;
@@ -25,7 +30,21 @@ export interface VitalRow {
   qualifier?: string;
   assessment: VitalAssessment | null;
   critical?: boolean;
+  /** Number of valid (non-discarded) readings averaged into `value`. */
+  readingCount?: number;
+  /** Full provenance string, e.g. "avg of 3: 138/88, 134/84, 132/82". */
+  breakdown?: string | null;
+  /** Compact individual readings list for sub-line display, e.g. "138/88 · 134/84 · 132/82". */
+  readingsCompact?: string | null;
   icon: ReactNode;
+}
+
+function compactReadingsOnly(breakdown: string | null): string | null {
+  if (!breakdown) return null;
+  const idx = breakdown.indexOf(":");
+  const tail = idx >= 0 ? breakdown.slice(idx + 1).trim() : breakdown;
+  if (!tail) return null;
+  return tail.replace(/,\s*/g, " · ");
 }
 
 function isCriticalVital(key: string, v: Vitals | null | undefined, hr: number | null): boolean {
@@ -51,13 +70,27 @@ function isCriticalVital(key: string, v: Vitals | null | undefined, hr: number |
   }
 }
 
-/** Normalised rows for every vital, recorded or not. */
+/** Normalised rows for every vital, recorded or not, including multi-reading average provenance. */
 export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number | null): VitalRow[] {
   const bp =
     v?.bpSystolic && v?.bpDiastolic
       ? vitalAssessment("bp", { systolic: v.bpSystolic, diastolic: v.bpDiastolic })
       : null;
   const hr = v?.heartRate ?? liveHeartRate ?? null;
+
+  const bpCount = getActiveReadingCount(v, "bp");
+  const bpBreakdown = formatBpReadingsBreakdown(v);
+  const hrCount = getActiveReadingCount(v, "heartRate");
+  const hrBreakdown = formatScalarReadingsBreakdown(v?.readings?.heartRate);
+  const spo2Count = getActiveReadingCount(v, "spo2");
+  const spo2Breakdown = formatScalarReadingsBreakdown(v?.readings?.spo2);
+  const sugarCount = getActiveReadingCount(v, "sugar");
+  const sugarBreakdown = formatScalarReadingsBreakdown(v?.readings?.sugar);
+  const tempCount = getActiveReadingCount(v, "temperatureF");
+  const tempBreakdown = formatScalarReadingsBreakdown(v?.readings?.temperatureF, { decimals: 1 });
+  const rrCount = getActiveReadingCount(v, "respiratoryRate");
+  const rrBreakdown = formatScalarReadingsBreakdown(v?.readings?.respiratoryRate);
+
   const rows: VitalRow[] = [
     {
       key: "bp",
@@ -68,6 +101,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: "< 120/80",
       assessment: bp,
       critical: isCriticalVital("bp", v, hr),
+      readingCount: bpCount,
+      breakdown: bpBreakdown,
+      readingsCompact: compactReadingsOnly(bpBreakdown),
       icon: <Gauge />,
     },
     {
@@ -79,6 +115,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: VITAL_INFO.heartRate.normalRange,
       assessment: hr ? vitalAssessment("heartRate", hr) : null,
       critical: isCriticalVital("hr", v, hr),
+      readingCount: v?.heartRate != null ? hrCount : undefined,
+      breakdown: hrBreakdown,
+      readingsCompact: compactReadingsOnly(hrBreakdown),
       icon: <HeartPulse />,
     },
     {
@@ -90,6 +129,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: VITAL_INFO.spo2.normalRange,
       assessment: v?.spo2 ? vitalAssessment("spo2", v.spo2) : null,
       critical: isCriticalVital("spo2", v, hr),
+      readingCount: spo2Count,
+      breakdown: spo2Breakdown,
+      readingsCompact: compactReadingsOnly(spo2Breakdown),
       icon: <Activity />,
     },
     {
@@ -102,6 +144,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: sugarNormalRange(v?.sugarType),
       assessment: typeof v?.sugar === "number" ? vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType }) : null,
       critical: isCriticalVital("sugar", v, hr),
+      readingCount: sugarCount,
+      breakdown: sugarBreakdown,
+      readingsCompact: compactReadingsOnly(sugarBreakdown),
       icon: <Droplet />,
     },
     {
@@ -113,6 +158,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: VITAL_INFO.temperature.normalRange,
       assessment: v?.temperatureF ? vitalAssessment("temperature", v.temperatureF) : null,
       critical: isCriticalVital("temp", v, hr),
+      readingCount: tempCount,
+      breakdown: tempBreakdown,
+      readingsCompact: compactReadingsOnly(tempBreakdown),
       icon: <Thermometer />,
     },
   ];
@@ -130,6 +178,9 @@ export function vitalRows(v: Vitals | null | undefined, liveHeartRate?: number |
       range: "12-20",
       assessment: rrAssessment,
       critical: isCriticalVital("rr", v, hr),
+      readingCount: rrCount,
+      breakdown: rrBreakdown,
+      readingsCompact: compactReadingsOnly(rrBreakdown),
       icon: <Wind />,
     });
   }
@@ -218,9 +269,11 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
       {rows.map((row) => {
         const recorded = row.value !== null;
         const abnormal = row.critical || (row.assessment && row.assessment.level !== "normal");
+        const isAveraged = (row.readingCount ?? 0) > 1;
         return (
           <div
             key={row.key}
+            title={row.breakdown ?? undefined}
             className={cn(
               "relative flex items-center gap-3 rounded-lg px-2 py-2",
               row.critical ? "bg-[#FDE8E8]/80 ring-1 ring-[#DC2626]/40" : abnormal && "bg-muted/60",
@@ -240,9 +293,23 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
               {row.icon}
             </span>
             <dt className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium">{row.label}</span>
+              <span className="flex items-center gap-1.5 text-[13px] font-medium">
+                <span className="truncate">{row.label}</span>
+                {isAveraged && (
+                  <span
+                    className="inline-flex shrink-0 items-center rounded-full border border-[#147A74]/30 bg-[#E6F4F3] px-1.5 py-px text-[10px] font-semibold text-[#0F5C58]"
+                    title={row.breakdown ?? undefined}
+                  >
+                    Avg of {row.readingCount}
+                  </span>
+                )}
+              </span>
               <span className="block truncate text-[11px] text-muted-foreground tabular-nums">
-                {row.range ? `${row.qualifier ? `${row.qualifier}, n` : "N"}ormal ${row.range}` : "Recorded at home"}
+                {row.readingsCompact
+                  ? row.readingsCompact
+                  : row.range
+                    ? `${row.qualifier ? `${row.qualifier}, n` : "N"}ormal ${row.range}`
+                    : "Recorded at home"}
               </span>
             </dt>
             <dd className="flex shrink-0 flex-col items-end gap-0.5">
@@ -276,7 +343,11 @@ export function VitalsList({ rows }: { rows: VitalRow[] }) {
   );
 }
 
-/** High-density horizontal vitals strip for the Center Column of the Consult Cockpit. */
+/**
+ * High-density horizontal vitals strip for the Center Column of the Consult Cockpit.
+ * Uses CSS container queries (`@container/vitals`) + `overflow-hidden` + `flex-wrap` so
+ * wide readings like `116/78 mmHg` never overflow card borders at any viewport width (#16 Bug B).
+ */
 export function VitalsStrip({
   vitals,
   liveHeartRate,
@@ -292,22 +363,35 @@ export function VitalsStrip({
   return (
     <section
       aria-label="Live vitals summary"
-      className={cn("rounded-2xl border bg-card p-3 shadow-soft", className)}
+      className={cn("@container/vitals rounded-2xl border bg-card p-3 shadow-soft", className)}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-muted-foreground">Bedside Vitals Deck</span>
         <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-          NEWS2 Score: <strong className={evalResult.news2Score >= 7 ? "text-[#9B1C1C]" : evalResult.news2Score >= 5 ? "text-[#92400E]" : "text-foreground"}>{evalResult.news2Score}</strong>
+          NEWS2 Score:{" "}
+          <strong
+            className={
+              evalResult.news2Score >= 7
+                ? "text-[#9B1C1C]"
+                : evalResult.news2Score >= 5
+                  ? "text-[#92400E]"
+                  : "text-foreground"
+            }
+          >
+            {evalResult.news2Score}
+          </strong>
         </span>
       </div>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 @[20rem]/vitals:grid-cols-3 @[38rem]/vitals:grid-cols-5">
         {rows.map((r) => {
           const abnormal = r.critical || (r.assessment && r.assessment.level !== "normal");
+          const isAveraged = (r.readingCount ?? 0) > 1;
           return (
             <div
               key={r.key}
+              title={r.breakdown ?? undefined}
               className={cn(
-                "relative flex min-w-0 flex-col justify-between rounded-xl border px-2.5 py-2",
+                "relative flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border px-2.5 py-2",
                 r.critical
                   ? "border-2 border-[#DC2626] bg-[#FDE8E8]"
                   : abnormal
@@ -316,27 +400,45 @@ export function VitalsStrip({
               )}
             >
               <ChangeFlash value={r.value} />
-              <dt className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+              <dt className="flex min-w-0 items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
                 <span className="truncate">{r.shortLabel}</span>
-                {r.critical ? (
-                  <AlertTriangle className="size-3 shrink-0 text-[#9B1C1C]" aria-label="Critical" />
-                ) : abnormal ? (
-                  <span className={cn("shrink-0 text-[10px] font-semibold", vitalTextClass(r.assessment))}>
-                    {r.assessment?.label}
-                  </span>
-                ) : null}
+                <span className="flex shrink-0 items-center gap-1">
+                  {isAveraged && (
+                    <span
+                      className="rounded-full bg-[#E6F4F3] px-1.5 py-px text-[9px] font-bold tracking-tight text-[#0F5C58] ring-1 ring-[#147A74]/25"
+                      title={r.breakdown ?? undefined}
+                    >
+                      Avg of {r.readingCount}
+                    </span>
+                  )}
+                  {r.critical ? (
+                    <AlertTriangle className="size-3 shrink-0 text-[#9B1C1C]" aria-label="Critical" />
+                  ) : abnormal ? (
+                    <span className={cn("shrink-0 text-[10px] font-semibold", vitalTextClass(r.assessment))}>
+                      {r.assessment?.label}
+                    </span>
+                  ) : null}
+                </span>
               </dt>
-              <dd className="mt-1 flex items-baseline gap-1">
+              <dd className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-0.5">
                 <span
                   className={cn(
-                    "text-base leading-none font-bold tabular-nums",
+                    "text-[15px] leading-tight font-bold tabular-nums",
                     r.value === null ? "text-muted-foreground/50" : vitalTextClass(r.assessment, r.critical),
                   )}
                 >
                   {r.value ?? "--"}
                 </span>
-                {r.value !== null && <span className="text-[10px] text-muted-foreground">{r.unit}</span>}
+                {r.value !== null && <span className="text-[10px] leading-tight text-muted-foreground">{r.unit}</span>}
               </dd>
+              {isAveraged && r.readingsCompact && (
+                <p
+                  className="mt-1 truncate text-[10px] leading-tight text-muted-foreground tabular-nums"
+                  title={r.breakdown ?? undefined}
+                >
+                  {r.readingsCompact}
+                </p>
+              )}
             </div>
           );
         })}
