@@ -135,6 +135,7 @@ export function getSupabase(): SupabaseClient {
     auth: {
       storage: perTabStorage,
       storageKey: TAB_KEY,
+      flowType: "pkce",
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,

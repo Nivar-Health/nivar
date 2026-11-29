@@ -104,7 +104,7 @@ export function sha256Canonical(payload: unknown): string {
 
 export function buildSignedReportPdfBuffer(params: {
   booking: Booking;
-  doctor: Pick<User, "name" | "registrationNo" | "qualifications" | "councilName" | "specialization">;
+  doctor: Pick<User, "name" | "registrationNo" | "qualifications" | "councilName" | "specialization" | "hprId">;
   version: number;
   isAddendum?: boolean;
   addendumReason?: string | null;
@@ -142,6 +142,7 @@ export function buildSignedReportPdfBuffer(params: {
       registrationNo: params.doctor.registrationNo || "",
       councilName: params.doctor.councilName || "State Medical Council",
       specialization: params.doctor.specialization,
+      hprId: params.doctor.hprId,
     },
     nurse: nurse ? { name: nurse.name, qualifications: nurse.qualifications } : null,
     patient: {

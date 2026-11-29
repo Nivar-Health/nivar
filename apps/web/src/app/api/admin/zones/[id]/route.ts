@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
+import { fireLifecycleEmail } from "@/server/email";
 import { json, notFound } from "@/server/errors";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
@@ -38,7 +39,9 @@ export const PATCH = withAuth<{ id: string }>(
     if (b.expressEnabled !== undefined) patch.express_enabled = b.expressEnabled;
     if (b.sortOrder !== undefined) patch.sort_order = b.sortOrder;
 
-    const { data, error } = await supabaseAdmin().from("service_zones").update(patch).eq("id", params.id).select("*").maybeSingle();
+    const sb = supabaseAdmin();
+    const { data: before } = await sb.from("service_zones").select("is_active").eq("id", params.id).maybeSingle();
+    const { data, error } = await sb.from("service_zones").update(patch).eq("id", params.id).select("*").maybeSingle();
     if (error) throw error;
     if (!data) throw notFound("Service zone not found");
     const zone = serviceZoneToApi(data as ServiceZoneRow);
@@ -50,6 +53,43 @@ export const PATCH = withAuth<{ id: string }>(
       resourceId: zone.id,
       metadata: { slug: zone.slug, patch },
     });
+
+    // If a waitlist zone just launched (is_active: false -> true), notify waiting leads in its pincodes!
+    if (before && before.is_active === false && zone.isActive && zone.pincodes.length) {
+      void (async () => {
+        try {
+          const { data: waiting } = await sb
+            .from("leads")
+            .select("id, name, email, pincode")
+            .eq("lead_type", "waitlist")
+            .is("waitlist_notified_at", null)
+            .in("pincode", zone.pincodes)
+            .limit(200);
+          const rows = (waiting ?? []) as Array<{ id: string; name: string; email?: string | null; pincode?: string | null }>;
+          const nowIso = new Date().toISOString();
+          for (const lead of rows) {
+            if (lead.email) {
+              fireLifecycleEmail({
+                templateKey: "waitlist_zone_launched",
+                toEmail: lead.email,
+                leadId: lead.id,
+                idempotencyKey: `email:zone_launch:${zone.id}:${lead.id}`,
+                vars: { firstName: lead.name.split(" ")[0] || "there", zoneName: zone.name },
+              });
+            }
+          }
+          if (rows.length) {
+            await sb
+              .from("leads")
+              .update({ waitlist_notified_at: nowIso })
+              .in("id", rows.map((r) => r.id));
+          }
+        } catch (err) {
+          console.error("[zones] Waitlist launch notification batch failed:", err);
+        }
+      })();
+    }
+
     return json({ zone });
   },
   { roles: ["admin"] },

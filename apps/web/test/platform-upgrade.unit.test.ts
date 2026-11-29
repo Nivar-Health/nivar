@@ -6,7 +6,36 @@ import { FALLBACK_SERVICE_ZONES, evaluateServiceZone, haversineKm } from "../src
 import { computeNews2, evaluateClinicalAlerts, resolveRedFlagBannerState } from "../src/lib/clinical-alerts.ts";
 import { mergeBooking } from "../src/lib/booking-merge.ts";
 import { classifyPrescriptionItem, validatePrescriptionList } from "../src/lib/tpg-formulary.ts";
-import { generateClinicalReportPdf } from "../src/lib/pdf-report.ts";
+import { generateClinicalReportPdf, formatDosageSchedule, formatSealId } from "../src/lib/pdf-report.ts";
+import {
+  checkBpVariance,
+  computeVitalsAverages,
+  formatBpReadingsBreakdown,
+  formatScalarReadingsBreakdown,
+  getPeakBpReading,
+} from "../src/lib/vitals-avg.ts";
+import { BEDSIDE_ACTION_PRESETS, getBedsideAction } from "../src/lib/bedside-actions.ts";
+import {
+  isClinicalPhiRoute,
+  sanitizeRoutePath,
+  scrubPhiObject,
+  scrubPhiString,
+} from "../src/lib/phi-scrubber.ts";
+import { buildPostHogPayload, buildSentryEnvelope, parseSentryDsn } from "../src/lib/analytics.ts";
+import {
+  decodeDigipin,
+  encodeDigipin,
+  fallbackBengaluruSuggestions,
+  fallbackRouteEta,
+  isValidDigipin,
+} from "../src/lib/maps.ts";
+import {
+  groupNotifications,
+  inferNotificationHref,
+  inferNotificationPriority,
+  sortNotificationsByClinicalPriority,
+} from "../src/lib/notifications.ts";
+import { classifyNetworkQuality } from "../src/lib/video-config.ts";
 import { assertTransition } from "../src/server/booking-status.ts";
 import { canonicalJson, sha256Canonical, validateClinicalPublish } from "../src/server/clinical-publish.ts";
 import { createBreakGlassToken, maskBookingForAdmin, verifyBreakGlassToken } from "../src/server/phi-masking.ts";
@@ -356,7 +385,9 @@ test("PDF report generator & SHA-256 canonical sealing produce valid TPG 2020 An
   assert.ok(!text.includes("\\\\\\("), "parentheses must not be double-escaped in PDF stream");
   assert.ok(text.includes("KMC-91402"));
   assert.ok(text.includes("Karnataka Medical Council"));
-  assert.ok(text.includes("Telmisartan 40 mg"));
+  assert.ok(text.includes("TELMISARTAN 40 MG"), "TPG 2020 requires UPPERCASE medicine names");
+  assert.ok(text.includes("1 - 0 - 0"), "dosage timetable should render Morning-Afternoon-Night schedule");
+  assert.ok(text.includes(`Seal ID: ${formatSealId(hash1)}`), "quiet Seal ID must appear in footer");
   assert.ok(text.includes(hash1));
 });
 
@@ -553,4 +584,356 @@ test("Supabase API key format support: opaque sb_publishable_/sb_secret_ keys om
   const legacyHeaders = realtimeBroadcastHeaders(legacyJwt);
   assert.equal(legacyHeaders.apikey, legacyJwt);
   assert.equal(legacyHeaders.authorization, `Bearer ${legacyJwt}`);
+});
+
+test("V2 #4: multi-reading vitals auto-averaging (1, 2, 3 BP readings, discard toggle, multi-HR/SpO2/Temp)", () => {
+  const t1 = "2026-11-29T04:00:00Z";
+  const t2 = "2026-11-29T04:02:00Z";
+  const t3 = "2026-11-29T04:04:00Z";
+
+  // 1 reading fast path
+  const bp1 = computeVitalsAverages({
+    readings: { bp: [{ systolic: 126, diastolic: 82, arm: "left", posture: "seated", recordedAt: t1 }] },
+  });
+  assert.equal(bp1.bpSystolic, 126);
+  assert.equal(bp1.bpDiastolic, 82);
+  assert.equal(bp1.bpReadingCount, 1);
+  assert.equal(formatBpReadingsBreakdown(bp1), null);
+
+  // 2 readings + AHA/ESH variance alert (>=10 mmHg systolic diff)
+  const bp2Input = [
+    { systolic: 146, diastolic: 92, recordedAt: t1 },
+    { systolic: 132, diastolic: 84, recordedAt: t2 },
+  ];
+  const variance = checkBpVariance(bp2Input);
+  assert.equal(variance.flagged, true);
+  assert.equal(variance.diffSystolic, 14);
+  const bp2 = computeVitalsAverages({ readings: { bp: bp2Input } });
+  assert.equal(bp2.bpSystolic, 139);
+  assert.equal(bp2.bpDiastolic, 88);
+  assert.equal(bp2.bpReadingCount, 2);
+
+  // 3 readings rounded average + breakdown string
+  const bp3 = computeVitalsAverages({
+    readings: {
+      bp: [
+        { systolic: 138, diastolic: 88, recordedAt: t1 },
+        { systolic: 134, diastolic: 84, recordedAt: t2 },
+        { systolic: 132, diastolic: 82, recordedAt: t3 },
+      ],
+      heartRate: [
+        { value: 78, recordedAt: t1 },
+        { value: 74, recordedAt: t2 },
+      ],
+      spo2: [
+        { value: 97, recordedAt: t1 },
+        { value: 99, recordedAt: t2 },
+      ],
+      temperatureF: [
+        { value: 98.4, recordedAt: t1 },
+        { value: 98.7, recordedAt: t2 },
+      ],
+    },
+  });
+  assert.equal(bp3.bpSystolic, 135); // (138+134+132)/3 = 134.67 -> 135
+  assert.equal(bp3.bpDiastolic, 85); // (88+84+82)/3 = 84.67 -> 85
+  assert.equal(bp3.bpReadingCount, 3);
+  assert.equal(bp3.heartRate, 76);
+  assert.equal(bp3.spo2, 98);
+  assert.equal(bp3.temperatureF, 98.6); // 98.55 -> 98.6
+  assert.equal(formatBpReadingsBreakdown(bp3), "avg of 3: 138/88, 134/84, 132/82");
+  assert.equal(formatScalarReadingsBreakdown(bp3.readings?.spo2), "avg of 2: 97, 99");
+
+  // Discard toggle excludes R1 white-coat spike from average while preserving auditability
+  const bpDiscarded = computeVitalsAverages({
+    readings: {
+      bp: [
+        { systolic: 184, diastolic: 112, recordedAt: t1, discarded: true },
+        { systolic: 132, diastolic: 84, recordedAt: t2 },
+        { systolic: 130, diastolic: 82, recordedAt: t3 },
+      ],
+    },
+  });
+  assert.equal(bpDiscarded.bpSystolic, 131);
+  assert.equal(bpDiscarded.bpDiastolic, 83);
+  assert.equal(bpDiscarded.bpReadingCount, 2);
+  assert.equal(bpDiscarded.readings?.bp?.length, 3, "discarded reading preserved for audit");
+
+  // Peak reading detection preserves transient crisis spike note in Stage 2 alert
+  const transientSpike = computeVitalsAverages({
+    readings: {
+      bp: [
+        { systolic: 184, diastolic: 112, recordedAt: t1 },
+        { systolic: 162, diastolic: 98, recordedAt: t2 },
+      ],
+    },
+  });
+  assert.equal(transientSpike.bpSystolic, 173);
+  assert.equal(getPeakBpReading(transientSpike)?.systolic, 184);
+  const evalSpike = evaluateClinicalAlerts(transientSpike);
+  assert.ok(evalSpike.alerts.some((a) => a.code === "BP_STAGE2_ELEVATED" && a.message.includes("184/112")));
+});
+
+test("V2 #3 & #7: bedside-actions presets cover all 12 clinical actions with lookup & urgencies", () => {
+  assert.equal(BEDSIDE_ACTION_PRESETS.length, 12);
+  const requiredCodes = [
+    "REPEAT_BP_5M",
+    "POSTURAL_BP",
+    "RECHECK_SPO2",
+    "CHECK_GRBS",
+    "REPEAT_ECG",
+    "LUNG_AUSCULTATION",
+    "PEDAL_EDEMA_JVP",
+    "NEURO_PUPIL_CHECK",
+    "VERIFY_MED_STRIPS",
+    "TEMP_RECHECK",
+    "HYDRATION_ORAL",
+    "ER_108_HANDOVER",
+  ];
+  for (const code of requiredCodes) {
+    const preset = getBedsideAction(code);
+    assert.ok(preset, `preset ${code} must exist`);
+    assert.ok(preset.title.length >= 6);
+    assert.ok(preset.rnInstruction.length >= 20);
+  }
+  assert.equal(getBedsideAction("ER_108_HANDOVER")?.urgency, "stat");
+  assert.equal(getBedsideAction("NEURO_PUPIL_CHECK")?.urgency, "stat");
+  assert.equal(getBedsideAction("UNKNOWN_CODE"), null);
+});
+
+test("V2 #14: DPDP PHI scrubber redacts phones, Aadhaar, ABHA, vitals, SOAP, tokens & sanitizes routes", () => {
+  const dirtyText =
+    "Patient +91 9876543210 email rahul@example.com ABHA 12-3456-7890-1234 Aadhaar 2345 6789 0123 token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.abcdefgh12345 url /reports/shared/secretToken99";
+  const cleaned = scrubPhiString(dirtyText);
+  assert.ok(!cleaned.includes("9876543210"));
+  assert.ok(!cleaned.includes("rahul@example.com"));
+  assert.ok(!cleaned.includes("12-3456-7890-1234"));
+  assert.ok(!cleaned.includes("2345 6789 0123"));
+  assert.ok(!cleaned.includes("eyJhbGci"));
+  assert.ok(!cleaned.includes("secretToken99"));
+  assert.ok(cleaned.includes("[REDACTED_PHONE]"));
+  assert.ok(cleaned.includes("[REDACTED_EMAIL]"));
+  assert.ok(cleaned.includes("[REDACTED_ABHA]"));
+  assert.ok(cleaned.includes("[REDACTED_AADHAAR]"));
+  assert.ok(cleaned.includes("[REDACTED_JWT]"));
+  assert.ok(cleaned.includes("/reports/shared/:token"));
+
+  const scrubbedObj = scrubPhiObject({
+    bookingStatus: "consult",
+    zoneSlug: "hsr-layout-core",
+    patientName: "Rahul Mehta",
+    vitals: { bpSystolic: 142, spo2: 96 },
+    soap: { chiefComplaint: "Chest tightness" },
+    authorization: "Bearer superSecretTokenValue12345",
+    nested: { diagnosis: "Hypertension", safeCount: 3 },
+  });
+  assert.equal(scrubbedObj.bookingStatus, "consult");
+  assert.equal(scrubbedObj.zoneSlug, "hsr-layout-core");
+  assert.equal(scrubbedObj.patientName, "[REDACTED]");
+  assert.equal(scrubbedObj.vitals, "[REDACTED]");
+  assert.equal(scrubbedObj.soap, "[REDACTED]");
+  assert.equal(scrubbedObj.authorization, "[REDACTED]");
+  assert.equal(scrubbedObj.nested.diagnosis, "[REDACTED]");
+  assert.equal(scrubbedObj.nested.safeCount, 3);
+
+  assert.equal(
+    sanitizeRoutePath("/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?token=abc#top"),
+    "/doctor/consults/:id",
+  );
+  assert.equal(sanitizeRoutePath("/reports/shared/abcDEF12345?foo=1"), "/reports/shared/:token");
+  assert.equal(isClinicalPhiRoute("/doctor/consults/123"), true);
+  assert.equal(isClinicalPhiRoute("/nurse/visits/123"), true);
+  assert.equal(isClinicalPhiRoute("/admin/bookings/123"), true);
+  assert.equal(isClinicalPhiRoute("/reports/shared/tok"), true);
+  assert.equal(isClinicalPhiRoute("/book"), false);
+
+  // Analytics & Sentry builders scrub PHI deterministically
+  const ph = buildPostHogPayload(
+    "booking_confirmed",
+    { zone_slug: "hsr-layout-core", phone: "9876543210", diagnosis: "Fever" },
+    { distinctId: "uid-1", role: "customer", pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03" },
+  );
+  const props = ph.properties as Record<string, unknown>;
+  assert.equal(props.zone_slug, "hsr-layout-core");
+  assert.equal(props.phone, "[REDACTED]");
+  assert.equal(props.diagnosis, "[REDACTED]");
+  assert.equal(props.$pathname, "/app/bookings/:id");
+
+  const dsn = parseSentryDsn("https://pub123@o456.ingest.de.sentry.io/789");
+  assert.ok(dsn);
+  assert.equal(dsn.endpoint, "https://o456.ingest.de.sentry.io/api/789/envelope/");
+  const envStr = buildSentryEnvelope(new Error("Failed for +91 9876543210"), dsn, {
+    pathname: "/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03",
+    extra: { soap: "secret clinical note" },
+  });
+  assert.ok(!envStr.includes("9876543210"));
+  assert.ok(!envStr.includes("secret clinical note"));
+  assert.ok(envStr.includes("/doctor/consults/:id"));
+});
+
+test("V2 #15A & #15B: India Post DIGIPIN codec, Bengaluru maps fallback & video network quality", () => {
+  // HSR Layout Bengaluru round-trip accuracy (< 0.0002 deg ~ 20m, spec is ~3.8m)
+  const hsrLat = 12.9121;
+  const hsrLng = 77.6446;
+  const digipin = encodeDigipin(hsrLat, hsrLng);
+  assert.ok(digipin, "HSR coordinates must produce a DIGIPIN");
+  assert.match(digipin, /^[2-9CFJKLMPT]{3}-[2-9CFJKLMPT]{3}-[2-9CFJKLMPT]{4}$/);
+  assert.equal(isValidDigipin(digipin), true);
+
+  const decoded = decodeDigipin(digipin);
+  assert.ok(decoded);
+  assert.ok(Math.abs(decoded.lat - hsrLat) < 0.0002, `lat drift too large: ${decoded.lat}`);
+  assert.ok(Math.abs(decoded.lng - hsrLng) < 0.0002, `lng drift too large: ${decoded.lng}`);
+
+  // Out-of-India bounds and malformed codes rejected
+  assert.equal(encodeDigipin(51.5074, -0.1278), null); // London
+  assert.equal(isValidDigipin("INVALID-CODE"), false);
+  assert.equal(decodeDigipin("000-000-0000"), null);
+
+  // Autocomplete & ETA fallbacks
+  const hsrSuggestions = fallbackBengaluruSuggestions("560102");
+  assert.ok(hsrSuggestions.length >= 3);
+  assert.equal(hsrSuggestions[0].pincode, "560102");
+  const digipinSuggestion = fallbackBengaluruSuggestions(digipin);
+  assert.equal(digipinSuggestion.length, 1);
+  assert.ok(digipinSuggestion[0].primaryText.includes(digipin));
+
+  const eta2w = fallbackRouteEta({ lat: 12.9121, lng: 77.6446 }, { lat: 12.9352, lng: 77.6245 }, "two_wheeler");
+  const etaCar = fallbackRouteEta({ lat: 12.9121, lng: 77.6446 }, { lat: 12.9352, lng: 77.6245 }, "drive");
+  assert.ok(eta2w.distanceKm > 2 && eta2w.durationMin > 0);
+  assert.ok(etaCar.durationMin >= eta2w.durationMin);
+
+  // Video network quality tiers
+  assert.equal(classifyNetworkQuality({ rttMs: 65, packetLossPct: 0.2 }), "good");
+  assert.equal(classifyNetworkQuality({ rttMs: 260, packetLossPct: 1.0 }), "fair");
+  assert.equal(classifyNetworkQuality({ rttMs: 520, packetLossPct: 1.0 }), "poor");
+  assert.equal(classifyNetworkQuality({ rttMs: 110, packetLossPct: 9.5 }), "poor");
+});
+
+test("V2 #5 & #6: Branded PDF renders UPPERCASE Rx, 1-0-1 timetable, averaged vitals breakdown & quiet Seal ID", () => {
+  assert.equal(formatDosageSchedule("BD").pattern, "1 - 0 - 1");
+  assert.equal(formatDosageSchedule("TDS").pattern, "1 - 1 - 1");
+  assert.equal(formatDosageSchedule("OD").pattern, "1 - 0 - 0");
+  assert.equal(formatDosageSchedule("HS").pattern, "0 - 0 - 1");
+  assert.equal(formatDosageSchedule("1-0-1").pattern, "1 - 0 - 1");
+  assert.equal(formatDosageSchedule("SOS").pattern, "SOS");
+  assert.equal(formatSealId("9f4c2a1b8e7d6c5a00112233445566778899aabbccddeeff001122334f1b2e3d"), "NV-9F4C-2E3D");
+
+  const vitalsAvg = computeVitalsAverages({
+    readings: {
+      bp: [
+        { systolic: 138, diastolic: 88, recordedAt: "2026-11-29T04:00:00Z" },
+        { systolic: 134, diastolic: 84, recordedAt: "2026-11-29T04:02:00Z" },
+        { systolic: 132, diastolic: 82, recordedAt: "2026-11-29T04:04:00Z" },
+      ],
+    },
+    heartRate: 76,
+    spo2: 98,
+  });
+
+  const sha = "9f4c2a1b8e7d6c5a00112233445566778899aabbccddeeff001122334f1b2e3d";
+  const pdf = generateClinicalReportPdf({
+    reportCode: "NV-3011",
+    version: 1,
+    signedAt: "2026-11-29T05:00:00.000Z",
+    contentSha256: sha,
+    doctor: {
+      name: "Dr. Ananya Nair",
+      qualifications: "MBBS, MD",
+      registrationNo: "KMC-82419",
+      councilName: "Karnataka Medical Council",
+      specialization: "Internal Medicine",
+    },
+    patient: { name: "Sunita Gupta", age: 62, gender: "female", relation: "parent" },
+    visit: { scheduledDate: "2026-11-29", slot: "09:00-10:00", addressSummary: "HSR Layout, Bengaluru, 560102" },
+    vitals: vitalsAvg,
+    diagnosis: "Essential hypertension",
+    icd10Codes: ["I10"],
+    summary: "Stable on antihypertensive therapy.",
+    prescription: [
+      {
+        medicine: "Metformin 500 mg",
+        genericName: "Metformin Hydrochloride",
+        dosage: "1 tab",
+        frequency: "BD",
+        timing: "After food",
+        route: "Oral",
+        duration: "30 days",
+      },
+    ],
+    advice: ["Low-salt diet"],
+    followUp: "Review in 4 weeks",
+  });
+
+  const raw = pdf.toString("utf8");
+  assert.ok(raw.startsWith("%PDF-1.4\n"));
+  assert.ok(raw.trimEnd().endsWith("%%EOF"));
+  assert.ok(raw.includes("0.004 0.298 0.369 rg"), "Deep Nivar Teal vector RGB fill must be present");
+  assert.ok(raw.includes("METFORMIN 500 MG"), "Medicine name must be UPPERCASE");
+  assert.ok(raw.includes("1 - 0 - 1"), "Morning-Afternoon-Night timetable must be rendered");
+  assert.ok(raw.includes("135/85 mmHg"), "Averaged BP must be rendered");
+  assert.ok(raw.includes("avg of 3: 138/88, 134/84, 132/82"), "Multi-reading BP provenance must appear");
+  assert.ok(raw.includes("Seal ID: NV-9F4C-2E3D"), "Quiet Seal ID must appear in footer");
+  assert.ok(raw.includes("WHEN TO SEEK EMERGENCY CARE"), "ER return precaution box must be present");
+});
+
+test("V2 #1: notification priority inference, role-aware hrefs, and STAT-first clinical sorting", () => {
+  assert.equal(inferNotificationPriority({ category: "clinical_alert", title: "Alert" }), "stat");
+  assert.equal(inferNotificationPriority({ title: "CRITICAL ALERT · NV-1001" }), "stat");
+  assert.equal(inferNotificationPriority({ category: "consult", title: "Ready" }), "action");
+  assert.equal(inferNotificationPriority({ category: "payment", title: "Payment receipt confirmed" }), "info");
+
+  assert.equal(inferNotificationHref("doctor", { bookingId: "b1" }), "/doctor/consults/b1");
+  assert.equal(inferNotificationHref("nurse", { bookingId: "b1" }), "/nurse/visits/b1");
+  assert.equal(inferNotificationHref("customer", { bookingId: "b1" }), "/app/bookings/b1");
+  assert.equal(inferNotificationHref("admin", { bookingId: "b1" }), "/admin/bookings/b1");
+  assert.equal(inferNotificationHref("admin", { leadId: "l1" }), "/admin/callbacks?status=new");
+  assert.equal(inferNotificationHref("admin", { category: "feedback" }), "/admin/analytics?tab=feedback");
+
+  const sorted = sortNotificationsByClinicalPriority([
+    {
+      id: "n1",
+      userId: "u1",
+      role: "doctor",
+      priority: "info",
+      category: "booking",
+      title: "Routine update",
+      body: "",
+      readAt: null,
+      createdAt: "2026-11-29T10:05:00Z",
+    },
+    {
+      id: "n2",
+      userId: "u1",
+      role: "doctor",
+      priority: "stat",
+      category: "clinical_alert",
+      title: "STAT BP crisis",
+      body: "",
+      readAt: null,
+      createdAt: "2026-11-29T10:00:00Z",
+    },
+    {
+      id: "n3",
+      userId: "u1",
+      role: "doctor",
+      priority: "action",
+      category: "consult",
+      title: "Patient waiting",
+      body: "",
+      readAt: null,
+      createdAt: "2026-11-29T10:02:00Z",
+    },
+  ]);
+  assert.deepEqual(
+    sorted.map((n) => n.id),
+    ["n2", "n3", "n1"],
+  );
+
+  const grouped = groupNotifications(sorted);
+  assert.equal(grouped.unreadCount, 3);
+  assert.equal(grouped.statUnreadCount, 1);
+  assert.equal(grouped.stat.length, 1);
+  assert.equal(grouped.action.length, 1);
+  assert.equal(grouped.info.length, 1);
 });

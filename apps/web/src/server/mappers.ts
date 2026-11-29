@@ -1,18 +1,27 @@
 // Row <-> API payload mappers. The API keeps the camelCase shapes from the MVP spec + Platform Upgrade.
 import type {
+  AppNotification,
   AuditLog,
   Booking,
   BookingCue,
   ClinicalAlert,
   ClinicalReport,
+  CueActionStatus,
+  CueType,
   DutyStatus,
+  FeedbackCategory,
+  FeedbackSource,
+  FeedbackStatus,
+  FeedbackSubmission,
   Lead,
   LeadStatus,
   LeadType,
+  NotificationPriority,
   Package,
   PatientProfile,
   PaymentMode,
   PricingMode,
+  RatingSubScores,
   Service,
   ServiceCategory,
   User,
@@ -39,6 +48,17 @@ export interface ProfileRow {
   zone_ids?: string[] | null;
   base_location: User["baseLocation"] | null;
   is_active: boolean;
+  phone_verified_at?: string | null;
+  terms_accepted_at?: string | null;
+  terms_version?: string | null;
+  privacy_accepted_at?: string | null;
+  privacy_version?: string | null;
+  email_clinical_reminders?: boolean | null;
+  marketing_opt_in?: boolean | null;
+  marketing_opt_in_at?: string | null;
+  whatsapp_opt_in?: boolean | null;
+  whatsapp_opt_in_at?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -69,6 +89,17 @@ export function profileToUser(p: ProfileRow): User {
     zoneIds: Array.isArray(p.zone_ids) ? p.zone_ids : undefined,
     baseLocation: p.base_location,
     isActive: p.is_active,
+    phoneVerifiedAt: p.phone_verified_at,
+    termsAcceptedAt: p.terms_accepted_at,
+    termsVersion: p.terms_version,
+    privacyAcceptedAt: p.privacy_accepted_at,
+    privacyVersion: p.privacy_version,
+    emailClinicalReminders: p.email_clinical_reminders ?? true,
+    marketingOptIn: p.marketing_opt_in ?? false,
+    marketingOptInAt: p.marketing_opt_in_at,
+    whatsappOptIn: p.whatsapp_opt_in ?? true,
+    whatsappOptInAt: p.whatsapp_opt_in_at,
+    lastSeenAt: p.last_seen_at,
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   }) as User;
@@ -256,6 +287,7 @@ export interface LeadRow {
   id: string;
   name: string;
   phone: string;
+  email?: string | null;
   city: string;
   message: string;
   status?: LeadStatus | null;
@@ -271,6 +303,7 @@ export interface LeadRow {
   first_called_at?: string | null;
   sla_due_at?: string | null;
   converted_booking_id?: string | null;
+  waitlist_notified_at?: string | null;
   created_at: string;
   updated_at?: string | null;
 }
@@ -280,6 +313,7 @@ export const leadToApi = (l: LeadRow): Lead =>
     id: l.id,
     name: l.name,
     phone: l.phone,
+    email: l.email,
     city: l.city,
     message: l.message,
     status: l.status ?? "new",
@@ -295,6 +329,7 @@ export const leadToApi = (l: LeadRow): Lead =>
     firstCalledAt: l.first_called_at,
     slaDueAt: l.sla_due_at,
     convertedBookingId: l.converted_booking_id,
+    waitlistNotifiedAt: l.waitlist_notified_at,
     createdAt: l.created_at,
     updatedAt: l.updated_at ?? l.created_at,
   }) as Lead;
@@ -442,6 +477,11 @@ export interface BookingCueRow {
   sender_role: BookingCue["senderRole"];
   sender_name: string;
   message: string;
+  cue_type?: CueType | null;
+  action_code?: string | null;
+  action_status?: CueActionStatus | null;
+  completed_at?: string | null;
+  completed_by?: string | null;
   created_at: string;
 }
 
@@ -452,7 +492,92 @@ export const bookingCueToApi = (c: BookingCueRow): BookingCue => ({
   senderRole: c.sender_role,
   senderName: c.sender_name,
   message: c.message,
+  cueType: c.cue_type ?? "chat",
+  actionCode: c.action_code ?? null,
+  actionStatus: c.action_status ?? null,
+  completedAt: c.completed_at ?? null,
+  completedBy: c.completed_by ?? null,
   createdAt: c.created_at,
+});
+
+export interface NotificationRow {
+  id: string;
+  user_id: string;
+  role: string;
+  priority: NotificationPriority;
+  category: string;
+  title: string;
+  body: string;
+  href: string | null;
+  booking_id: string | null;
+  lead_id: string | null;
+  metadata: Record<string, unknown> | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export const notificationToApi = (n: NotificationRow): AppNotification => ({
+  id: n.id,
+  userId: n.user_id,
+  role: n.role,
+  priority: n.priority ?? "info",
+  category: n.category ?? "booking",
+  title: n.title,
+  body: n.body ?? "",
+  href: n.href,
+  bookingId: n.booking_id,
+  leadId: n.lead_id,
+  metadata: n.metadata ?? {},
+  readAt: n.read_at,
+  createdAt: n.created_at,
+});
+
+export interface FeedbackSubmissionRow {
+  id: string;
+  user_id: string | null;
+  booking_id: string | null;
+  role: FeedbackSubmission["role"];
+  source: FeedbackSource;
+  category: FeedbackCategory;
+  rating: number | null;
+  nps_score: number | null;
+  sub_ratings: RatingSubScores | null;
+  tags: string[] | null;
+  comment: string;
+  contact_name: string | null;
+  contact_phone: string | null;
+  allow_followup: boolean;
+  page_path: string | null;
+  status: FeedbackStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  admin_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const feedbackToApi = (f: FeedbackSubmissionRow): FeedbackSubmission => ({
+  id: f.id,
+  userId: f.user_id,
+  bookingId: f.booking_id,
+  role: f.role,
+  source: f.source,
+  category: f.category,
+  rating: f.rating,
+  npsScore: f.nps_score,
+  subRatings: f.sub_ratings ?? {},
+  tags: Array.isArray(f.tags) ? f.tags : [],
+  comment: f.comment ?? "",
+  contactName: f.contact_name,
+  contactPhone: f.contact_phone,
+  allowFollowup: Boolean(f.allow_followup),
+  pagePath: f.page_path,
+  status: f.status ?? "new",
+  reviewedBy: f.reviewed_by,
+  reviewedAt: f.reviewed_at,
+  adminNotes: f.admin_notes ?? "",
+  createdAt: f.created_at,
+  updatedAt: f.updated_at,
 });
 
 export interface AuditLogRow {

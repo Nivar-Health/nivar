@@ -1,15 +1,17 @@
 import { z } from "zod";
-import type { Report } from "@/lib/types";
+import { populated, type Report } from "@/lib/types";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
-import { REPORT_DRAFT_STATUSES, REPORT_PUBLISH_STATUSES } from "@/server/booking-status";
+import { REPORT_DRAFT_STATUSES, REPORT_PUBLISH_STATUSES, idOf } from "@/server/booking-status";
 import { assertAssigned, assertStatusIn, loadForUser, mergeJson, notifyStatusChange, publishBooking, transition } from "@/server/bookings";
 import { buildSignedReportPdfBuffer, sha256Canonical, validateClinicalPublish } from "@/server/clinical-publish";
+import { fireLifecycleEmail } from "@/server/email";
 import { badRequest, json } from "@/server/errors";
 import { clinicalReportToApi, type ClinicalReportRow } from "@/server/mappers";
 import { storageAdapter } from "@/server/storage";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
 
 const rxItemSchema = z.object({
   medicine: z.string().trim().min(1, "Medicine name is required").max(200),
@@ -297,6 +299,32 @@ export const PUT = withAuth<{ id: string }>(
         },
       }),
     ]);
+
+    // DPDP-safe zero-PHI doorbell email + WhatsApp (portal link only — zero diagnosis/Rx/vitals in message)
+    const customer = populated(payload.customer);
+    const customerId = idOf(payload.customer);
+    fireLifecycleEmail({
+      templateKey: "report_ready",
+      toEmail: customer?.email,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `email:report_ready:${payload.id}:v1`,
+      vars: {
+        firstName: (customer?.name || payload.patient.name).split(" ")[0],
+        doctorName: user.name,
+        bookingCode: payload.code,
+        bookingId: payload.id,
+      },
+    });
+    fireWhatsAppTemplate({
+      templateName: "nivar_report_ready_secure",
+      phone10: customer?.phone,
+      bodyParams: [payload.code],
+      buttonUrlParam: payload.id,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `wa:report_ready:${payload.id}:v1`,
+    });
 
     return json({
       booking: payload,

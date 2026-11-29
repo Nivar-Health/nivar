@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { scheduleLabel } from "@/lib/format";
-import type { BookingStatus } from "@/lib/types";
+import { populated, type BookingStatus } from "@/lib/types";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { idOf, roleLabel } from "@/server/booking-status";
 import { checkStaffSlotConflict, loadForUser, publishBooking } from "@/server/bookings";
+import { fireLifecycleEmail } from "@/server/email";
 import { badRequest, conflict, json } from "@/server/errors";
 import { maskBookingForAdmin } from "@/server/phi-masking";
 import { notifyAdmins, notifyUsers } from "@/server/realtime";
@@ -12,6 +13,7 @@ import { SLOT_CAPACITY, countsTowardSlotCapacity, slotAvailability } from "@/ser
 import { supabaseAdmin } from "@/server/supabase";
 import { EXPRESS_SLOT, addDays, isSlotPast, todayIST } from "@/server/time";
 import { dateSchema, parseBody, slotSchema } from "@/server/validate";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
 
 const RESCHEDULABLE_STATUSES: BookingStatus[] = ["pending_payment", "confirmed", "assigned"];
 const MAX_ADVANCE_DAYS = 60;
@@ -132,6 +134,32 @@ export const POST = withAuth<{ id: string }>(
           })
         : Promise.resolve(),
     ]);
+
+    const customer = populated(payload.customer);
+    const customerId = idOf(payload.customer);
+    const newWhen = scheduleLabel(payload.scheduledDate, payload.slot);
+    fireLifecycleEmail({
+      templateKey: "booking_rescheduled",
+      toEmail: customer?.email,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `email:rescheduled:${payload.id}:${payload.rescheduledCount ?? 1}`,
+      vars: {
+        firstName: (customer?.name || payload.patient.name).split(" ")[0],
+        bookingCode: payload.code,
+        bookingId: payload.id,
+        newScheduleLabel: newWhen,
+      },
+    });
+    fireWhatsAppTemplate({
+      templateName: "nivar_booking_updated",
+      phone10: customer?.phone,
+      bodyParams: [payload.code, `Rescheduled to ${newWhen} IST`],
+      buttonUrlParam: payload.id,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `wa:rescheduled:${payload.id}:${payload.rescheduledCount ?? 1}`,
+    });
 
     return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
   },

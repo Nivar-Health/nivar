@@ -1,7 +1,16 @@
 import "server-only";
+import { inferNotificationPriority } from "@/lib/notifications";
 import { realtimeBroadcastHeaders } from "@/lib/supabase-keys";
-import type { Booking, BookingCue, ClinicalAlert, Lead } from "@/lib/types";
+import type {
+  Booking,
+  BookingCue,
+  ClinicalAlert,
+  Lead,
+  NotificationCategory,
+  NotificationPriority,
+} from "@/lib/types";
 import { idOf } from "./booking-status";
+import { createNotificationsForAdmins, createNotificationsForUsers } from "./notifications";
 import { maskBookingForAdmin } from "./phi-masking";
 import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from "./supabase";
 
@@ -103,18 +112,61 @@ export async function emitCueCreated(cue: BookingCue): Promise<void> {
   await broadcast([{ topic: topics.booking(cue.bookingId), event: "cue:created", payload: { cue }, private: true }]);
 }
 
+/** Broadcast a bedside action cue status update (`done` / `dismissed`) onto `booking:<id>`. */
+export async function emitCueUpdated(cue: BookingCue): Promise<void> {
+  await broadcast([{ topic: topics.booking(cue.bookingId), event: "cue:updated", payload: { cue }, private: true }]);
+}
+
 export interface Notice {
   title: string;
   body: string;
   bookingId?: string;
+  leadId?: string;
+  priority?: NotificationPriority;
+  category?: NotificationCategory | string;
+  href?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
-/** Send a `notify` toast to one or more users. */
+/**
+ * Send a live `notify` toast AND persist a notification row in `public.notifications`
+ * (which also broadcasts `notification:created` to each user's `<NotificationBell />`).
+ */
 export async function notifyUsers(userIds: Array<string | null | undefined>, notice: Notice): Promise<void> {
   const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
-  await broadcast(ids.map((id) => ({ topic: topics.user(id), event: "notify", payload: notice, private: true })));
+  if (!ids.length) return;
+  const priority = inferNotificationPriority(notice);
+  const toastPayload = {
+    title: notice.title,
+    body: notice.body,
+    bookingId: notice.bookingId,
+    leadId: notice.leadId,
+    priority,
+    category: notice.category,
+    href: notice.href,
+  };
+  await Promise.all([
+    createNotificationsForUsers(ids, { ...notice, priority }),
+    broadcast(ids.map((id) => ({ topic: topics.user(id), event: "notify", payload: toastPayload, private: true }))),
+  ]);
 }
 
+/**
+ * Send a Tier-1 Non-PHI `notify` toast to Admins AND persist per-admin rows in `public.notifications`.
+ */
 export async function notifyAdmins(notice: Notice): Promise<void> {
-  await broadcast([{ topic: topics.admin, event: "notify", payload: notice, private: true }]);
+  const priority = inferNotificationPriority(notice);
+  const toastPayload = {
+    title: notice.title,
+    body: notice.body,
+    bookingId: notice.bookingId,
+    leadId: notice.leadId,
+    priority,
+    category: notice.category,
+    href: notice.href,
+  };
+  await Promise.all([
+    createNotificationsForAdmins({ ...notice, priority }),
+    broadcast([{ topic: topics.admin, event: "notify", payload: toastPayload, private: true }]),
+  ]);
 }

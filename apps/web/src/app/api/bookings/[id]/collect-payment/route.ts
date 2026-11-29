@@ -5,10 +5,13 @@ import { withAuth } from "@/server/auth";
 import { COLLECT_PAYMENT_STATUSES, idOf } from "@/server/booking-status";
 import { assertAssigned, assertStatusIn, loadForUser, publishBooking } from "@/server/bookings";
 import { conflict, json } from "@/server/errors";
+import { fireLifecycleEmail } from "@/server/email";
 import { maskBookingForAdmin } from "@/server/phi-masking";
 import { notifyAdmins, notifyUsers } from "@/server/realtime";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody } from "@/server/validate";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
+import { populated } from "@/lib/types";
 
 const schema = z.object({
   method: z.enum(["upi", "cash"]),
@@ -83,13 +86,43 @@ export const POST = withAuth<{ id: string }>(
         title: "Payment receipt confirmed",
         body: `₹${payload.amount} received via ${body.method === "upi" ? "UPI" : "Cash"} for visit ${payload.code}.`,
         bookingId: payload.id,
+        priority: "info",
+        category: "payment",
       }),
       notifyAdmins({
         title: "Pay-at-Visit collected",
         body: `${payload.code} · ₹${payload.amount} collected via ${body.method.toUpperCase()} by ${user.name}.`,
         bookingId: payload.id,
+        priority: "info",
+        category: "payment",
       }),
     ]);
+
+    const customer = populated(payload.customer);
+    fireLifecycleEmail({
+      templateKey: "payment_receipt",
+      toEmail: customer?.email,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `email:receipt:${payload.id}:${txnId}`,
+      vars: {
+        firstName: (customer?.name || payload.patient.name).split(" ")[0],
+        bookingCode: payload.code,
+        bookingId: payload.id,
+        amount: payload.amount,
+        method: body.method === "upi" ? "UPI" : "Cash",
+        txnId,
+      },
+    });
+    fireWhatsAppTemplate({
+      templateName: "nivar_payment_receipt",
+      phone10: customer?.phone,
+      bodyParams: [String(payload.amount), body.method === "upi" ? "UPI" : "Cash", payload.code, txnId],
+      buttonUrlParam: payload.id,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `wa:receipt:${payload.id}:${txnId}`,
+    });
 
     return json({ booking: user.role === "admin" ? maskBookingForAdmin(payload) : payload });
   },

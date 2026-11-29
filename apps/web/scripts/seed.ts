@@ -198,8 +198,8 @@ async function ensureAuthUser(
 
   const attrs =
     spec.role === "customer"
-      ? { phone: `+91${spec.phone}`, phone_confirm: true, user_metadata: { name: spec.name } }
-      : { email, password: DEMO_PASSWORD, email_confirm: true, user_metadata: { name: spec.name, role: spec.role } };
+      ? { phone: `+91${spec.phone}`, phone_confirm: true, app_metadata: { role: "customer" }, user_metadata: { name: spec.name } }
+      : { email, password: DEMO_PASSWORD, email_confirm: true, app_metadata: { role: spec.role }, user_metadata: { name: spec.name, role: spec.role } };
   const { data, error } = await sb.auth.admin.createUser(attrs);
   if (!error && data.user) return data.user.id;
 

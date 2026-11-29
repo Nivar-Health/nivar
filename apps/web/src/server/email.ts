@@ -1,0 +1,516 @@
+import "server-only";
+import crypto from "node:crypto";
+import { supabaseAdmin } from "./supabase";
+
+// Provider-agnostic Zero-PHI Healthcare Email Lifecycle Adapter (#11).
+// Supports:
+//   - Resend REST API (EMAIL_PROVIDER=resend + RESEND_API_KEY)
+//   - AWS SES v2 ap-south-1 Mumbai via SigV4 (EMAIL_PROVIDER=ses + AWS_SES_* keys)
+//   - Console dev logger fallback when credentials are unset (zero external crash)
+//
+// DPDP Act 2023 Compliance ("Secure Doorbell Pattern"):
+//   ZERO PHI (no vitals, diagnoses, ECG, SOAP notes, prescriptions, or attached PDFs)
+//   is ever included in any email subject, body, or log row.
+
+export type EmailProviderName = "resend" | "ses" | "console";
+
+export type LifecycleEmailTemplateKey =
+  | "welcome_signup"
+  | "booking_confirmed"
+  | "care_team_assigned"
+  | "payment_receipt"
+  | "report_ready"
+  | "booking_rescheduled"
+  | "booking_cancelled"
+  | "post_visit_feedback"
+  | "inactive_wellness_checkin"
+  | "waitlist_zone_launched";
+
+export interface EmailRenderResult {
+  from: string;
+  subject: string;
+  html: string;
+  text: string;
+}
+
+export interface SendLifecycleEmailInput {
+  templateKey: LifecycleEmailTemplateKey;
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  bookingId?: string | null;
+  leadId?: string | null;
+  idempotencyKey?: string;
+  vars: Record<string, string | number | boolean | null | undefined>;
+}
+
+export interface EmailDispatchResult {
+  status: "sent" | "skipped" | "failed";
+  provider: EmailProviderName;
+  providerMessageId?: string | null;
+  error?: string;
+}
+
+const SITE_ORIGIN = () => (process.env.NEXT_PUBLIC_SITE_URL || "https://www.nivarhealth.in").replace(/\/+$/, "");
+const CARE_FROM = () => process.env.EMAIL_FROM_CARE || "Nivar Health <care@nivarhealth.in>";
+const REPORTS_FROM = () => process.env.EMAIL_FROM_REPORTS || "Nivar Health Reports <reports@nivarhealth.in>";
+
+function resolveProvider(): EmailProviderName {
+  const configured = (process.env.EMAIL_PROVIDER || "").toLowerCase().trim();
+  if (configured === "resend" && process.env.RESEND_API_KEY) return "resend";
+  if (configured === "ses" && process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) return "ses";
+  if (configured === "console") return "console";
+  if (process.env.RESEND_API_KEY) return "resend";
+  if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_SES_REGION) return "ses";
+  return "console";
+}
+
+function escapeHtml(val: unknown): string {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function strVar(vars: Record<string, unknown>, key: string, fallback = ""): string {
+  const v = vars[key];
+  return v === null || v === undefined ? fallback : String(v);
+}
+
+function wrapBrandedEmail(opts: {
+  title: string;
+  preheader: string;
+  bodyHtml: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  footerNote?: string;
+}): string {
+  const ctaBlock =
+    opts.ctaLabel && opts.ctaUrl
+      ? `<p style="margin:24px 0;"><a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;background:#014C5E;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 24px;border-radius:999px;font-size:15px;">${escapeHtml(opts.ctaLabel)}</a></p>`
+      : "";
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>${escapeHtml(opts.title)}</title></head>
+<body style="margin:0;padding:0;background:#F5F9FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0C252F;">
+  <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(opts.preheader)}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #D8E6E9;border-radius:16px;overflow:hidden;">
+        <tr><td style="background:#014C5E;padding:20px 28px;color:#ffffff;">
+          <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">nivar.</div>
+          <div style="font-size:12px;color:#CFE7E5;margin-top:2px;">At-Home Clinical Care &amp; Telemedicine · Bengaluru</div>
+        </td></tr>
+        <tr><td style="padding:28px;font-size:15px;line-height:1.6;color:#173440;">
+          ${opts.bodyHtml}
+          ${ctaBlock}
+        </td></tr>
+        <tr><td style="background:#F6FAFB;border-top:1px solid #E3EEF0;padding:16px 28px;font-size:12px;color:#58717A;line-height:1.5;">
+          ${opts.footerNote ? `<p style="margin:0 0 8px 0;">${opts.footerNote}</p>` : ""}
+          <p style="margin:0;">Nivar Health · HSR Layout, Bengaluru · 7 AM – 8 PM IST · ₹0 travel fee.<br/>
+          Not an emergency service. In a medical emergency, call <strong>112</strong> or <strong>108</strong> immediately.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+/** Renders DPDP-compliant zero-PHI HTML + plain text for each lifecycle email template. */
+export function renderLifecycleEmail(
+  templateKey: LifecycleEmailTemplateKey,
+  vars: Record<string, string | number | boolean | null | undefined>,
+): EmailRenderResult {
+  const origin = SITE_ORIGIN();
+  const firstName = strVar(vars, "firstName", "there");
+  const bookingCode = strVar(vars, "bookingCode", "");
+  const bookingId = strVar(vars, "bookingId", "");
+  const visitUrl = bookingId ? `${origin}/app/bookings/${bookingId}` : `${origin}/app`;
+  const reportUrl = bookingId ? `${origin}/app/bookings/${bookingId}/report` : `${origin}/app`;
+
+  switch (templateKey) {
+    case "welcome_signup": {
+      const subject = "Welcome to Nivar Health — calm, clinical care at home in Bengaluru";
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Welcome to <strong>Nivar Health</strong>. Whether you are arranging a check-up for yourself or looking after parents in Bengaluru, our full-time KSNC registered nurses and KMC doctors come to your doorstep with <strong>₹0 travel fee</strong>.</p>
+        <p>Currently serving HSR Layout (560102) and nearby border pockets from 7 AM to 8 PM IST.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: "Full-time KSNC registered nurses, live Smart ECG & KMC doctor video consults at home.",
+          bodyHtml,
+          ctaLabel: "Book a Home Visit →",
+          ctaUrl: `${origin}/book`,
+        }),
+        text: `Hi ${firstName},\n\nWelcome to Nivar Health! Book an at-home clinical visit in Bengaluru (₹0 travel fee): ${origin}/book`,
+      };
+    }
+
+    case "booking_confirmed": {
+      const schedule = strVar(vars, "scheduleLabel", "your chosen slot");
+      const area = strVar(vars, "area", "Bengaluru");
+      const amount = strVar(vars, "amount", "0");
+      const paymentLabel = strVar(vars, "paymentStatusLabel", "Confirmed");
+      const subject = `Visit confirmed (${bookingCode}) — ${schedule}`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your Nivar home health visit <strong>${escapeHtml(bookingCode)}</strong> is confirmed for <strong>${escapeHtml(schedule)} IST</strong> in ${escapeHtml(area)}.</p>
+        <p><strong>Total:</strong> ₹${escapeHtml(amount)} (₹0 travel fee · ${escapeHtml(paymentLabel)}).</p>
+        <p><strong>Quick prep:</strong> Wear a loose short-sleeved top, rest calmly for 5 minutes before vitals, and keep any current medication strips handy.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: "Your Nivar home visit is confirmed with ₹0 travel fee.",
+          bodyHtml,
+          ctaLabel: "Track Your Visit Live →",
+          ctaUrl: visitUrl,
+          footerNote: "Free cancellation or rescheduling anytime until your nurse starts the trip.",
+        }),
+        text: `Hi ${firstName},\n\nYour Nivar visit ${bookingCode} is confirmed for ${schedule} IST in ${area}. Total: Rs. ${amount} (${paymentLabel}). Track live: ${visitUrl}`,
+      };
+    }
+
+    case "care_team_assigned": {
+      const nurseName = strVar(vars, "nurseName", "Your Nivar nurse");
+      const doctorName = strVar(vars, "doctorName", "Your Nivar doctor");
+      const schedule = strVar(vars, "scheduleLabel", "your chosen slot");
+      const subject = `Care team ready for visit ${bookingCode}`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your Nivar clinical care team for visit <strong>${escapeHtml(bookingCode)}</strong> (${escapeHtml(schedule)} IST) is locked in:</p>
+        <ul><li><strong>Bedside Nurse (KSNC):</strong> ${escapeHtml(nurseName)}</li><li><strong>Consulting Doctor (KMC):</strong> ${escapeHtml(doctorName)}</li></ul>
+        <p>If your apartment uses MyGate or security entry, please keep gate approval ready for your nurse.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `${nurseName} & ${doctorName} are assigned to your home visit.`,
+          bodyHtml,
+          ctaLabel: "View Care Team & Track Live →",
+          ctaUrl: visitUrl,
+        }),
+        text: `Hi ${firstName},\n\nCare team assigned for visit ${bookingCode}: Nurse ${nurseName}, Doctor ${doctorName}. View visit: ${visitUrl}`,
+      };
+    }
+
+    case "payment_receipt": {
+      const amount = strVar(vars, "amount", "0");
+      const method = strVar(vars, "method", "UPI");
+      const txnId = strVar(vars, "txnId", bookingCode);
+      const subject = `Payment receipt for visit ${bookingCode} — ₹${amount} paid`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Thank you! We received your payment of <strong>₹${escapeHtml(amount)}</strong> via <strong>${escapeHtml(method)}</strong> for visit <strong>${escapeHtml(bookingCode)}</strong>.</p>
+        <p><strong>Transaction Reference:</strong> ${escapeHtml(txnId)}<br/><strong>Home Visit &amp; Travel Fee:</strong> ₹0</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Receipt ${txnId} for ₹${amount} paid.`,
+          bodyHtml,
+          ctaLabel: "View Visit & Receipt →",
+          ctaUrl: visitUrl,
+        }),
+        text: `Hi ${firstName},\n\nPayment receipt for ${bookingCode}: Rs. ${amount} paid via ${method} (Ref: ${txnId}). View visit: ${visitUrl}`,
+      };
+    }
+
+    case "report_ready": {
+      const doctorName = strVar(vars, "doctorName", "Your Nivar doctor");
+      const subject = `Your doctor-signed visit report is ready (${bookingCode})`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p><strong>${escapeHtml(doctorName)}</strong> has reviewed your readings and digitally signed your visit report for <strong>${escapeHtml(bookingCode)}</strong>.</p>
+        <p><strong>Why isn't the PDF attached?</strong> To protect your medical privacy under India's <strong>DPDP Act 2023</strong>, Nivar never sends clinical readings, diagnoses, or prescriptions in plain email.</p>
+        <p>Open your secure portal below to view your summary, download the official signed PDF, or create a 30-minute encrypted share link for family.</p>`;
+      return {
+        from: REPORTS_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `${doctorName} has signed your report. Open securely in your Nivar portal.`,
+          bodyHtml,
+          ctaLabel: "Open Signed Report Securely →",
+          ctaUrl: reportUrl,
+        }),
+        text: `Hi ${firstName},\n\n${doctorName} has signed your clinical report for visit ${bookingCode}. For DPDP privacy, open securely in your portal: ${reportUrl}`,
+      };
+    }
+
+    case "booking_rescheduled": {
+      const newSchedule = strVar(vars, "newScheduleLabel", "your new slot");
+      const subject = `Visit ${bookingCode} rescheduled to ${newSchedule}`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your Nivar home visit <strong>${escapeHtml(bookingCode)}</strong> has been moved to <strong>${escapeHtml(newSchedule)} IST</strong>.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Updated slot: ${newSchedule} IST.`,
+          bodyHtml,
+          ctaLabel: "View Updated Visit →",
+          ctaUrl: visitUrl,
+        }),
+        text: `Hi ${firstName},\n\nVisit ${bookingCode} has been rescheduled to ${newSchedule} IST. View visit: ${visitUrl}`,
+      };
+    }
+
+    case "booking_cancelled": {
+      const refunded = Boolean(vars.refunded);
+      const amount = strVar(vars, "amount", "0");
+      const subject = `Visit ${bookingCode} cancelled${refunded ? " — refund initiated" : ""}`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your Nivar home visit <strong>${escapeHtml(bookingCode)}</strong> has been cancelled.</p>
+        ${refunded ? `<p>A full refund of <strong>₹${escapeHtml(amount)}</strong> has been initiated and typically reflects within 3–5 business days.</p>` : `<p>No cancellation charge applies.</p>`}`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: refunded ? `Full refund of ₹${amount} initiated.` : "Your visit has been cancelled.",
+          bodyHtml,
+          ctaLabel: "Book a New Slot →",
+          ctaUrl: `${origin}/book`,
+        }),
+        text: `Hi ${firstName},\n\nVisit ${bookingCode} has been cancelled.${refunded ? ` Refund of Rs. ${amount} initiated.` : ""} Rebook anytime: ${origin}/book`,
+      };
+    }
+
+    case "post_visit_feedback": {
+      const nurseName = strVar(vars, "nurseName", "your nurse");
+      const subject = `How was your Nivar home visit (${bookingCode})?`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>We hope you and your family are feeling well after visit <strong>${escapeHtml(bookingCode)}</strong> with ${escapeHtml(nurseName)}.</p>
+        <p>Could you take 15 seconds to rate the visit? Every score and note is reviewed by our clinical lead in Bengaluru.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: "Takes 15 seconds — help us make at-home clinical care even better.",
+          bodyHtml,
+          ctaLabel: "Rate Your Visit (1–5 ★) →",
+          ctaUrl: `${visitUrl}#rate`,
+        }),
+        text: `Hi ${firstName},\n\nHow was your Nivar visit (${bookingCode})? Share quick feedback here: ${visitUrl}#rate`,
+      };
+    }
+
+    case "inactive_wellness_checkin": {
+      const subject = "A quick 60-second home BP habit (and checking in on your family)";
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Hope you and your family in Bengaluru are keeping well.</p>
+        <p><strong>One quick clinical tip:</strong> When checking blood pressure at home, rest quietly for 5 minutes with feet flat on the floor and arm supported at heart height — measuring right after walking can add 8–12 mmHg.</p>
+        <p>Whenever your family needs an at-home nurse, Smart ECG, or KMC doctor video check-in, we're right around the corner.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: "A simple tip for accurate home BP readings from Nivar clinicians.",
+          bodyHtml,
+          ctaLabel: "Explore At-Home Check-Ups →",
+          ctaUrl: `${origin}/book`,
+          footerNote: `Manage notification preferences anytime in your <a href="${escapeHtml(origin)}/app/profile">Nivar Profile</a>.`,
+        }),
+        text: `Hi ${firstName},\n\nChecking in from Nivar Health Bengaluru. Book an at-home check-up anytime: ${origin}/book`,
+      };
+    }
+
+    case "waitlist_zone_launched": {
+      const zoneName = strVar(vars, "zoneName", "your Bengaluru neighbourhood");
+      const subject = `We're now live in ${zoneName}! Nivar home nursing has arrived`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Great news — <strong>Nivar Health is now live in ${escapeHtml(zoneName)}</strong>!</p>
+        <p>You joined our priority waitlist earlier. Our full-time KSNC registered nurses are now ready to visit <strong>7 AM – 8 PM daily</strong> with <strong>₹0 travel fee</strong>.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Nivar home nursing & Smart ECG is now serving ${zoneName}.`,
+          bodyHtml,
+          ctaLabel: `Book Your First Visit in ${zoneName} →`,
+          ctaUrl: `${origin}/book`,
+        }),
+        text: `Hi ${firstName},\n\nNivar Health is now live in ${zoneName}! Book your first at-home visit (Rs. 0 travel fee): ${origin}/book`,
+      };
+    }
+  }
+}
+
+async function sendViaResend(email: EmailRenderResult, to: string, idempotencyKey?: string): Promise<string | null> {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) throw new Error("RESEND_API_KEY missing");
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      from: email.from,
+      to: [to],
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Resend ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const json = (await res.json().catch(() => ({}))) as { id?: string };
+  return json.id ?? null;
+}
+
+/** Minimal zero-dependency AWS Signature V4 POST for SES v2 SendEmail (`ap-south-1`). */
+async function sendViaSes(email: EmailRenderResult, to: string): Promise<string | null> {
+  const region = process.env.AWS_SES_REGION || "ap-south-1";
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID || "";
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || "";
+  if (!accessKeyId || !secretAccessKey) throw new Error("AWS SES credentials missing");
+
+  const host = `email.${region}.amazonaws.com`;
+  const path = "/v2/email/outbound-emails";
+  const payload = JSON.stringify({
+    FromEmailAddress: email.from,
+    Destination: { ToAddresses: [to] },
+    Content: {
+      Simple: {
+        Subject: { Data: email.subject, Charset: "UTF-8" },
+        Body: {
+          Html: { Data: email.html, Charset: "UTF-8" },
+          Text: { Data: email.text, Charset: "UTF-8" },
+        },
+      },
+    },
+  });
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const sha256Hex = (data: string) => crypto.createHash("sha256").update(data, "utf8").digest("hex");
+  const hmac = (key: Buffer | string, data: string) => crypto.createHmac("sha256", key).update(data, "utf8").digest();
+
+  const payloadHash = sha256Hex(payload);
+  const canonicalHeaders = `content-type:application/json\nhost:${host}\nx-amz-date:${amzDate}\n`;
+  const signedHeaders = "content-type;host;x-amz-date";
+  const canonicalRequest = `POST\n${path}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+  const credentialScope = `${dateStamp}/${region}/ses/aws4_request`;
+  const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${credentialScope}\n${sha256Hex(canonicalRequest)}`;
+
+  const kDate = hmac(`AWS4${secretAccessKey}`, dateStamp);
+  const kRegion = hmac(kDate, region);
+  const kService = hmac(kRegion, "ses");
+  const kSigning = hmac(kService, "aws4_request");
+  const signature = crypto.createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+  const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const res = await fetch(`https://${host}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Amz-Date": amzDate,
+      Authorization: authorization,
+    },
+    body: payload,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`AWS SES ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const json = (await res.json().catch(() => ({}))) as { MessageId?: string };
+  return json.MessageId ?? null;
+}
+
+/**
+ * Send a DPDP-safe lifecycle email with idempotent zero-PHI logging into `public.notification_logs`.
+ * Gracefully no-ops (`console` provider) when credentials are unset.
+ */
+export async function sendLifecycleEmail(input: SendLifecycleEmailInput): Promise<EmailDispatchResult> {
+  const toEmail = (input.toEmail ?? "").trim().toLowerCase();
+  const provider = resolveProvider();
+  if (!toEmail || !toEmail.includes("@")) {
+    return { status: "skipped", provider };
+  }
+
+  const contactHash = crypto.createHash("sha256").update(toEmail).digest("hex");
+  const rendered = renderLifecycleEmail(input.templateKey, input.vars);
+
+  // Dedupe via idempotency_key when provided
+  if (input.idempotencyKey) {
+    try {
+      const { data: existing } = await supabaseAdmin()
+        .from("notification_logs")
+        .select("id, status, provider_message_id")
+        .eq("idempotency_key", input.idempotencyKey)
+        .maybeSingle();
+      if (existing) {
+        return {
+          status: "skipped",
+          provider,
+          providerMessageId: (existing as { provider_message_id?: string | null }).provider_message_id ?? null,
+        };
+      }
+    } catch {
+      // Table may not exist in minimal local dev; proceed best-effort
+    }
+  }
+
+  let status: "sent" | "skipped" | "failed" = "skipped";
+  let providerMessageId: string | null = null;
+  let errorMessage: string | null = null;
+
+  try {
+    if (provider === "resend") {
+      providerMessageId = await sendViaResend(rendered, toEmail, input.idempotencyKey);
+      status = "sent";
+    } else if (provider === "ses") {
+      providerMessageId = await sendViaSes(rendered, toEmail);
+      status = "sent";
+    } else {
+      if (process.env.NODE_ENV !== "production") {
+        console.info(`[email:console] ${input.templateKey} -> ${contactHash.slice(0, 10)}... | "${rendered.subject}"`);
+      }
+      status = "skipped";
+    }
+  } catch (err) {
+    status = "failed";
+    errorMessage = err instanceof Error ? err.message : "Email dispatch failed";
+    console.error(`[email:${provider}] ${input.templateKey} failed:`, errorMessage);
+  }
+
+  try {
+    await supabaseAdmin().from("notification_logs").insert({
+      channel: "email",
+      template_key: input.templateKey,
+      recipient_user_id: input.recipientUserId ?? null,
+      recipient_contact_hash: contactHash,
+      booking_id: input.bookingId ?? null,
+      lead_id: input.leadId ?? null,
+      provider,
+      provider_message_id: providerMessageId,
+      status,
+      error_message: errorMessage,
+      idempotency_key: input.idempotencyKey ?? null,
+    });
+  } catch {
+    // Non-blocking audit log insert
+  }
+
+  return { status, provider, providerMessageId, ...(errorMessage ? { error: errorMessage } : {}) };
+}
+
+/** Fire-and-forget wrapper so lifecycle emails NEVER block or fail API latency. */
+export function fireLifecycleEmail(input: SendLifecycleEmailInput): void {
+  void sendLifecycleEmail(input).catch(() => {});
+}

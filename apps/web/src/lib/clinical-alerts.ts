@@ -1,6 +1,7 @@
 // Pure NEWS2 scoring & critical red-flag clinical alert engine.
 // Used server-side on vitals/ECG capture AND client-side in Doctor/Nurse/Admin UI.
 import type { AlertSeverity, Booking, ClinicalAlert, Ecg, Vitals } from "@/lib/types";
+import { getPeakBpReading } from "@/lib/vitals-avg";
 
 export interface EvaluatedAlert {
   source: "vitals" | "ecg";
@@ -132,12 +133,17 @@ export function evaluateClinicalAlerts(
         readingSnapshot: { bpSystolic: sbp, bpDiastolic: dbp },
       });
     } else if ((typeof sbp === "number" && sbp >= 160) || (typeof dbp === "number" && dbp >= 100)) {
+      const peak = getPeakBpReading(vitals);
+      const peakNote =
+        peak && (peak.systolic >= 180 || peak.diastolic >= 120)
+          ? ` (Peak individual reading: ${Math.round(peak.systolic)}/${Math.round(peak.diastolic)} mmHg)`
+          : "";
       alerts.push({
         source: "vitals",
         severity: "warning",
         code: "BP_STAGE2_ELEVATED",
-        message: `Stage 2 elevated blood pressure: ${sbp ?? "?"}/${dbp ?? "?"} mmHg.`,
-        readingSnapshot: { bpSystolic: sbp, bpDiastolic: dbp },
+        message: `Stage 2 elevated blood pressure: ${sbp ?? "?"}/${dbp ?? "?"} mmHg.${peakNote}`,
+        readingSnapshot: { bpSystolic: sbp, bpDiastolic: dbp, ...(peak ? { peakBp: `${peak.systolic}/${peak.diastolic}` } : {}) },
       });
     }
 

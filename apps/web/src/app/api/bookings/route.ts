@@ -21,6 +21,8 @@ import { badRequest, conflict, json, tooManyRequests, unprocessable } from "@/se
 import { bookingToApi, type BookingRow, type PackageRow } from "@/server/mappers";
 import { maskBookingForAdmin } from "@/server/phi-masking";
 import { emitBookingUpdated, notifyAdmins } from "@/server/realtime";
+import { fireLifecycleEmail } from "@/server/email";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
 import { SLOT_CAPACITY, countsTowardSlotCapacity, slotAvailability } from "@/server/slots";
 import { storageAdapter } from "@/server/storage";
 import { supabaseAdmin } from "@/server/supabase";
@@ -224,11 +226,14 @@ export const POST = withAuth(
 
     await emitBookingUpdated(payload);
     if (isPayAtVisit) {
+      const when = scheduleLabel(payload.scheduledDate, payload.slot);
       await Promise.all([
         notifyAdmins({
           title: "New Pay-at-Visit booking",
-          body: `${payload.code} · ${payload.patient.name} · ${scheduleLabel(payload.scheduledDate, payload.slot)}. Needs a care team.`,
+          body: `${payload.code} · ${payload.patient.name} · ${when}. Needs a care team.`,
           bookingId: payload.id,
+          priority: "action",
+          category: "booking",
         }),
         writeAuditLog({
           actorId: user.id,
@@ -239,6 +244,41 @@ export const POST = withAuth(
           metadata: { code: payload.code, zoneSlug: zoneCheck.zone.slug, amount },
         }),
       ]);
+      fireLifecycleEmail({
+        templateKey: "booking_confirmed",
+        toEmail: user.email,
+        recipientUserId: user.id,
+        bookingId: payload.id,
+        idempotencyKey: `email:confirmed:${payload.id}`,
+        vars: {
+          firstName: (user.name || payload.patient.name).split(" ")[0],
+          bookingCode: payload.code,
+          bookingId: payload.id,
+          scheduleLabel: when,
+          area: payload.address.area || payload.address.city,
+          amount: payload.amount,
+          paymentStatusLabel: "Pay at visit",
+        },
+      });
+      if (user.whatsappOptIn !== false) {
+        fireWhatsAppTemplate({
+          templateName: "nivar_booking_confirmed",
+          phone10: user.phone,
+          bodyParams: [
+            (user.name || "there").split(" ")[0],
+            payload.code,
+            payload.patient.name.split(" ")[0],
+            payload.scheduledDate,
+            payload.slot,
+            String(payload.amount),
+            "Pay at visit",
+          ],
+          buttonUrlParam: payload.id,
+          recipientUserId: user.id,
+          bookingId: payload.id,
+          idempotencyKey: `wa:confirmed:${payload.id}`,
+        });
+      }
     }
 
     return json({ booking: payload }, 201);

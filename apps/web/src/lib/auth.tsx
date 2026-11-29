@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { identifyAnalyticsUser, resetAnalyticsUser } from "@/lib/analytics";
 import { ApiError, api, tokenStore } from "@/lib/api";
 import { checkPhone, phoneDigits } from "@/lib/phone";
 import { getSupabase } from "@/lib/supabase";
@@ -88,6 +89,14 @@ function subjectOf(token: string): string {
   }
 }
 
+export interface ConsentAcceptanceInput {
+  termsVersion: string;
+  privacyVersion: string;
+  marketingOptIn?: boolean;
+  whatsappOptIn?: boolean;
+  emailClinicalReminders?: boolean;
+}
+
 interface AuthContextValue {
   user: User | null;
   token: string | null;
@@ -102,6 +111,14 @@ interface AuthContextValue {
   sessionEnded: boolean;
   requestOtp: (phone: string) => Promise<OtpRequestResponse>;
   loginWithOtp: (phone: string, otp: string, name?: string) => Promise<User>;
+  /** Initiates OAuth 2.0 PKCE redirect for customer sign-in with Google. */
+  loginWithGoogle: (nextPath?: string) => Promise<void>;
+  /** Links a Google identity onto an already signed-in customer account. */
+  linkGoogleAccount: (nextPath?: string) => Promise<void>;
+  /** Exchanges PKCE `?code=` on `/auth/callback`, enforcing customer-only Google sign-in. */
+  completeOAuthCallback: (code: string) => Promise<User>;
+  /** Persists versioned Terms/Privacy consent and DPDP communication preferences. */
+  acceptConsent: (input: ConsentAcceptanceInput) => Promise<User>;
   loginStaff: (email: string, password: string) => Promise<User>;
   logout: () => void;
   /** Loads the profile again; also the retry after `unreachable`. Null when it still cannot be loaded. */
@@ -172,7 +189,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     fetchMe()
       .then((user) => {
-        if (!cancelled) setSession({ key, user });
+        if (!cancelled) {
+          identifyAnalyticsUser(user.id, user.role);
+          setSession({ key, user });
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -200,6 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       let me = await fetchMe();
       if (check) me = await check(me);
+      identifyAnalyticsUser(me.id, me.role);
       setSession({ key: subjectOf(accessToken), user: me });
       return me;
     } catch (err) {
@@ -254,6 +275,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [completeSignIn],
   );
 
+  const loginWithGoogle = useCallback(async (nextPath?: string) => {
+    if (typeof window === "undefined") return;
+    const safeNext = safeNextPath(nextPath) ?? "/app";
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+    const { error } = await getSupabase().auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo,
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    if (error) {
+      throw new ApiError(400, error.message || "Google sign-in is currently unavailable.", "oauth_failed");
+    }
+  }, []);
+
+  const linkGoogleAccount = useCallback(async (nextPath = "/app/profile") => {
+    if (typeof window === "undefined") return;
+    const safeNext = safeNextPath(nextPath) ?? "/app/profile";
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}&mode=link`;
+    const authClient = getSupabase().auth as unknown as {
+      linkIdentity?: (opts: { provider: "google"; options?: { redirectTo?: string } }) => Promise<{ error: { message?: string } | null }>;
+    };
+    if (typeof authClient.linkIdentity !== "function") {
+      throw new ApiError(400, "Account linking is not enabled in this environment.", "link_unavailable");
+    }
+    const { error } = await authClient.linkIdentity({
+      provider: "google",
+      options: { redirectTo },
+    });
+    if (error) {
+      throw new ApiError(400, error.message || "Could not link Google account right now.", "link_failed");
+    }
+  }, []);
+
+  const completeOAuthCallback = useCallback(
+    async (code: string) => {
+      const { data, error } = await getSupabase().auth.exchangeCodeForSession(code);
+      if (error || !data.session) {
+        throw new ApiError(400, error?.message || "Could not complete Google sign-in. Please try again.", "oauth_exchange_failed");
+      }
+      return completeSignIn(data.session.access_token, async (me) => {
+        if (me.role !== "customer") {
+          lastLogoutAt = Date.now();
+          tokenStore.clear();
+          throw new ApiError(403, "Staff accounts must sign in with email and password on /staff/login.", "staff_google_disabled");
+        }
+        return me;
+      });
+    },
+    [completeSignIn],
+  );
+
+  const acceptConsent = useCallback(async (input: ConsentAcceptanceInput) => {
+    const { user: updated } = await api.post<{ user: User }>("/auth/consent", input);
+    const t = tokenStore.get();
+    if (t && updated) setSession({ key: subjectOf(t), user: updated });
+    return updated;
+  }, []);
+
   const loginStaff = useCallback(
     async (email: string, password: string) => {
       const { data, error } = await getSupabase()
@@ -282,6 +363,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     lastLogoutAt = Date.now();
     verified.current = null;
+    resetAnalyticsUser();
     tokenStore.clear();
     setSession(null);
   }, []);
@@ -312,12 +394,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionEnded,
       requestOtp,
       loginWithOtp,
+      loginWithGoogle,
+      linkGoogleAccount,
+      completeOAuthCallback,
+      acceptConsent,
       loginStaff,
       logout,
       refresh,
       setUser,
     }),
-    [user, current, token, loading, unreachable, sessionEnded, requestOtp, loginWithOtp, loginStaff, logout, refresh, setUser],
+    [
+      user,
+      current,
+      token,
+      loading,
+      unreachable,
+      sessionEnded,
+      requestOtp,
+      loginWithOtp,
+      loginWithGoogle,
+      linkGoogleAccount,
+      completeOAuthCallback,
+      acceptConsent,
+      loginStaff,
+      logout,
+      refresh,
+      setUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

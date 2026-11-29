@@ -19,6 +19,7 @@ import { bookingPathForRole, useAuth } from "@/lib/auth";
 import { mergeBooking } from "@/lib/booking-merge";
 import { getSupabase } from "@/lib/supabase";
 import type {
+  AppNotification,
   Booking,
   DeviceKind,
   DeviceState,
@@ -61,7 +62,14 @@ interface Binding {
   handler: EventHandler;
 }
 
-const USER_EVENTS = new Set(["booking:updated", "booking:removed", "notify", "lead:updated", "alert:created"]);
+const USER_EVENTS = new Set([
+  "booking:updated",
+  "booking:removed",
+  "notify",
+  "notification:created",
+  "lead:updated",
+  "alert:created",
+]);
 
 const topics = {
   user: (uid: string) => `user:${uid}`,
@@ -669,20 +677,191 @@ export function useNotifications(): void {
   useSocketEvent<NotifyEvent>("notify", (e) => {
     if (!e?.title) return;
     const bookingId = e.bookingId;
-    const action =
-      bookingId && user
-        ? { label: "View", onClick: () => router.push(bookingPathForRole(user.role, bookingId)) }
-        : undefined;
+    const targetHref = e.href || (bookingId && user ? bookingPathForRole(user.role, bookingId) : null);
+    const action = targetHref
+      ? { label: "View", onClick: () => router.push(targetHref) }
+      : undefined;
     const call = isCallStarting(e.title);
-    toast(e.title, {
-      id: call && bookingId ? callToastId(bookingId) : undefined,
+    const isStat = e.priority === "stat";
+    const toastFn = isStat ? toast.error : toast;
+    toastFn(e.title, {
+      id: call && bookingId ? callToastId(bookingId) : e.id ? `notice-${e.id}` : undefined,
       description: e.body,
       action,
-      duration: call ? Infinity : action ? 10_000 : undefined,
+      duration: call || isStat ? Infinity : action ? 10_000 : undefined,
     });
   });
   useSocketEvent<Booking | { booking?: Booking }>("booking:updated", (payload) => {
     const b = payload && typeof payload === "object" && "booking" in payload && payload.booking ? payload.booking : (payload as Booking);
     if (b?.id && b.status !== "consult") toast.dismiss(callToastId(b.id));
   });
+}
+
+export interface UseNotificationFeedResult {
+  notifications: AppNotification[];
+  unreadCount: number;
+  statUnreadCount: number;
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+  markRead: (id: string) => Promise<void>;
+  markAllRead: () => Promise<void>;
+}
+
+interface NotificationFeedState {
+  userId: string | null;
+  notifications: AppNotification[];
+  unreadCount: number;
+  statUnreadCount: number;
+  error: string | null;
+  loaded: boolean;
+}
+
+const EMPTY_FEED: NotificationFeedState = {
+  userId: null,
+  notifications: [],
+  unreadCount: 0,
+  statUnreadCount: 0,
+  error: null,
+  loaded: false,
+};
+
+/**
+ * Persistent Notification Feed hook (#1) for `<NotificationBell />` across all 4 portals.
+ * Loads `/api/notifications`, updates live via Realtime `notification:created`,
+ * refetches on socket reconnect, and provides optimistic `markRead` & `markAllRead`.
+ */
+export function useNotificationFeed(opts: { limit?: number } = {}): UseNotificationFeedResult {
+  const limit = opts.limit ?? 30;
+  const { user } = useAuth();
+  const [state, setState] = useState<NotificationFeedState>(EMPTY_FEED);
+  const [nonce, setNonce] = useState(0);
+
+  const userId = user?.id ?? null;
+
+  useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    api
+      .get<{ notifications: AppNotification[]; unreadCount: number; statUnreadCount?: number }>(
+        `/notifications?limit=${limit}`,
+        { signal: controller.signal },
+      )
+      .then((res) => {
+        const list = res.notifications ?? [];
+        setState({
+          userId,
+          notifications: list,
+          unreadCount: res.unreadCount ?? list.filter((n) => !n.readAt).length,
+          statUnreadCount:
+            res.statUnreadCount ?? list.filter((n) => !n.readAt && n.priority === "stat").length,
+          error: null,
+          loaded: true,
+        });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setState((prev) => ({
+          ...(prev.userId === userId ? prev : EMPTY_FEED),
+          userId,
+          error: errorMessage(err, "Couldn't load notifications."),
+          loaded: true,
+        }));
+      });
+    return () => controller.abort();
+  }, [userId, limit, nonce]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
+  useOnReconnect(refresh);
+
+  useSocketEvent<{ notification?: AppNotification } | AppNotification>("notification:created", (payload) => {
+    const incoming =
+      payload && typeof payload === "object" && "notification" in payload && payload.notification
+        ? payload.notification
+        : (payload as AppNotification);
+    if (!incoming?.id || !userId || incoming.userId !== userId) return;
+    setState((prev) => {
+      const base = prev.userId === userId ? prev : { ...EMPTY_FEED, userId, loaded: true };
+      if (base.notifications.some((n) => n.id === incoming.id)) return base;
+      const next = [incoming, ...base.notifications].slice(0, limit);
+      const isUnread = !incoming.readAt;
+      return {
+        ...base,
+        notifications: next,
+        unreadCount: base.unreadCount + (isUnread ? 1 : 0),
+        statUnreadCount: base.statUnreadCount + (isUnread && incoming.priority === "stat" ? 1 : 0),
+      };
+    });
+  });
+
+  const markRead = useCallback(
+    async (id: string) => {
+      if (!userId) return;
+      const nowIso = new Date().toISOString();
+      setState((prev) => {
+        if (prev.userId !== userId) return prev;
+        let wasUnread = false;
+        let wasStat = false;
+        const notifications = prev.notifications.map((n) => {
+          if (n.id !== id) return n;
+          if (!n.readAt) {
+            wasUnread = true;
+            wasStat = n.priority === "stat";
+          }
+          return { ...n, readAt: n.readAt ?? nowIso };
+        });
+        return {
+          ...prev,
+          notifications,
+          unreadCount: wasUnread ? Math.max(0, prev.unreadCount - 1) : prev.unreadCount,
+          statUnreadCount: wasUnread && wasStat ? Math.max(0, prev.statUnreadCount - 1) : prev.statUnreadCount,
+        };
+      });
+      try {
+        const res = await api.patch<{ unreadCount?: number; statUnreadCount?: number }>(`/notifications/${id}/read`);
+        setState((prev) => {
+          if (prev.userId !== userId) return prev;
+          return {
+            ...prev,
+            unreadCount: typeof res.unreadCount === "number" ? res.unreadCount : prev.unreadCount,
+            statUnreadCount: typeof res.statUnreadCount === "number" ? res.statUnreadCount : prev.statUnreadCount,
+          };
+        });
+      } catch {
+        setNonce((n) => n + 1);
+      }
+    },
+    [userId],
+  );
+
+  const markAllRead = useCallback(async () => {
+    if (!userId) return;
+    const nowIso = new Date().toISOString();
+    setState((prev) => {
+      if (prev.userId !== userId) return prev;
+      return {
+        ...prev,
+        notifications: prev.notifications.map((n) => (n.readAt ? n : { ...n, readAt: nowIso })),
+        unreadCount: 0,
+        statUnreadCount: 0,
+      };
+    });
+    try {
+      await api.post<{ ok: boolean }>("/notifications/read-all");
+    } catch {
+      setNonce((n) => n + 1);
+    }
+  }, [userId]);
+
+  const active = userId && state.userId === userId ? state : null;
+  return {
+    notifications: active?.notifications ?? [],
+    unreadCount: active?.unreadCount ?? 0,
+    statUnreadCount: active?.statUnreadCount ?? 0,
+    loading: Boolean(userId) && !active?.loaded,
+    error: active?.error ?? null,
+    refresh,
+    markRead,
+    markAllRead,
+  };
 }

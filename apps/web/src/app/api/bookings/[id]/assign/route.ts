@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { scheduleLabel } from "@/lib/format";
+import { populated } from "@/lib/types";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { idOf } from "@/server/booking-status";
@@ -11,10 +12,12 @@ import {
   publishBooking,
   transition,
 } from "@/server/bookings";
+import { fireLifecycleEmail } from "@/server/email";
 import { badRequest, conflict, json } from "@/server/errors";
 import { maskBookingForAdmin } from "@/server/phi-masking";
 import { emitBookingRemoved, notifyUsers } from "@/server/realtime";
 import { parseBody, uuidSchema } from "@/server/validate";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
 
 const schema = z.object({
   nurseId: uuidSchema,
@@ -86,10 +89,14 @@ export const POST = withAuth<{ id: string }>(
         title: "New visit assigned",
         body: `${payload.code} · ${payload.patient.name}${where ? `, ${where}` : ""} · ${when}`,
         bookingId: payload.id,
+        priority: "action",
+        category: "booking",
       }),
       notifyUsers(removed, {
         title: "Visit reassigned",
         body: `${payload.code} has been reassigned to a colleague.`,
+        priority: "info",
+        category: "booking",
       }),
       removed.length
         ? emitBookingRemoved(removed, {
@@ -118,6 +125,40 @@ export const POST = withAuth<{ id: string }>(
         },
       }),
     ]);
+
+    const customer = populated(payload.customer);
+    const customerId = idOf(payload.customer);
+    fireLifecycleEmail({
+      templateKey: "care_team_assigned",
+      toEmail: customer?.email,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `email:assigned:${payload.id}:${nurse.id}:${doctor.id}`,
+      vars: {
+        firstName: (customer?.name || payload.patient.name).split(" ")[0],
+        bookingCode: payload.code,
+        bookingId: payload.id,
+        nurseName: nurse.name,
+        doctorName: doctor.name,
+        scheduleLabel: when,
+      },
+    });
+    fireWhatsAppTemplate({
+      templateName: "nivar_nurse_assigned",
+      phone10: customer?.phone,
+      bodyParams: [
+        payload.code,
+        nurse.name,
+        nurse.registration_no || "KSNC Verified",
+        doctor.name,
+        doctor.qualifications || "MBBS",
+        when,
+      ],
+      buttonUrlParam: payload.id,
+      recipientUserId: customerId,
+      bookingId: payload.id,
+      idempotencyKey: `wa:assigned:${payload.id}:${nurse.id}:${doctor.id}`,
+    });
 
     return json({ booking: maskBookingForAdmin(payload) });
   },

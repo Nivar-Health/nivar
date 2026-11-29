@@ -27,6 +27,7 @@ export const POST = withAuth(
       email: data.email,
       password,
       email_confirm: true,
+      app_metadata: { role: data.role },
       user_metadata: { name: data.name, role: data.role },
     });
     if (authError || !created.user) rethrowDuplicate(authError ?? new Error("Could not create the user"), "email");

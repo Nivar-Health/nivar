@@ -1,16 +1,18 @@
 import { z } from "zod";
 import { badRequest, errorResponse, json, tooManyRequests } from "@/server/errors";
 import { leadToApi, type LeadRow } from "@/server/mappers";
-import { emitLeadUpdated } from "@/server/realtime";
+import { emitLeadUpdated, notifyAdmins } from "@/server/realtime";
 import { checkSlidingRateLimit, clientIpFromRequest, storageAdapter } from "@/server/storage";
 import { supabaseAdmin } from "@/server/supabase";
 import { parseBody, phoneSchema, uuidSchema } from "@/server/validate";
+import { fireWhatsAppTemplate } from "@/server/whatsapp";
 
 const LEAD_TYPES = ["callback", "rx_quote", "waitlist", "nri"] as const;
 
 const leadSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(80),
   phone: phoneSchema,
+  email: z.string().trim().email("Enter a valid email address").max(160).or(z.literal("")).optional(),
   city: z.string().trim().min(1, "City is required").max(80).optional().default("Bengaluru"),
   message: z.string().trim().max(1000).optional(),
   leadType: z.enum(LEAD_TYPES).optional().default("callback"),
@@ -58,6 +60,7 @@ export async function POST(req: Request) {
       .insert({
         name: body.name,
         phone: body.phone,
+        email: body.email?.trim() ? body.email.trim().toLowerCase() : null,
         city: body.city,
         message: body.message ?? "",
         status: initialStatus,
@@ -79,7 +82,39 @@ export async function POST(req: Request) {
       await storageAdapter.attachToLead(body.prescriptionFileId, lead.id);
     }
 
-    await emitLeadUpdated(lead);
+    const leadLabel =
+      lead.leadType === "rx_quote"
+        ? "Rx quote"
+        : lead.leadType === "nri"
+          ? "NRI care"
+          : lead.leadType === "waitlist"
+            ? "waitlist"
+            : "callback";
+
+    await Promise.all([
+      emitLeadUpdated(lead),
+      notifyAdmins({
+        title: `New ${leadLabel} request`,
+        body: `${lead.name} (${lead.area || lead.pincode || lead.city}). 30-min callback SLA started.`,
+        leadId: lead.id,
+        priority: lead.leadType === "waitlist" ? "info" : "action",
+        category: "lead",
+        href: "/admin/callbacks?status=new",
+        metadata: { leadType: lead.leadType, pincode: lead.pincode ?? null },
+      }),
+    ]);
+
+    if (lead.leadType !== "waitlist") {
+      fireWhatsAppTemplate({
+        templateName: "nivar_lead_received",
+        phone10: lead.phone,
+        bodyParams: [lead.name.split(" ")[0] || "there", leadLabel, lead.id.slice(0, 8).toUpperCase()],
+        leadId: lead.id,
+        idempotencyKey: `wa:lead:${lead.id}`,
+        previewText: `Received ${leadLabel} request from ${lead.name}`,
+      });
+    }
+
     return json({ ok: true, lead }, 201);
   } catch (err) {
     return errorResponse(err);

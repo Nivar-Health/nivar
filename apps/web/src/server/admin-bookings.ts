@@ -74,7 +74,8 @@ async function ensureCustomerId(params: {
   const { data: created, error: authErr } = await supabaseAuthAdmin().auth.admin.createUser({
     phone: toE164(params.customerPhone),
     phone_confirm: true,
-    user_metadata: { name, role: "customer" },
+    app_metadata: { role: "customer" },
+    user_metadata: { name },
   });
   if (authErr || !created.user) throw badRequest(authErr?.message || "Could not create customer account", "customer_create_failed");
 

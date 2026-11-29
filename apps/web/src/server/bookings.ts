@@ -1,11 +1,14 @@
 import "server-only";
 import type { AlertSeverity, Booking, BookingStatus, GeoPoint, Patient, Role } from "@/lib/types";
+import { populated } from "@/lib/types";
 import { STATUS_LABELS, assertTransition, canAccessBooking, customerNotice, defaultNote, idOf, roleLabel, type Via } from "./booking-status";
+import { fireLifecycleEmail } from "./email";
 import { conflict, forbidden, notFound } from "./errors";
 import { bookingToApi, type BookingRow, type ProfileRow, type ServiceRow } from "./mappers";
 import { emitBookingUpdated, notifyAdmins, notifyUsers } from "./realtime";
 import { countsTowardSlotCapacity } from "./slots";
 import { supabaseAdmin } from "./supabase";
+import { fireWhatsAppTemplate } from "./whatsapp";
 
 /** Select with customer, nurse and doctor embedded (public profile fields are picked in the mapper). */
 export const BOOKING_SELECT =
@@ -159,10 +162,25 @@ export async function mergeJson(
 /** Send notifications appropriate for a status change; `booking` is the populated payload. */
 export async function notifyStatusChange(status: BookingStatus, booking: Booking, actor: Actor): Promise<void> {
   const customerId = idOf(booking.customer);
+  const customer = populated(booking.customer);
+  const nurse = populated(booking.nurse);
+  const doctor = populated(booking.doctor);
   const notice = customerNotice(status, booking);
   const jobs: Promise<void>[] = [];
+  const categoryForStatus =
+    status === "consult" ? "consult" : status === "completed" ? "report" : "booking";
+  const priorityForStatus = status === "consult" || status === "arrived" ? "action" : "info";
+
   if (notice && !(status === "cancelled" && actor.role === "customer")) {
-    jobs.push(notifyUsers([customerId], { ...notice, bookingId: booking.id }));
+    jobs.push(
+      notifyUsers([customerId], {
+        ...notice,
+        bookingId: booking.id,
+        priority: priorityForStatus,
+        category: categoryForStatus,
+        ...(status === "completed" ? { href: `/app/bookings/${booking.id}/report` } : {}),
+      }),
+    );
   }
   const doctorId = idOf(booking.doctor);
   const nurseId = idOf(booking.nurse);
@@ -172,18 +190,91 @@ export async function notifyStatusChange(status: BookingStatus, booking: Booking
         title: "Patient ready for consult",
         body: `${booking.patient?.name} (${booking.code}) is ready. Join the video consult.`,
         bookingId: booking.id,
+        priority: "action",
+        category: "consult",
       }),
     );
   }
   if (status === "reporting" && nurseId && actor.role !== "nurse") {
-    jobs.push(notifyUsers([nurseId], { title: "Consult ended", body: `${booking.code}: the doctor is preparing the report.`, bookingId: booking.id }));
+    jobs.push(
+      notifyUsers([nurseId], {
+        title: "Consult ended",
+        body: `${booking.code}: the doctor is preparing the report.`,
+        bookingId: booking.id,
+        priority: "info",
+        category: "booking",
+      }),
+    );
   }
   if (status === "cancelled") {
-    jobs.push(notifyUsers([nurseId, doctorId], { title: "Visit cancelled", body: `${booking.code} for ${booking.patient?.name} was cancelled.`, bookingId: booking.id }));
+    jobs.push(
+      notifyUsers([nurseId, doctorId], {
+        title: "Visit cancelled",
+        body: `${booking.code} for ${booking.patient?.name} was cancelled.`,
+        bookingId: booking.id,
+        priority: "action",
+        category: "booking",
+      }),
+    );
     if (actor.role === "customer") {
-      jobs.push(notifyAdmins({ title: "Booking cancelled", body: `${booking.code} was cancelled by the customer.`, bookingId: booking.id }));
+      jobs.push(
+        notifyAdmins({
+          title: "Booking cancelled",
+          body: `${booking.code} was cancelled by the customer.`,
+          bookingId: booking.id,
+          priority: "action",
+          category: "booking",
+        }),
+      );
     }
+    fireLifecycleEmail({
+      templateKey: "booking_cancelled",
+      toEmail: customer?.email,
+      recipientUserId: customerId,
+      bookingId: booking.id,
+      idempotencyKey: `email:cancelled:${booking.id}`,
+      vars: {
+        firstName: (customer?.name || booking.patient.name).split(" ")[0],
+        bookingCode: booking.code,
+        bookingId: booking.id,
+        refunded: booking.payment?.status === "refunded",
+        amount: booking.amount,
+      },
+    });
   }
+
+  // Zero-PHI WhatsApp visit milestone alerts (non-blocking)
+  if (status === "en_route") {
+    fireWhatsAppTemplate({
+      templateName: "nivar_nurse_en_route",
+      phone10: customer?.phone,
+      bodyParams: [nurse?.name || "Your Nivar nurse", booking.code, "20"],
+      buttonUrlParam: booking.id,
+      recipientUserId: customerId,
+      bookingId: booking.id,
+      idempotencyKey: `wa:en_route:${booking.id}`,
+    });
+  } else if (status === "arrived") {
+    fireWhatsAppTemplate({
+      templateName: "nivar_nurse_arrived",
+      phone10: customer?.phone,
+      bodyParams: [nurse?.name || "Your Nivar nurse", booking.code],
+      recipientUserId: customerId,
+      bookingId: booking.id,
+      idempotencyKey: `wa:arrived:${booking.id}`,
+    });
+  } else if (status === "consult") {
+    fireWhatsAppTemplate({
+      templateName: "nivar_consult_starting",
+      phone10: customer?.phone,
+      bodyParams: [doctor?.name || "Your Nivar doctor", booking.code],
+      buttonUrlParam: booking.id,
+      recipientUserId: customerId,
+      bookingId: booking.id,
+      idempotencyKey: `wa:consult:${booking.id}`,
+    });
+  }
+
   await Promise.all(jobs);
 }
 

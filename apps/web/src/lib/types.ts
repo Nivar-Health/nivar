@@ -45,6 +45,17 @@ export interface User {
   zoneIds?: string[];
   baseLocation?: GeoPoint & { label?: string };
   isActive?: boolean;
+  phoneVerifiedAt?: ISODate | null;
+  termsAcceptedAt?: ISODate | null;
+  termsVersion?: string | null;
+  privacyAcceptedAt?: ISODate | null;
+  privacyVersion?: string | null;
+  emailClinicalReminders?: boolean;
+  marketingOptIn?: boolean;
+  marketingOptInAt?: ISODate | null;
+  whatsappOptIn?: boolean;
+  whatsappOptInAt?: ISODate | null;
+  lastSeenAt?: ISODate | null;
   createdAt?: ISODate;
   updatedAt?: ISODate;
 }
@@ -225,6 +236,34 @@ export interface NurseLocation extends GeoPoint {
 
 export type SugarType = "fasting" | "random" | "pp";
 
+export type BpArm = "left" | "right";
+export type BpPosture = "seated" | "standing" | "supine";
+
+export interface BpReading {
+  systolic: number;
+  diastolic: number;
+  arm?: BpArm;
+  posture?: BpPosture;
+  recordedAt: ISODate;
+  discarded?: boolean;
+}
+
+export interface ScalarVitalReading {
+  value: number;
+  recordedAt: ISODate;
+  note?: string;
+  discarded?: boolean;
+}
+
+export interface VitalsReadings {
+  bp?: BpReading[];
+  heartRate?: ScalarVitalReading[];
+  spo2?: ScalarVitalReading[];
+  sugar?: ScalarVitalReading[];
+  temperatureF?: ScalarVitalReading[];
+  respiratoryRate?: ScalarVitalReading[];
+}
+
 export interface Vitals {
   bpSystolic?: number;
   bpDiastolic?: number;
@@ -237,6 +276,9 @@ export interface Vitals {
   consciousness?: "alert" | "confusion" | "voice" | "pain" | "unresponsive";
   weightKg?: number;
   recordedAt?: ISODate;
+  /** Additive multi-reading provenance (1-3 readings per vital); top-level fields hold clinical averages. */
+  readings?: VitalsReadings;
+  bpReadingCount?: number;
 }
 
 export interface Ecg {
@@ -382,6 +424,9 @@ export interface TelemedConsent {
   notes?: string;
 }
 
+export type CueType = "chat" | "bedside_action";
+export type CueActionStatus = "pending" | "done" | "dismissed";
+
 export interface BookingCue {
   id: string;
   bookingId: string;
@@ -389,6 +434,11 @@ export interface BookingCue {
   senderRole: Role;
   senderName: string;
   message: string;
+  cueType?: CueType;
+  actionCode?: string | null;
+  actionStatus?: CueActionStatus | null;
+  completedAt?: ISODate | null;
+  completedBy?: string | null;
   createdAt: ISODate;
 }
 
@@ -404,9 +454,19 @@ export interface AuditLog {
   createdAt: ISODate;
 }
 
+export interface RatingSubScores {
+  nurseCare?: number;
+  doctorClarity?: number;
+  smartDevice?: number;
+  bookingEase?: number;
+}
+
 export interface Rating {
   score: number;
   comment?: string;
+  npsScore?: number;
+  subRatings?: RatingSubScores;
+  tags?: string[];
   ratedAt?: ISODate;
 }
 
@@ -480,6 +540,7 @@ export interface Catalog {
 
 export interface AdminStats {
   today: { bookings: number; completed: number; inProgress: number };
+  liveNow?: number;
   revenue: { today: number; month: number; prevMonthMtd?: number; total: number };
   counts: { customers: number; nurses: number; doctors: number; nursesOnDuty?: number; doctorsOnDuty?: number };
   statusBreakdown: Partial<Record<BookingStatus, number>>;
@@ -498,6 +559,11 @@ export interface AdminStats {
     reportBreached: number;
     total: number;
   };
+  feedback?: {
+    avgRating: number | null;
+    npsScore: number | null;
+    lowScoreNewCount: number;
+  };
 }
 
 export type StaffMember = User & { activeBookings: number };
@@ -510,6 +576,7 @@ export interface Lead {
   id: string;
   name: string;
   phone: string;
+  email?: string | null;
   city: string;
   message?: string;
   status?: LeadStatus;
@@ -525,8 +592,192 @@ export interface Lead {
   firstCalledAt?: ISODate | null;
   slaDueAt?: ISODate | null;
   convertedBookingId?: string | null;
+  waitlistNotifiedAt?: ISODate | null;
   createdAt: ISODate;
   updatedAt?: ISODate;
+}
+
+// ---- Persistent Notifications (#1) ----
+
+export type NotificationPriority = "stat" | "action" | "info";
+export type NotificationCategory =
+  | "clinical_alert"
+  | "consult"
+  | "booking"
+  | "cue"
+  | "lead"
+  | "payment"
+  | "report"
+  | "feedback"
+  | "system";
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  role: Role | string;
+  priority: NotificationPriority;
+  category: NotificationCategory | string;
+  title: string;
+  body: string;
+  href?: string | null;
+  bookingId?: string | null;
+  leadId?: string | null;
+  metadata?: Record<string, unknown>;
+  readAt?: ISODate | null;
+  createdAt: ISODate;
+}
+
+// ---- Multi-Touchpoint Feedback (#14) ----
+
+export type FeedbackSource =
+  | "post_visit"
+  | "patient_app"
+  | "nurse_portal"
+  | "doctor_portal"
+  | "admin_portal"
+  | "landing_footer";
+
+export type FeedbackCategory =
+  | "visit_care"
+  | "app_ux"
+  | "bug_report"
+  | "doctor_consult"
+  | "nurse_care"
+  | "feature_request"
+  | "general";
+
+export type FeedbackStatus = "new" | "reviewed" | "resolved";
+
+export interface FeedbackSubmission {
+  id: string;
+  userId?: string | null;
+  bookingId?: string | null;
+  role: Role | "guest";
+  source: FeedbackSource;
+  category: FeedbackCategory;
+  rating?: number | null;
+  npsScore?: number | null;
+  subRatings?: RatingSubScores;
+  tags?: string[];
+  comment: string;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  allowFollowup?: boolean;
+  pagePath?: string | null;
+  status: FeedbackStatus;
+  reviewedBy?: string | null;
+  reviewedAt?: ISODate | null;
+  adminNotes?: string;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
+// ---- Admin Analytics (#9) ----
+
+export type AnalyticsRange = "7d" | "30d" | "90d";
+
+export interface AdminAnalyticsResponse {
+  range: AnalyticsRange;
+  rangeDays: number;
+  fromDate: string;
+  toDate: string;
+  generatedAt: ISODate;
+  summary: {
+    totalBookings: number;
+    completedBookings: number;
+    cancelledBookings: number;
+    paidBookings: number;
+    grossRevenue: number;
+    prevPeriodRevenue: number;
+    avgOrderValue: number;
+    completionRate: number;
+    cancellationRate: number;
+    avgRating: number | null;
+    npsScore: number | null;
+    totalFeedback: number;
+    openRedFlags: number;
+    lowScoreOpen: number;
+  };
+  dailySeries: Array<{
+    date: string;
+    bookings: number;
+    completed: number;
+    cancelled: number;
+    revenue: number;
+    leads: number;
+  }>;
+  funnel: {
+    leads: number;
+    leadsContacted: number;
+    leadsConverted: number;
+    bookingsCreated: number;
+    confirmed: number;
+    completed: number;
+    rated: number;
+  };
+  zoneBreakdown: Array<{
+    zoneId: string | null;
+    zoneName: string;
+    slug: string | null;
+    isActive: boolean;
+    bookings: number;
+    completed: number;
+    revenue: number;
+    waitlistLeads: number;
+  }>;
+  packageBreakdown: Array<{
+    packageId: string | null;
+    name: string;
+    count: number;
+    revenue: number;
+  }>;
+  serviceBreakdown: Array<{
+    code: string;
+    name: string;
+    category: string;
+    count: number;
+    revenue: number;
+  }>;
+  slaAdherence: {
+    assignOnTimePct: number | null;
+    assignSample: number;
+    arrivalOnTimePct: number | null;
+    arrivalSample: number;
+    reportOnTimePct: number | null;
+    reportSample: number;
+    callbackOnTimePct: number | null;
+    callbackSample: number;
+    avgAssignMin: number | null;
+    avgReportMin: number | null;
+    avgCallbackMin: number | null;
+  };
+  staffPerformance: Array<{
+    id: string;
+    name: string;
+    role: "nurse" | "doctor";
+    completedVisits: number;
+    activeNow: number;
+    avgRating: number | null;
+    ratingCount: number;
+    dutyStatus: DutyStatus;
+    isActive: boolean;
+  }>;
+  feedbackBreakdown: {
+    total: number;
+    avgRating: number | null;
+    nps: number | null;
+    promoters: number;
+    passives: number;
+    detractors: number;
+    lowScoreOpen: number;
+    dimensions: {
+      nurseCare: number | null;
+      doctorClarity: number | null;
+      smartDevice: number | null;
+      bookingEase: number | null;
+    };
+    byCategory: Array<{ category: string; count: number; avgRating: number | null }>;
+  };
 }
 
 // ---- Auth payloads ----
@@ -573,9 +824,14 @@ export interface DeviceStatusEvent {
 }
 
 export interface NotifyEvent {
+  id?: string;
   title: string;
   body: string;
   bookingId?: string;
+  leadId?: string;
+  priority?: NotificationPriority;
+  category?: NotificationCategory | string;
+  href?: string | null;
 }
 
 export interface BookingRemovedEvent {

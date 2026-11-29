@@ -82,14 +82,27 @@ export async function syncClinicalAlertsForBooking(
   if (criticalCreated.length) {
     const top = criticalCreated[0];
     const doctorId = idOf(booking.doctor);
-    const notice = {
+    // Strict DPDP Tier-1 separation: Admins receive non-PHI operational code + NEWS2 score only;
+    // the assigned treating Doctor receives full clinical alert details.
+    const adminNotice = {
+      title: `STAT CRITICAL ALERT · ${booking.code}`,
+      body: `Alert code ${top.code} (NEWS2 ${evaluated.news2Score}). Immediate clinical coordination required.`,
+      bookingId: booking.id,
+      priority: "stat" as const,
+      category: "clinical_alert" as const,
+      metadata: { alertCode: top.code, news2Score: evaluated.news2Score, severity: "critical" },
+    };
+    const doctorNotice = {
       title: `CRITICAL ALERT · ${booking.code}`,
       body: `${booking.patient.name}: ${top.message}`,
       bookingId: booking.id,
+      priority: "stat" as const,
+      category: "clinical_alert" as const,
+      metadata: { alertCode: top.code, news2Score: evaluated.news2Score, severity: "critical" },
     };
     await Promise.all([
-      notifyAdmins(notice),
-      doctorId ? notifyUsers([doctorId], notice) : Promise.resolve(),
+      notifyAdmins(adminNotice),
+      doctorId ? notifyUsers([doctorId], doctorNotice) : Promise.resolve(),
     ]);
   }
 
