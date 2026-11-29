@@ -1,8 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from "lucide-react";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STATUS_META, formatINR, formatINRCompact, formatNumber } from "@/lib/format";
@@ -105,6 +106,8 @@ export function KpiCard({
   loading,
   footer,
   compact,
+  href,
+  highlight,
 }: {
   label: string;
   value: ReactNode;
@@ -117,27 +120,47 @@ export function KpiCard({
   loading?: boolean;
   footer?: ReactNode;
   compact?: boolean;
+  href?: string;
+  highlight?: "danger" | "warning" | "primary";
 }) {
-  return (
-    <div
-      className={cn(
-        "relative flex min-w-0 flex-col rounded-[14px] border border-border bg-card shadow-soft",
-        compact ? "gap-2 px-4 py-3.5" : "gap-3 p-4",
-      )}
-    >
+  const cardClass = cn(
+    "relative flex min-w-0 flex-col rounded-[14px] border border-border bg-card shadow-soft",
+    compact ? "gap-2 px-4 py-3.5" : "gap-3 p-4",
+    highlight === "danger" && "border-danger/50 bg-danger-bg/30",
+    highlight === "warning" && "border-warning/50 bg-warning-bg/30",
+    highlight === "primary" && "border-primary/40 bg-aqua/25",
+    href &&
+      "group cursor-pointer transition-all duration-150 outline-none hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-ring",
+  );
+
+  const content = (
+    <>
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground sm:text-[13px]">
-          <span className="hidden size-6 shrink-0 place-items-center rounded-md border border-border bg-card text-foreground sm:grid [&_svg]:size-3.5">
+          <span
+            className={cn(
+              "hidden size-6 shrink-0 place-items-center rounded-md border border-border bg-card text-foreground sm:grid [&_svg]:size-3.5",
+              href && "transition-colors group-hover:border-primary/35 group-hover:text-primary",
+            )}
+          >
             {icon}
           </span>
           <span className="truncate">{label}</span>
         </span>
-        {live && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-background text-foreground ring-1 ring-border ring-inset px-1.5 py-0.5 text-[10.5px] font-medium sm:px-2">
-            <span className="live-dot size-1.5 text-signal" />
-            <span className="hidden sm:inline">Live</span>
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-1">
+          {live && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground ring-1 ring-border ring-inset sm:px-2">
+              <span className="live-dot size-1.5 text-signal" />
+              <span className="hidden sm:inline">Live</span>
+            </span>
+          )}
+          {href && (
+            <ChevronRight
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground/65 transition-all group-hover:translate-x-0.5 group-hover:text-primary"
+            />
+          )}
+        </span>
       </div>
       {loading ? (
         <div className="flex flex-col gap-2">
@@ -166,8 +189,18 @@ export function KpiCard({
         </div>
       )}
       {footer}
-    </div>
+    </>
   );
+
+  if (href) {
+    return (
+      <Link href={href} className={cardClass}>
+        {content}
+      </Link>
+    );
+  }
+
+  return <div className={cardClass}>{content}</div>;
 }
 
 // ---------------------------------------------------------------------------
@@ -360,17 +393,25 @@ export function StatusBreakdown({
         })}
       </ul>
       <div className="mt-auto grid grid-cols-3 divide-x divide-border/70 border-t border-border/70">
-        <div className="px-4 py-3">
+        <button
+          type="button"
+          onClick={() => onPick?.("completed")}
+          className="px-4 py-3 text-left transition-colors outline-none hover:bg-muted/60 focus-ring"
+        >
           <div className="text-xs font-medium text-muted-foreground">Completed</div>
-          <div className="mt-0.5 text-lg font-semibold">{formatNumber(completed)}</div>
-        </div>
-        <div className="px-4 py-3">
+          <div className="mt-0.5 text-lg font-semibold tabular-nums">{formatNumber(completed)}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onPick?.("cancelled")}
+          className="px-4 py-3 text-left transition-colors outline-none hover:bg-muted/60 focus-ring"
+        >
           <div className="text-xs font-medium text-muted-foreground">Cancelled</div>
-          <div className="mt-0.5 text-lg font-semibold">{formatNumber(cancelled)}</div>
-        </div>
+          <div className="mt-0.5 text-lg font-semibold tabular-nums">{formatNumber(cancelled)}</div>
+        </button>
         <div className="px-4 py-3">
           <div className="text-xs font-medium text-muted-foreground">Completion rate</div>
-          <div className="mt-0.5 text-lg font-semibold">{completionRate}%</div>
+          <div className="mt-0.5 text-lg font-semibold tabular-nums">{completionRate}%</div>
         </div>
       </div>
     </div>

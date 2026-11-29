@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
-  const { next, reason } = await searchParams;
+  const { next, reason, phone } = await searchParams;
   return (
     <AuthLayout
       eyebrow="Home health check-ups"
@@ -30,7 +30,11 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       ]}
       footnote={`Now serving ${SITE.area}, ${SITE.hours.short}`}
     >
-      <CustomerLoginForm next={typeof next === "string" ? next : null} signedOut={reason === "expired"} />
+      <CustomerLoginForm
+        next={typeof next === "string" ? next : null}
+        signedOut={reason === "expired"}
+        initialPhone={typeof phone === "string" ? phone : ""}
+      />
     </AuthLayout>
   );
 }

@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LoaderCircle, ShieldUser, Stethoscope, UserRoundCog } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, LoaderCircle, ShieldUser, Stethoscope, UserRoundCog } from "lucide-react";
 import { SignedInNotice } from "@/components/signed-in-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,9 +29,11 @@ function destinationFor(user: User, next: string | null): string {
   return safe && (safe === home || safe.startsWith(`${home}/`)) ? safe : home;
 }
 
-export function StaffLoginForm({ next }: { next: string | null }) {
+const LEGAL_VERSION = "2026-11";
+
+export function StaffLoginForm({ next, oauthBlocked = false }: { next: string | null; oauthBlocked?: boolean }) {
   const router = useRouter();
-  const { loginStaff, logout } = useAuth();
+  const { loginStaff, acceptConsent, logout } = useAuth();
   const submitRef = useRef<HTMLButtonElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
@@ -68,6 +70,9 @@ export function StaffLoginForm({ next }: { next: string | null }) {
         fail("This sign in is for Nivar staff. Patients sign in with their mobile number.");
         return;
       }
+      if (!user.termsAcceptedAt || user.termsVersion !== LEGAL_VERSION) {
+        await acceptConsent({ termsVersion: LEGAL_VERSION, privacyVersion: LEGAL_VERSION }).catch(() => {});
+      }
       router.replace(destinationFor(user, next));
     } catch (err) {
       fail(errorMessage(err, "Couldn't sign you in. Try again."));
@@ -84,6 +89,18 @@ export function StaffLoginForm({ next }: { next: string | null }) {
   return (
     <div>
       <SignedInNotice roles={["admin", "doctor", "nurse"]} />
+      {oauthBlocked && (
+        <div
+          role="alert"
+          className="mb-5 flex items-start gap-2.5 rounded-xl border border-warning/50 bg-warning-bg px-3.5 py-3 text-xs leading-relaxed text-foreground"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <span>
+            Clinical and ops staff accounts must sign in with work email and password. Google sign-in is restricted to
+            patients.
+          </span>
+        </div>
+      )}
       <h2 className="font-display text-[2rem] leading-tight font-medium tracking-tight">Staff sign in</h2>
       <p className="mt-2 text-[15px] text-muted-foreground">Use your Nivar work account.</p>
 
@@ -196,6 +213,28 @@ export function StaffLoginForm({ next }: { next: string | null }) {
             "Sign in"
           )}
         </Button>
+
+        <p className="text-center text-xs leading-relaxed text-muted-foreground">
+          By signing in or continuing, you agree to Nivar Health&apos;s{" "}
+          <Link
+            href="/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+          >
+            Terms &amp; Conditions
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary focus-ring"
+          >
+            Privacy Policy
+          </Link>
+          . All clinical record access is audit-logged under DPDP Rules 2025.
+        </p>
       </form>
 
       {/* The patient sign-in does not exist while booking is switched off. */}

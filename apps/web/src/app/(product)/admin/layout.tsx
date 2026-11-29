@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   ClipboardList,
   Contact,
   FileSearch,
@@ -21,6 +22,7 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
         width="wide"
         nav={[
           { href: "/admin", label: "Dispatch", icon: <LayoutDashboard /> },
+          { href: "/admin/analytics", label: "Analytics", icon: <BarChart3 /> },
           { href: "/admin/callbacks", label: "Callbacks & Rx", icon: <PhoneIncoming /> },
           { href: "/admin/bookings", label: "Bookings", icon: <ClipboardList /> },
           { href: "/admin/map", label: "Fleet Map", icon: <Map /> },

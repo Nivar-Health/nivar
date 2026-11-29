@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { AnalyticsProvider } from "@/components/analytics-provider";
 import { SITE } from "@/lib/site-facts";
 import { cn } from "@/lib/utils";
 import { generalSans, notoDevanagari, notoKannada } from "./fonts";
@@ -44,7 +45,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       // page. Where nothing sets smooth scrolling (the product app) it changes nothing.
       data-scroll-behavior="smooth"
     >
-      <body className="flex min-h-full flex-col">{children}</body>
+      <body className="flex min-h-full flex-col">
+        <AnalyticsProvider />
+        {children}
+      </body>
     </html>
   );
 }

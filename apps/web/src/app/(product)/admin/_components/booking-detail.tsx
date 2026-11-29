@@ -73,6 +73,7 @@ import {
   type UserSummary,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { formatBpReadingsBreakdown, formatScalarReadingsBreakdown } from "@/lib/vitals-avg";
 import { EmptyState, ErrorState, FieldLabel, Panel, SERVICE_SHORT } from "./admin-ui";
 import { AssignDialog } from "./assign-dialog";
 import { BreakGlassDialog, type BreakGlassSession } from "./break-glass-dialog";
@@ -318,6 +319,23 @@ function Tier1SafetyCard({
               View Patient Rx
             </Button>
           )}
+          {booking.rating && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                booking.rating.score <= 3
+                  ? "border-danger/40 bg-danger-bg text-danger"
+                  : "border-success/40 bg-success-bg text-success",
+              )}
+              title={booking.rating.comment || undefined}
+            >
+              <Star className="size-3 fill-current" aria-hidden />
+              <span>{booking.rating.score}/5</span>
+              {typeof booking.rating.npsScore === "number" && (
+                <span className="opacity-80">· NPS {booking.rating.npsScore}</span>
+              )}
+            </span>
+          )}
         </div>
       </div>
     </Panel>
@@ -376,49 +394,82 @@ function ClinicalRecordSection({
 
   const tiles: ReactNode[] = [];
   if (v?.bpSystolic && v?.bpDiastolic) {
+    const bpBreakdown = formatBpReadingsBreakdown(v);
     tiles.push(
       <VitalTile
         key="bp"
-        label="Blood pressure"
+        label={bpBreakdown ? "Blood pressure (avg)" : "Blood pressure"}
         value={`${v.bpSystolic}/${v.bpDiastolic}`}
         unit="mmHg"
+        hint={bpBreakdown ?? undefined}
         assessment={vitalAssessment("bp", { systolic: v.bpSystolic, diastolic: v.bpDiastolic })}
       />,
     );
   }
   if (v?.sugar) {
+    const sugarBreakdown = formatScalarReadingsBreakdown(v.readings?.sugar);
+    const sugarHint = [v.sugarType ? SUGAR_TYPE_LABEL[v.sugarType] : null, sugarBreakdown].filter(Boolean).join(" · ");
     tiles.push(
       <VitalTile
         key="sugar"
-        label="Blood sugar"
+        label={sugarBreakdown ? "Blood sugar (avg)" : "Blood sugar"}
         value={String(v.sugar)}
         unit="mg/dL"
-        hint={v.sugarType ? SUGAR_TYPE_LABEL[v.sugarType] : undefined}
+        hint={sugarHint || undefined}
         assessment={vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType })}
       />,
     );
   }
   if (v?.heartRate) {
+    const hrBreakdown = formatScalarReadingsBreakdown(v.readings?.heartRate);
     tiles.push(
-      <VitalTile key="hr" label="Heart rate" value={String(v.heartRate)} unit="bpm" assessment={vitalAssessment("heartRate", v.heartRate)} />,
+      <VitalTile
+        key="hr"
+        label={hrBreakdown ? "Heart rate (avg)" : "Heart rate"}
+        value={String(v.heartRate)}
+        unit="bpm"
+        hint={hrBreakdown ?? undefined}
+        assessment={vitalAssessment("heartRate", v.heartRate)}
+      />,
     );
   }
   if (v?.spo2) {
-    tiles.push(<VitalTile key="spo2" label="SpO2" value={String(v.spo2)} unit="%" assessment={vitalAssessment("spo2", v.spo2)} />);
+    const spo2Breakdown = formatScalarReadingsBreakdown(v.readings?.spo2);
+    tiles.push(
+      <VitalTile
+        key="spo2"
+        label={spo2Breakdown ? "SpO2 (avg)" : "SpO2"}
+        value={String(v.spo2)}
+        unit="%"
+        hint={spo2Breakdown ?? undefined}
+        assessment={vitalAssessment("spo2", v.spo2)}
+      />,
+    );
   }
   if (v?.temperatureF) {
+    const tempBreakdown = formatScalarReadingsBreakdown(v.readings?.temperatureF, { decimals: 1 });
     tiles.push(
       <VitalTile
         key="temp"
-        label="Temperature"
+        label={tempBreakdown ? "Temperature (avg)" : "Temperature"}
         value={v.temperatureF.toFixed(1)}
         unit="°F"
+        hint={tempBreakdown ?? undefined}
         assessment={vitalAssessment("temperature", v.temperatureF)}
       />,
     );
   }
   if (v?.respiratoryRate) {
-    tiles.push(<VitalTile key="rr" label="Resp. rate" value={String(v.respiratoryRate)} unit="/min" />);
+    const rrBreakdown = formatScalarReadingsBreakdown(v.readings?.respiratoryRate);
+    tiles.push(
+      <VitalTile
+        key="rr"
+        label={rrBreakdown ? "Resp. rate (avg)" : "Resp. rate"}
+        value={String(v.respiratoryRate)}
+        unit="/min"
+        hint={rrBreakdown ?? undefined}
+      />,
+    );
   }
   if (v?.weightKg) {
     tiles.push(<VitalTile key="w" label="Weight" value={String(v.weightKg)} unit="kg" />);

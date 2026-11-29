@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 };
 
 export default async function StaffLoginPage({ searchParams }: PageProps<"/staff/login">) {
-  const { next } = await searchParams;
+  const { next, error } = await searchParams;
   return (
     <AuthLayout
       eyebrow="Nivar care console"
@@ -42,7 +42,10 @@ export default async function StaffLoginPage({ searchParams }: PageProps<"/staff
         )
       }
     >
-      <StaffLoginForm next={typeof next === "string" ? next : null} />
+      <StaffLoginForm
+        next={typeof next === "string" ? next : null}
+        oauthBlocked={error === "staff_google_disabled"}
+      />
     </AuthLayout>
   );
 }
