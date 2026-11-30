@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { MessageCircle, Phone, PhoneCall, Stethoscope, type LucideIcon } from "lucide-react";
+import { Phone, PhoneCall, Stethoscope, type LucideIcon } from "lucide-react";
 import { EcgLine } from "@/components/brand/ecg-line";
 import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
 import { bookingEnabled } from "@/lib/features";
@@ -13,7 +13,7 @@ import { STAY_HEALTHY } from "./l10n";
 import { MotionToggle } from "./motion-toggle";
 import { CALLBACK_HREF, Container, revealProps } from "./primitives";
 import { Pearl } from "./take-a-minute/pearl";
-import { WhatsAppLink, whatsappHref } from "./whatsapp";
+import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./closing.css";
 
 const CALLBACK_POINTS: { key: string; icon: LucideIcon; text: ReactNode }[] = [
@@ -105,7 +105,7 @@ export function Callback() {
               {wa && (
                 <li className="flex items-center gap-3.5 text-body text-pretty text-white">
                   <span className={POINT_ICON}>
-                    <MessageCircle aria-hidden className="size-[1.125rem]" />
+                    <WhatsAppIcon className="size-[1.125rem]" />
                   </span>
                   <span>
                     Prefer WhatsApp?{" "}
@@ -140,44 +140,54 @@ export function Callback() {
 /* Footer                                                                    */
 /* ------------------------------------------------------------------------- */
 
-type FooterItem = { label: string; href: `/#${string}` } | { label: string; route: string } | { label: string; minute: true };
+const FOOTER_WHATSAPP_MESSAGE = "Hi Nivar, I have a question about home health visits in Bengaluru.";
 
-const FOOTER_COLUMNS: { id: `foot-${string}`; heading: string; items: FooterItem[] }[] = [
-  {
-    id: "foot-explore",
-    heading: "Explore",
-    items: [
-      { label: "Services", href: "/#services" },
-      { label: "How it works", href: "/#how-it-works" },
-      { label: "Your nurse", href: "/#nurses" },
-      { label: "Check-ups", href: "/#check-ups" },
-      { label: "Health guide", route: "/health-guide" },
-      { label: "Take a minute", minute: true },
-    ],
-  },
-  {
-    id: "foot-care",
-    heading: "Care at home",
-    items: [
-      { label: "Smart ECG", route: "/book?service=ECG" },
-      { label: "Injections & vaccines", route: "/book?mode=rx&category=injections" },
-      { label: "IV drips", route: "/book?mode=rx&category=iv-drips" },
-      { label: "Wound care", route: "/book?mode=rx&category=wound-care" },
-      { label: "Blood tests", route: "/book?mode=rx&category=blood-tests" },
-    ],
-  },
-  {
-    id: "foot-help",
-    heading: "Get help",
-    items: [
-      { label: "Book a visit", route: "/book" },
-      { label: "Questions", href: "/#faq" },
-      { label: "For parents", href: "/#for-parents" },
-      { label: "Request a callback", href: `/${CALLBACK_HREF}` },
-      ...(bookingEnabled ? [{ label: "Log in", route: "/login" }] : []),
-    ],
-  },
-];
+type FooterItem =
+  | { label: string; href: `/#${string}` }
+  | { label: string; route: string }
+  | { label: string; whatsapp: string }
+  | { label: string; minute: true };
+
+function getFooterColumns(): { id: `foot-${string}`; heading: string; items: FooterItem[] }[] {
+  const wa = whatsappHref(FOOTER_WHATSAPP_MESSAGE);
+  return [
+    {
+      id: "foot-explore",
+      heading: "Explore",
+      items: [
+        { label: "Services", href: "/#services" },
+        { label: "How it works", href: "/#how-it-works" },
+        { label: "Your nurse", href: "/#nurses" },
+        { label: "Check-ups", href: "/#check-ups" },
+        { label: "Health guide", route: "/health-guide" },
+        { label: "Take a minute", minute: true },
+      ],
+    },
+    {
+      id: "foot-care",
+      heading: "Care at home",
+      items: [
+        { label: "Smart ECG", route: "/book?service=ECG" },
+        { label: "Injections & vaccines", route: "/book?mode=rx&category=injections" },
+        { label: "IV drips", route: "/book?mode=rx&category=iv-drips" },
+        { label: "Wound care", route: "/book?mode=rx&category=wound-care" },
+        { label: "Blood tests", route: "/book?mode=rx&category=blood-tests" },
+      ],
+    },
+    {
+      id: "foot-help",
+      heading: "Get help",
+      items: [
+        { label: "Book a visit", route: "/book" },
+        { label: "Questions", href: "/#faq" },
+        { label: "For parents", href: "/#for-parents" },
+        { label: "Request a callback", href: `/${CALLBACK_HREF}` },
+        ...(wa ? [{ label: "WhatsApp us", whatsapp: wa }] : []),
+        ...(bookingEnabled ? [{ label: "Log in", route: "/login" }] : []),
+      ],
+    },
+  ];
+}
 
 const FOOTER_LINK =
   "nv-foot-link -mx-2.5 inline-flex min-h-11 items-center gap-2 rounded-xl px-2.5 text-left text-small focus-ring";
@@ -197,6 +207,17 @@ function FooterLink({ item }: { item: FooterItem }) {
       </button>
     );
   }
+  if ("whatsapp" in item) {
+    return (
+      <WhatsAppLink
+        href={item.whatsapp}
+        className={cn(FOOTER_LINK, "font-medium text-on-pine hover:text-white active:text-white")}
+      >
+        <WhatsAppIcon className="size-4 text-whatsapp" />
+        {item.label}
+      </WhatsAppLink>
+    );
+  }
   if ("route" in item) {
     return (
       <Link href={item.route} className={FOOTER_LINK}>
@@ -212,6 +233,7 @@ function FooterLink({ item }: { item: FooterItem }) {
 }
 
 export function SiteFooter() {
+  const footerColumns = getFooterColumns();
   return (
     <footer className="theme-pine band-pond relative isolate overflow-hidden max-sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))]">
       <h2 className="sr-only">Site footer</h2>
@@ -232,7 +254,7 @@ export function SiteFooter() {
           </div>
           <nav aria-label="Footer" className="lg:col-span-7 lg:pt-2">
             <ul role="list" className="nv-disc-group--dark nv-foot-groups sm:grid sm:grid-cols-3 sm:gap-x-4">
-              {FOOTER_COLUMNS.map((col) => (
+              {footerColumns.map((col) => (
                 <li key={col.id}>
                   <Disclosure
                     id={col.id}

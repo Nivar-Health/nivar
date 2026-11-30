@@ -26,14 +26,16 @@ export function WhatsAppIcon({ className }: { className?: string }) {
 export function WhatsAppLink({
   href,
   className,
+  title,
   children,
 }: {
   href: string;
   className?: string;
+  title?: string;
   children: ReactNode;
 }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
+    <a href={href} target="_blank" rel="noopener noreferrer" title={title} className={className}>
       {children}
       <span className="sr-only"> (opens WhatsApp)</span>
     </a>
@@ -102,13 +104,13 @@ export function ContactCtas({
         </a>
       </div>
       {wa && (
-        <p className={cn("text-note", tone === "dark" ? "text-on-pine-2" : "text-ink-2")}>
-          Prefer WhatsApp?{" "}
+        <p className={cn("flex flex-wrap items-center gap-x-1.5 text-note", tone === "dark" ? "text-on-pine-2" : "text-ink-2")}>
+          <span>Prefer WhatsApp?</span>
           <WhatsAppLink
             href={wa}
             className={cn(
-              "inline-flex items-center gap-1 font-semibold underline underline-offset-2 focus-ring",
-              tone === "dark" ? "text-mint-glow" : "text-primary",
+              "-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-1 font-semibold underline underline-offset-2 focus-ring",
+              tone === "dark" ? "text-mint-glow hover:text-white" : "text-primary hover:text-primary-hover",
             )}
           >
             <WhatsAppIcon className="size-3.5" />
@@ -206,9 +208,11 @@ export function CareCta({
 }
 
 /**
- * "WhatsApp us": a 56px circle on phones, a labelled pill from sm. On its own it is fixed to the
- * corner; `docked` drops the fixed positioning for the corner cluster (take-a-minute/cluster.tsx) and
- * stays a 56px circle at every width, so the corner stack never reaches into the content column.
+ * "WhatsApp us": desktop/tablet floating action button (>= 640px). Hidden below `sm` so it never
+ * collides with the persistent mobile bottom bar (mobile users reach WhatsApp via inline Hero,
+ * QuickBook, FAQ, Callback, Footer, and Menu links). On its own it is a fixed labelled pill;
+ * `docked` drops fixed positioning for the corner cluster (take-a-minute/cluster.tsx) and renders
+ * a 56px circle so the corner stack never reaches into the content column.
  * Renders nothing while no WhatsApp number is set.
  */
 export function WhatsAppFab({ docked = false, className }: { docked?: boolean; className?: string } = {}) {
@@ -217,14 +221,17 @@ export function WhatsAppFab({ docked = false, className }: { docked?: boolean; c
   return (
     <WhatsAppLink
       href={href}
+      title="WhatsApp us"
       className={cn(
-        "inline-flex h-14 items-center gap-2.5 rounded-full bg-whatsapp px-4 text-base font-semibold text-whatsapp-ink shadow-[0_16px_32px_-12px_rgb(7_59_40/0.55)] ring-1 ring-whatsapp-ink/10 transition-[background-color,translate,scale] duration-180 ease-standard select-none hover:-translate-y-0.5 hover:bg-whatsapp-hover focus-ring active:scale-[0.97] active:bg-whatsapp-hover active:duration-90 motion-reduce:active:scale-100",
-        !docked && "fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 sm:right-6 sm:bottom-6 sm:pr-5",
+        "hidden items-center rounded-full bg-whatsapp text-base font-semibold text-whatsapp-ink shadow-[0_16px_32px_-12px_rgb(7_59_40/0.55)] ring-1 ring-whatsapp-ink/10 transition-[background-color,translate,scale] duration-180 ease-standard select-none hover:-translate-y-0.5 hover:bg-whatsapp-hover focus-ring active:scale-[0.97] active:bg-whatsapp-hover active:duration-90 motion-reduce:active:scale-100 sm:inline-flex",
+        docked
+          ? "size-14 justify-center p-0"
+          : "fixed right-6 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-40 h-14 gap-2.5 pr-5 pl-4",
         className,
       )}
     >
       <WhatsAppIcon className="size-6" />
-      <span className={docked ? "sr-only" : "sr-only sm:not-sr-only"}>WhatsApp us</span>
+      <span className={docked ? "sr-only" : undefined}>WhatsApp us</span>
     </WhatsAppLink>
   );
 }
