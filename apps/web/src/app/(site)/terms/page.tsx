@@ -321,10 +321,10 @@ export default function TermsPage() {
                   <p className="mt-1">
                     Email:{" "}
                     <a
-                      href="mailto:privacy@nivarhealth.in"
+                      href="mailto:privacy@nivarhealth.com"
                       className="font-semibold text-primary underline underline-offset-4"
                     >
-                      privacy@nivarhealth.in
+                      privacy@nivarhealth.com
                     </a>{" "}
                     · Care Desk: HSR Layout, Bengaluru, Karnataka – 560102
                   </p>

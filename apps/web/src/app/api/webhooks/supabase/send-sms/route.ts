@@ -4,7 +4,7 @@ import { supabaseAdmin } from "@/server/supabase";
 
 // Supabase Auth "Send SMS Hook" -> MSG91 India DLT OTP API (#10A).
 // Configure in Supabase Dashboard > Auth > Hooks > Send SMS Hook:
-//   URL: https://www.nivarhealth.in/api/webhooks/supabase/send-sms
+//   URL: https://www.nivarhealth.com/api/webhooks/supabase/send-sms
 //   Secret: SUPABASE_SMS_HOOK_SECRET (format `v1,whsec_<base64>`)
 
 function verifyStandardWebhookSignature(req: Request, rawBody: string, secret: string): boolean {

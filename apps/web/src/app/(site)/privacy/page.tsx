@@ -365,10 +365,10 @@ export default function PrivacyPage() {
                       <p>
                         Email:{" "}
                         <a
-                          href="mailto:privacy@nivarhealth.in"
+                          href="mailto:privacy@nivarhealth.com"
                           className="font-semibold text-primary underline underline-offset-4"
                         >
-                          privacy@nivarhealth.in
+                          privacy@nivarhealth.com
                         </a>
                       </p>
                       <p>Address: Nivar Health, HSR Layout, Bengaluru, Karnataka – 560102, India</p>

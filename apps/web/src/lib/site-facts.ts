@@ -21,7 +21,7 @@ const whatsappDigits = (() => {
 export const SITE = {
   legalName: "Nivar Health",
   /** Production origin, for share previews and canonical links. NEXT_PUBLIC_SITE_URL overrides it. */
-  url: "https://www.nivarhealth.in",
+  url: "https://www.nivarhealth.com",
   city: "Bengaluru",
   area: "HSR Layout and nearby",
   /** Service area and hours in one phrase, for badges and footers. */

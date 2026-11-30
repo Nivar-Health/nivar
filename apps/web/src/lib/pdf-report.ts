@@ -342,7 +342,7 @@ export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
   // Soft Aqua Clinic Info Strip
   doc.fillRect(0, PAGE_H - 86, PAGE_W, 22, COLOR.aqua);
   doc.line(0, PAGE_H - 86, PAGE_W, PAGE_H - 86, COLOR.border, 0.7);
-  doc.text(MARGIN_X, PAGE_H - 78, "HSR Layout, Bengaluru  |  7 AM - 8 PM IST  |  www.nivarhealth.in", {
+  doc.text(MARGIN_X, PAGE_H - 78, "HSR Layout, Bengaluru  |  7 AM - 8 PM IST  |  www.nivarhealth.com", {
     font: "F1",
     size: 8,
     color: COLOR.tealDark,

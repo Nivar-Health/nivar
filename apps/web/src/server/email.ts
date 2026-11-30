@@ -50,9 +50,9 @@ export interface EmailDispatchResult {
   error?: string;
 }
 
-const SITE_ORIGIN = () => (process.env.NEXT_PUBLIC_SITE_URL || "https://www.nivarhealth.in").replace(/\/+$/, "");
-const CARE_FROM = () => process.env.EMAIL_FROM_CARE || "Nivar Health <care@nivarhealth.in>";
-const REPORTS_FROM = () => process.env.EMAIL_FROM_REPORTS || "Nivar Health Reports <reports@nivarhealth.in>";
+const SITE_ORIGIN = () => (process.env.NEXT_PUBLIC_SITE_URL || "https://www.nivarhealth.com").replace(/\/+$/, "");
+const CARE_FROM = () => process.env.EMAIL_FROM_CARE || "Nivar Health <care@nivarhealth.com>";
+const REPORTS_FROM = () => process.env.EMAIL_FROM_REPORTS || "Nivar Health Reports <reports@nivarhealth.com>";
 
 function resolveProvider(): EmailProviderName {
   const configured = (process.env.EMAIL_PROVIDER || "").toLowerCase().trim();

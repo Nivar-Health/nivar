@@ -781,7 +781,7 @@ function CommsPrivacyPreferencesCard({ user, onSaved }: { user: User; onSaved: (
               Privacy Policy
             </Link>
             <a
-              href="mailto:privacy@nivarhealth.in"
+              href="mailto:privacy@nivarhealth.com"
               className="font-medium text-foreground-2 underline underline-offset-2 hover:text-foreground"
             >
               Data requests
