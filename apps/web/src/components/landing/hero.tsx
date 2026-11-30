@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { SITE } from "@/lib/site-facts";
 import type { Catalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -83,6 +84,7 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
               >
                 <Link
                   href="/book"
+                  onClick={() => trackEvent(ANALYTICS_EVENTS.LANDING_CTA_CLICKED, { cta: "book_home_visit" })}
                   className={buttonClass(
                     "accent",
                     "nv-hero-cta-btn h-13 w-full px-7 text-[1.0625rem] active:scale-[0.98] sm:w-auto",

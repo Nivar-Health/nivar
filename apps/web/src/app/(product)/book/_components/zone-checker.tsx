@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, errorMessage } from "@/lib/api";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import { SITE } from "@/lib/site-facts";
 import type { ServiceZone, ZoneCheckResult } from "@/lib/types";
@@ -174,6 +175,11 @@ export function ZoneChecker({
             lng: nextLng,
             result: finalResult,
             checking: false,
+          });
+          trackEvent(ANALYTICS_EVENTS.ZONE_CHECKED, {
+            lookup_method: typeof nextLat === "number" && typeof nextLng === "number" ? "gps" : nextLocality ? "locality" : "pincode",
+            result_mode: finalResult.mode,
+            serviceable: finalResult.serviceable,
           });
         }
       }

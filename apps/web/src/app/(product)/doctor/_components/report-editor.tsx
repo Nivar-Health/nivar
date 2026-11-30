@@ -52,6 +52,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, errorMessage } from "@/lib/api";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth";
 import { formatDateLong, formatTime, relative } from "@/lib/format";
 import { classifyPrescriptionItem, validatePrescriptionList } from "@/lib/tpg-formulary";
@@ -873,7 +874,15 @@ export function ReportEditor({
       return;
     }
     const res = await publish();
-    if (res.ok) onPreviewOpenChange(false);
+    if (res.ok) {
+      trackEvent(ANALYTICS_EVENTS.REPORT_PUBLISHED, {
+        has_prescription: medicines.length > 0,
+        has_diagnostic_orders: draft.diagnosticOrders.length > 0,
+        has_rn_orders: draft.rnOrders.length > 0,
+        has_follow_up: draft.followUpNeeded,
+      });
+      onPreviewOpenChange(false);
+    }
   };
 
   const canSkipToReview = diagnosisReady && rxSafe && activeTab !== "orders";

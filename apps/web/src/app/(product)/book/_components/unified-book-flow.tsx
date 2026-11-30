@@ -38,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api, errorMessage } from "@/lib/api";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
 import { demoMode } from "@/lib/features";
@@ -577,6 +578,7 @@ export function UnifiedBookFlow() {
         document.getElementById(step1Problems[0].target)?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
+      trackEvent(ANALYTICS_EVENTS.BOOKING_STEP_COMPLETED, { step_number: 1 });
       goStep(1);
       return;
     }
@@ -586,6 +588,7 @@ export function UnifiedBookFlow() {
         document.getElementById(step2Problems[0].target)?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
+      trackEvent(ANALYTICS_EVENTS.BOOKING_STEP_COMPLETED, { step_number: 2 });
       goStep(2);
       return;
     }
@@ -654,6 +657,7 @@ export function UnifiedBookFlow() {
       }
 
       if (modeToUse === "pay_at_visit") {
+        trackEvent(ANALYTICS_EVENTS.BOOKING_CONFIRMED, { payment_mode: "pay_at_visit" });
         toast.success("Visit confirmed!", {
           description: `${booking.code} booked with Pay at Visit. Assigning your nurse now.`,
         });

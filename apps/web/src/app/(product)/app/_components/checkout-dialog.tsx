@@ -7,6 +7,7 @@ import { LogoMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, api, errorMessage } from "@/lib/api";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { demoMode } from "@/lib/features";
 import { formatINR, formatPhone } from "@/lib/format";
 import type { Booking, PaymentMethod } from "@/lib/types";
@@ -218,6 +219,7 @@ export function CheckoutDialog({
     api
       .post<{ booking: Booking }>(`/bookings/${booking.id}/pay`, { method })
       .then(({ booking: next }) => {
+        trackEvent(ANALYTICS_EVENTS.BOOKING_CONFIRMED, { payment_mode: method });
         const wait = Math.max(0, 1400 - (Date.now() - started));
         timers.current.push(
           window.setTimeout(() => {

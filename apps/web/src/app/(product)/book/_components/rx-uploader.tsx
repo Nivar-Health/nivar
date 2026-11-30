@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Camera, CheckCircle2, FileText, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_BASE, tokenStore } from "@/lib/api";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 
 export interface UploadedRx {
@@ -231,6 +232,10 @@ export function RxUploader({
         expiresAt: data.expiresAt,
         previewUrl,
         compressedFromBytes: prepared.compressedFromBytes,
+      });
+      trackEvent(ANALYTICS_EVENTS.RX_UPLOADED, {
+        file_type: prepared.mimeType,
+        was_compressed: prepared.compressedFromBytes !== null,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't upload this file. Please try again.");

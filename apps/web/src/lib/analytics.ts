@@ -1,12 +1,12 @@
-// Lightweight, zero-dependency, DPDP PHI-safe Product Analytics (PostHog) & Error Reporting (Sentry).
-// Uses native PostHog Capture HTTP API and Sentry Envelope HTTP API so Turbopack builds stay fast,
-// bundle size stays tiny, and everything safely no-ops when env keys are unset.
+// DPDP PHI-safe Product Analytics (PostHog) & Error Reporting (Sentry).
+import posthog from "posthog-js";
 import { isClinicalPhiRoute, sanitizeRoutePath, scrubPhiObject, scrubPhiString } from "@/lib/phi-scrubber";
 import type { Role } from "@/lib/types";
 
 export const ANALYTICS_EVENTS = {
   LANDING_CTA_CLICKED: "landing_cta_clicked",
   BOOK_STEP_VIEWED: "book_step_viewed",
+  BOOKING_STEP_COMPLETED: "booking_step_completed",
   ZONE_CHECKED: "zone_checked",
   RX_UPLOADED: "rx_uploaded",
   BOOKING_CONFIRMED: "booking_confirmed",
@@ -26,12 +26,9 @@ interface AnalyticsIdentity {
 let currentIdentity: AnalyticsIdentity | null = null;
 let cachedAnonId: string | null = null;
 
-function getPostHogConfig(): { key: string; host: string } | null {
-  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
-  if (!key) return null;
-  const host = (process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://eu.i.posthog.com").replace(/\/+$/, "");
-  return { key, host };
-}
+const posthogConfigured = Boolean(
+  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim() && process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim(),
+);
 
 export interface ParsedSentryDsn {
   endpoint: string;
@@ -82,15 +79,18 @@ function getOrCreateAnonId(): string {
   return cachedAnonId;
 }
 
-/** Identify the current session strictly by pseudonymous internal UUID + role (zero PII). */
+/** Identify the current session by its stable internal UUID; role is a non-PII person property. */
 export function identifyAnalyticsUser(userId: string, role: Role): void {
-  if (!userId) return;
+  if (!userId || !posthogConfigured) return;
+  if (currentIdentity?.distinctId && currentIdentity.distinctId !== userId) posthog.reset();
   currentIdentity = { distinctId: userId, role };
+  posthog.identify(userId, { role });
 }
 
-/** Clear analytics identity on sign-out. */
+/** Clear the persisted PostHog identity on sign-out so a subsequent user begins anonymously. */
 export function resetAnalyticsUser(): void {
   currentIdentity = null;
+  if (posthogConfigured) posthog.reset();
 }
 
 /** Build a PHI-scrubbed PostHog capture payload (pure helper, unit-testable). */
@@ -117,28 +117,23 @@ export function buildPostHogPayload(
   };
 }
 
-/** Fire-and-forget DPDP-safe product analytics event (no-op when NEXT_PUBLIC_POSTHOG_KEY unset). */
+/** Capture a DPDP-safe product event through the initialized browser SDK. */
 export function trackEvent(
   event: AnalyticsEventName,
   properties: Record<string, unknown> = {},
-  opts: { distinctId?: string; role?: Role | "guest"; pathname?: string } = {},
+  opts: { role?: Role | "guest"; pathname?: string } = {},
 ): void {
-  const cfg = getPostHogConfig();
-  if (!cfg) return;
-  const payload = buildPostHogPayload(event, properties, { ...opts, apiKey: cfg.key });
-  const body = JSON.stringify(payload);
-
+  if (!posthogConfigured) return;
+  const path = sanitizeRoutePath(opts.pathname ?? (typeof window !== "undefined" ? window.location.pathname : "/"));
   try {
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      navigator.sendBeacon(`${cfg.host}/capture/`, new Blob([body], { type: "application/json" }));
-      return;
-    }
-    void fetch(`${cfg.host}/capture/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      keepalive: true,
-    }).catch(() => {});
+    posthog.capture(scrubPhiString(event), {
+      ...scrubPhiObject(properties),
+      $current_url: path,
+      $pathname: path,
+      role: opts.role ?? currentIdentity?.role ?? "guest",
+      clinical_route: isClinicalPhiRoute(path),
+      app: "nivar-web",
+    });
   } catch {
     // Analytics must never crash user flows
   }
@@ -208,7 +203,16 @@ export function buildSentryEnvelope(
 export function captureClientError(
   error: unknown,
   context: { pathname?: string; role?: Role | "guest"; userId?: string; tags?: Record<string, string>; extra?: Record<string, unknown> } = {},
+  captureInPostHog = true,
 ): void {
+  if (captureInPostHog && posthogConfigured) {
+    try {
+      posthog.captureException(error);
+    } catch {
+      // Error reporting must never crash user flows.
+    }
+  }
+
   const parsed = parseSentryDsn(process.env.NEXT_PUBLIC_SENTRY_DSN);
   if (!parsed) return;
   try {

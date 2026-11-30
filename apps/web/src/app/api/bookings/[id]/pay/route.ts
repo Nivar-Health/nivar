@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { after } from "next/server";
 import { z } from "zod";
 import { scheduleLabel } from "@/lib/format";
 import { writeAuditLog } from "@/server/audit";
@@ -6,6 +7,7 @@ import { withAuth } from "@/server/auth";
 import { PAYMENT_METHODS, loadForUser, publishBooking, transition } from "@/server/bookings";
 import { conflict, json } from "@/server/errors";
 import { fireLifecycleEmail } from "@/server/email";
+import { emitPostHogOperationalLog, flushPostHogOperationalLogs } from "@/server/posthog-logs";
 import { notifyAdmins } from "@/server/realtime";
 import { parseBody } from "@/server/validate";
 import { fireWhatsAppTemplate } from "@/server/whatsapp";
@@ -105,6 +107,13 @@ export const POST = withAuth<{ id: string }>(
         idempotencyKey: `wa:confirmed:${payload.id}`,
       });
     }
+
+    emitPostHogOperationalLog("booking_payment_confirmed", {
+      booking_status: "confirmed",
+      payment_method: method,
+      payment_mode: booking.paymentMode ?? "prepaid",
+    });
+    after(() => flushPostHogOperationalLogs());
 
     return json({ booking: payload });
   },

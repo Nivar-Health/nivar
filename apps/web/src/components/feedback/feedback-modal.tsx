@@ -25,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, requestJson } from "@/lib/http";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { checkPhone, phoneDigits } from "@/lib/phone";
 import type { FeedbackCategory, FeedbackSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -175,6 +176,13 @@ export function FeedbackModal({
       } else {
         await requestJson("POST", "/feedback", payload);
       }
+      trackEvent(ANALYTICS_EVENTS.FEEDBACK_SUBMITTED, {
+        category,
+        source,
+        has_comment: Boolean(trimmedComment),
+        has_rating: rating !== null,
+        has_nps_score: npsScore !== null,
+      });
       setSubmitted(true);
     } catch (err) {
       setError(errorMessage(err, "Couldn't send feedback right now. Please try again."));

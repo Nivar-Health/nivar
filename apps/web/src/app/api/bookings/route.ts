@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { after } from "next/server";
 import { z } from "zod";
 import { scheduleLabel } from "@/lib/format";
 import type { AlertSeverity, BookingStatus } from "@/lib/types";
@@ -25,6 +26,7 @@ import { fireLifecycleEmail } from "@/server/email";
 import { fireWhatsAppTemplate } from "@/server/whatsapp";
 import { SLOT_CAPACITY, countsTowardSlotCapacity, slotAvailability } from "@/server/slots";
 import { storageAdapter } from "@/server/storage";
+import { emitPostHogOperationalLog, flushPostHogOperationalLogs } from "@/server/posthog-logs";
 import { supabaseAdmin } from "@/server/supabase";
 import { EXPRESS_SLOT, addDays, isSlotPast, todayIST } from "@/server/time";
 import { addressInputSchema, dateSchema, genderSchema, parseBody, parseQuery, slotSchema, uuidSchema } from "@/server/validate";
@@ -280,6 +282,14 @@ export const POST = withAuth(
         });
       }
     }
+
+    emitPostHogOperationalLog("booking_created", {
+      booking_status: initialStatus,
+      has_prescription_attachment: Boolean(body.prescriptionFileId),
+      payment_mode: body.paymentMode,
+      service_count: orderedCodes.length,
+    });
+    after(() => flushPostHogOperationalLogs());
 
     return json({ booking: payload }, 201);
   },
