@@ -4,17 +4,31 @@ import { computeRouteEta } from "@/server/maps";
 import { checkSlidingRateLimit, clientIpFromRequest } from "@/server/rx-security";
 import { parseBody, parseQuery } from "@/server/validate";
 
+const requiredCoord = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1, "Required")
+    .transform((v, ctx) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < min || n > max) {
+        ctx.addIssue({ code: "custom", message: `Must be a number between ${min} and ${max}` });
+        return z.NEVER;
+      }
+      return n;
+    });
+
 const getSchema = z.object({
-  fromLat: z.coerce.number().min(-90).max(90),
-  fromLng: z.coerce.number().min(-180).max(180),
-  toLat: z.coerce.number().min(-90).max(90),
-  toLng: z.coerce.number().min(-180).max(180),
+  fromLat: requiredCoord(-90, 90),
+  fromLng: requiredCoord(-180, 180),
+  toLat: requiredCoord(-90, 90),
+  toLng: requiredCoord(-180, 180),
   mode: z.enum(["two_wheeler", "drive"]).optional().default("two_wheeler"),
 });
 
 const postSchema = z.object({
-  from: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
-  to: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+  from: z.object({ lat: z.number().finite().min(-90).max(90), lng: z.number().finite().min(-180).max(180) }),
+  to: z.object({ lat: z.number().finite().min(-90).max(90), lng: z.number().finite().min(-180).max(180) }),
   mode: z.enum(["two_wheeler", "drive"]).optional().default("two_wheeler"),
 });
 

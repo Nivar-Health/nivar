@@ -21,6 +21,7 @@ export interface GeocodeResult {
   lat: number;
   lng: number;
   formattedAddress: string;
+  displayName?: string;
   area?: string;
   pincode?: string;
   digipin: string | null;
@@ -33,6 +34,76 @@ export interface RouteEtaResult {
   trafficAware: boolean;
   polyline?: GeoPoint[];
   provider: MapsProviderName;
+}
+
+/**
+ * Decode a Google Maps precision-5 encoded polyline string into `{ lat, lng }` coordinates.
+ * Returns `[]` cleanly on empty or malformed input and guards bounds and iteration limits safely.
+ */
+export function decodeGooglePolyline(encoded: string): GeoPoint[] {
+  if (typeof encoded !== "string" || encoded.length === 0) return [];
+
+  const MAX_POINTS = 10_000;
+  const points: GeoPoint[] = [];
+  const len = encoded.length;
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+
+  while (index < len && points.length < MAX_POINTS) {
+    // Decode latitude delta
+    let shift = 0;
+    let result = 0;
+    let terminated = false;
+    while (index < len) {
+      const byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63 || shift >= 30) return [];
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+      if (byte < 0x20) {
+        terminated = true;
+        break;
+      }
+    }
+    if (!terminated) return [];
+    const dLat = (result & 1) !== 0 ? ~(result >>> 1) : result >>> 1;
+    lat += dLat;
+
+    // Decode longitude delta
+    shift = 0;
+    result = 0;
+    terminated = false;
+    while (index < len) {
+      const byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63 || shift >= 30) return [];
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+      if (byte < 0x20) {
+        terminated = true;
+        break;
+      }
+    }
+    if (!terminated) return [];
+    const dLng = (result & 1) !== 0 ? ~(result >>> 1) : result >>> 1;
+    lng += dLng;
+
+    const ptLat = lat / 1e5;
+    const ptLng = lng / 1e5;
+    if (
+      !Number.isFinite(ptLat) ||
+      !Number.isFinite(ptLng) ||
+      ptLat < -90 ||
+      ptLat > 90 ||
+      ptLng < -180 ||
+      ptLng > 180
+    ) {
+      return [];
+    }
+
+    points.push({ lat: ptLat, lng: ptLng });
+  }
+
+  return points;
 }
 
 // ---------------------------------------------------------------------------
@@ -261,6 +332,220 @@ export function fallbackBengaluruSuggestions(query: string, limit = 6): PlaceSug
     lng: loc.lng,
     provider: "osm_fallback",
   }));
+}
+
+/**
+ * Resolve a fallback Bengaluru place from a `fallback:...` / `digipin:...` placeId,
+ * a freeform address string, or coordinates (pure, zero-API, never throws).
+ */
+export function resolveFallbackGeocode(opts: {
+  placeId?: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
+}): GeocodeResult | null {
+  const nearestCurated = (lat: number, lng: number, maxKm = 8): CuratedLocality | null => {
+    let best: { loc: CuratedLocality; km: number } | null = null;
+    for (const loc of CURATED_BENGALURU_LOCALITIES) {
+      const km = haversineKm(lat, lng, loc.lat, loc.lng);
+      if (km <= maxKm && (!best || km < best.km)) {
+        best = { loc, km };
+      }
+    }
+    if (best) return best.loc;
+    let bestZone: { loc: CuratedLocality; km: number } | null = null;
+    for (const z of FALLBACK_SERVICE_ZONES) {
+      const km = haversineKm(lat, lng, z.centerLat, z.centerLng);
+      if (km <= maxKm && (!bestZone || km < bestZone.km)) {
+        const pin = z.pincodes[0] ?? "";
+        bestZone = {
+          loc: {
+            id: `zone-${z.slug}`,
+            primaryText: z.name,
+            secondaryText: `${z.city}, Karnataka ${pin}`.trim(),
+            area: z.approvedLocalities[0] ?? z.name,
+            pincode: pin,
+            lat: z.centerLat,
+            lng: z.centerLng,
+          },
+          km,
+        };
+      }
+    }
+    return bestZone?.loc ?? null;
+  };
+
+  const toResult = (
+    lat: number,
+    lng: number,
+    formattedAddress: string,
+    extra: { displayName?: string; area?: string; pincode?: string } = {},
+  ): GeocodeResult => ({
+    lat,
+    lng,
+    formattedAddress,
+    displayName: extra.displayName,
+    area: extra.area,
+    pincode: extra.pincode,
+    digipin: encodeDigipin(lat, lng),
+    provider: "osm_fallback",
+  });
+
+  // 1. Explicit placeId (fallback:... or digipin:...)
+  const pid = opts.placeId?.trim();
+  if (pid) {
+    if (pid.startsWith("digipin:")) {
+      const pt = decodeDigipin(pid.slice("digipin:".length));
+      if (pt) {
+        const code = encodeDigipin(pt.lat, pt.lng);
+        const near = nearestCurated(pt.lat, pt.lng);
+        return toResult(
+          pt.lat,
+          pt.lng,
+          near ? `${near.primaryText}, ${near.secondaryText}` : `DIGIPIN ${code ?? ""}`.trim(),
+          {
+            displayName: code ? `DIGIPIN ${code}` : undefined,
+            area: near?.area,
+            pincode: near?.pincode,
+          },
+        );
+      }
+    }
+
+    if (pid.startsWith("fallback:")) {
+      const id = pid.slice("fallback:".length);
+      const curated = CURATED_BENGALURU_LOCALITIES.find((loc) => loc.id === id);
+      if (curated) {
+        return toResult(curated.lat, curated.lng, `${curated.primaryText}, ${curated.secondaryText}`, {
+          displayName: curated.primaryText,
+          area: curated.area,
+          pincode: curated.pincode,
+        });
+      }
+      if (id.startsWith("zone-")) {
+        const slug = id.slice("zone-".length);
+        const zone = FALLBACK_SERVICE_ZONES.find((z) => z.slug === slug);
+        if (zone) {
+          const pin = zone.pincodes[0] ?? "";
+          return toResult(
+            zone.centerLat,
+            zone.centerLng,
+            `${zone.name}, ${zone.city}, Karnataka${pin ? ` ${pin}` : ""}`,
+            {
+              displayName: zone.name,
+              area: zone.approvedLocalities[0] ?? zone.name,
+              pincode: pin || undefined,
+            },
+          );
+        }
+      }
+    }
+  }
+
+  // 2. Direct coordinates (reverse geocode fallback)
+  if (
+    typeof opts.lat === "number" &&
+    Number.isFinite(opts.lat) &&
+    typeof opts.lng === "number" &&
+    Number.isFinite(opts.lng) &&
+    opts.lat >= -90 &&
+    opts.lat <= 90 &&
+    opts.lng >= -180 &&
+    opts.lng <= 180
+  ) {
+    const near = nearestCurated(opts.lat, opts.lng);
+    const formatted = near
+      ? `${near.area}, Bengaluru, Karnataka ${near.pincode}`.trim()
+      : `${opts.lat.toFixed(5)}, ${opts.lng.toFixed(5)}`;
+    return toResult(opts.lat, opts.lng, formatted, {
+      area: near?.area,
+      pincode: near?.pincode,
+    });
+  }
+
+  // 3. Freeform address string matching DIGIPIN, curated locality, or Bengaluru pincode
+  const addr = opts.address?.trim();
+  if (addr) {
+    if (isValidDigipin(addr)) {
+      const pt = decodeDigipin(addr);
+      if (pt) {
+        const code = encodeDigipin(pt.lat, pt.lng);
+        const near = nearestCurated(pt.lat, pt.lng);
+        return toResult(
+          pt.lat,
+          pt.lng,
+          near ? `${near.primaryText}, ${near.secondaryText}` : `DIGIPIN ${code ?? ""}`.trim(),
+          {
+            displayName: code ? `DIGIPIN ${code}` : undefined,
+            area: near?.area,
+            pincode: near?.pincode,
+          },
+        );
+      }
+    }
+
+    const lower = addr.toLowerCase();
+    // Try direct suggestion match first (short queries like "HSR Sector 2" or "560102")
+    const direct = fallbackBengaluruSuggestions(addr, 1)[0];
+    if (direct && typeof direct.lat === "number" && typeof direct.lng === "number") {
+      return toResult(direct.lat, direct.lng, `${direct.primaryText}, ${direct.secondaryText}`, {
+        displayName: direct.primaryText,
+        area: direct.area,
+        pincode: direct.pincode,
+      });
+    }
+
+    // Check if full address contains a known locality name or pincode
+    const byLocality = CURATED_BENGALURU_LOCALITIES.find(
+      (loc) =>
+        lower.includes(loc.primaryText.toLowerCase()) ||
+        lower.includes(loc.area.toLowerCase()),
+    );
+    if (byLocality) {
+      return toResult(byLocality.lat, byLocality.lng, addr, {
+        displayName: byLocality.primaryText,
+        area: byLocality.area,
+        pincode: byLocality.pincode,
+      });
+    }
+
+    const pinMatch = addr.match(/\b(\d{6})\b/);
+    if (pinMatch) {
+      const pin = pinMatch[1];
+      const byPin = CURATED_BENGALURU_LOCALITIES.find((loc) => loc.pincode === pin);
+      if (byPin) {
+        return toResult(byPin.lat, byPin.lng, addr, {
+          displayName: byPin.primaryText,
+          area: byPin.area,
+          pincode: byPin.pincode,
+        });
+      }
+      const zoneByPin = FALLBACK_SERVICE_ZONES.find((z) => z.pincodes.includes(pin));
+      if (zoneByPin) {
+        return toResult(zoneByPin.centerLat, zoneByPin.centerLng, addr, {
+          displayName: zoneByPin.name,
+          area: zoneByPin.approvedLocalities[0] ?? zoneByPin.name,
+          pincode: pin,
+        });
+      }
+    }
+
+    const zoneByName = FALLBACK_SERVICE_ZONES.find(
+      (z) =>
+        lower.includes(z.name.toLowerCase()) ||
+        z.approvedLocalities.some((a) => lower.includes(a.toLowerCase())),
+    );
+    if (zoneByName) {
+      const pin = zoneByName.pincodes[0];
+      return toResult(zoneByName.centerLat, zoneByName.centerLng, addr, {
+        displayName: zoneByName.name,
+        area: zoneByName.approvedLocalities[0] ?? zoneByName.name,
+        pincode: pin,
+      });
+    }
+  }
+
+  return null;
 }
 
 /** Road-adjusted haversine ETA fallback tuned for Bengaluru two-wheeler vs car speed. */

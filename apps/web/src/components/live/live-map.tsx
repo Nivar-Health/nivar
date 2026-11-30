@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Navigation } from "lucide-react";
+import { encodeDigipin, type RouteEtaResult } from "@/lib/maps";
 import { cn } from "@/lib/utils";
 import { etaMinutes, formatDistance, haversineKm, type LatLng } from "./geo";
 
@@ -31,6 +33,10 @@ export type LiveMapProps = {
 const TOUCH_SCROLLS_PAGE =
   "pointer-coarse:[&_.leaflet-container]:pointer-events-none! pointer-coarse:[&_.leaflet-container]:touch-auto! pointer-coarse:[&_.leaflet-marker-icon]:pointer-events-none! pointer-coarse:[&_.leaflet-bar_a]:size-11! pointer-coarse:[&_.leaflet-bar_a]:leading-[2.75rem]!";
 
+/** Re-fetch Google Routes traffic ETA only when nurse moves >= 120m or >= 60s has elapsed. */
+const ETA_MIN_MOVE_KM = 0.12;
+const ETA_MIN_INTERVAL_MS = 60_000;
+
 function MapSkeleton({ height }: { height: number | string }) {
   return (
     <div className="relative h-full w-full overflow-hidden bg-wash" style={{ height }} aria-busy="true">
@@ -57,7 +63,8 @@ const LiveMapInner = dynamic(() => import("./live-map-inner"), {
 
 /**
  * Live tracking map: patient home pin, nurse avatar that glides between
- * position updates, dashed connector and ETA. Client-only (Leaflet).
+ * position updates, traffic-aware two-wheeler ETA, road-snapped polyline,
+ * and India Post DIGIPIN chip. Client-only (Leaflet).
  */
 export function LiveMap({
   home,
@@ -69,8 +76,151 @@ export function LiveMap({
   dense = false,
   className,
 }: LiveMapProps) {
-  const km = nurse ? haversineKm(nurse, home) : null;
+  const hasValidHome = Number.isFinite(home.lat) && Number.isFinite(home.lng);
+  const hasValidNurse = Boolean(nurse && Number.isFinite(nurse.lat) && Number.isFinite(nurse.lng));
+  const km = hasValidHome && hasValidNurse && nurse ? haversineKm(nurse, home) : null;
+  const shouldFetchEta = Boolean(showEta && hasValidHome && hasValidNurse && km !== null && km >= 0.08);
   const first = nurseName?.trim().split(/\s+/)[0];
+
+  const [routeState, setRouteState] = useState<{
+    homeLat: number;
+    homeLng: number;
+    data: RouteEtaResult;
+  } | null>(null);
+
+  const lastFetchRef = useRef<{ nurse: LatLng; home: LatLng; at: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
+  const coordsRef = useRef<{ home: LatLng; nurse: LatLng | null }>({
+    home: { lat: home.lat, lng: home.lng },
+    nurse: nurse ? { lat: nurse.lat, lng: nurse.lng } : null,
+  });
+
+  useEffect(() => {
+    coordsRef.current = {
+      home: { lat: home.lat, lng: home.lng },
+      nurse: nurse ? { lat: nurse.lat, lng: nurse.lng } : null,
+    };
+  }, [home.lat, home.lng, nurse]);
+
+  // Abort any in-flight ETA request strictly on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const nurseLat = nurse?.lat;
+  const nurseLng = nurse?.lng;
+
+  useEffect(() => {
+    if (!shouldFetchEta || nurseLat === undefined || nurseLng === undefined) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      lastFetchRef.current = null;
+      return;
+    }
+
+    const runFetch = (fromPt: LatLng, toPt: LatLng) => {
+      const now = Date.now();
+      const last = lastFetchRef.current;
+      const movedKm = last ? haversineKm(last.nurse, fromPt) : Infinity;
+      const homeChanged = last ? haversineKm(last.home, toPt) >= 0.02 : true;
+      const elapsedMs = last ? now - last.at : Infinity;
+
+      if (last && !homeChanged && movedKm < ETA_MIN_MOVE_KM && elapsedMs < ETA_MIN_INTERVAL_MS) {
+        return;
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastFetchRef.current = { nurse: fromPt, home: toPt, at: now };
+      const seq = ++reqSeqRef.current;
+
+      const params = new URLSearchParams({
+        fromLat: String(fromPt.lat),
+        fromLng: String(fromPt.lng),
+        toLat: String(toPt.lat),
+        toLng: String(toPt.lng),
+        mode: "two_wheeler",
+      });
+
+      fetch(`/api/maps/eta?${params.toString()}`, { signal: controller.signal })
+        .then((res) => (res.ok ? (res.json() as Promise<RouteEtaResult>) : null))
+        .then((data) => {
+          if (controller.signal.aborted || seq !== reqSeqRef.current || !data) return;
+          if (typeof data.durationMin === "number" && Number.isFinite(data.durationMin)) {
+            setRouteState({
+              homeLat: toPt.lat,
+              homeLng: toPt.lng,
+              data,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep instant Haversine ETA seamlessly on network/abort errors
+        });
+    };
+
+    runFetch({ lat: nurseLat, lng: nurseLng }, { lat: home.lat, lng: home.lng });
+  }, [shouldFetchEta, nurseLat, nurseLng, home.lat, home.lng]);
+
+  // Also refresh live traffic ETA every 60s if nurse pauses at a traffic signal
+  useEffect(() => {
+    if (!shouldFetchEta) return;
+    const interval = setInterval(() => {
+      const cur = coordsRef.current;
+      if (!cur.nurse) return;
+      const last = lastFetchRef.current;
+      if (last && Date.now() - last.at < ETA_MIN_INTERVAL_MS) return;
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastFetchRef.current = { nurse: cur.nurse, home: cur.home, at: Date.now() };
+      const seq = ++reqSeqRef.current;
+
+      const params = new URLSearchParams({
+        fromLat: String(cur.nurse.lat),
+        fromLng: String(cur.nurse.lng),
+        toLat: String(cur.home.lat),
+        toLng: String(cur.home.lng),
+        mode: "two_wheeler",
+      });
+
+      fetch(`/api/maps/eta?${params.toString()}`, { signal: controller.signal })
+        .then((res) => (res.ok ? (res.json() as Promise<RouteEtaResult>) : null))
+        .then((data) => {
+          if (controller.signal.aborted || seq !== reqSeqRef.current || !data) return;
+          if (typeof data.durationMin === "number" && Number.isFinite(data.durationMin)) {
+            setRouteState({
+              homeLat: cur.home.lat,
+              homeLng: cur.home.lng,
+              data,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep current ETA cleanly
+        });
+    }, ETA_MIN_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [shouldFetchEta]);
+
+  const route =
+    shouldFetchEta && routeState && routeState.homeLat === home.lat && routeState.homeLng === home.lng
+      ? routeState.data
+      : null;
+
+  const etaMin = route?.durationMin ?? (km !== null ? etaMinutes(km) : 0);
+  const displayDistKm = route?.distanceKm ?? km;
+  const homeDigipin = useMemo(
+    () => (hasValidHome ? encodeDigipin(home.lat, home.lng) : null),
+    [hasValidHome, home.lat, home.lng],
+  );
+
   return (
     <div
       className={cn(
@@ -80,7 +230,14 @@ export function LiveMap({
       )}
       style={{ height }}
     >
-      <LiveMapInner home={home} nurse={nurse} nurseName={nurseName} height="100%" dense={dense} />
+      <LiveMapInner
+        home={home}
+        nurse={nurse}
+        nurseName={nurseName}
+        routePoints={route?.polyline}
+        height="100%"
+        dense={dense}
+      />
       {showEta && km !== null && (
         <div className="pointer-events-none absolute top-3 left-3 z-[500] flex items-center gap-2.5 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-soft backdrop-blur">
           <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -91,16 +248,30 @@ export function LiveMap({
               <div className="text-sm font-semibold text-foreground">{first ?? "Nurse"} has arrived</div>
             ) : (
               <>
-                <div className="text-sm font-semibold text-foreground tabular-nums">
-                  {etaMinutes(km)} min away
+                <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-foreground tabular-nums">
+                  <span>{etaMin} min away</span>
+                  {route?.trafficAware && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-success-bg px-1.5 py-0.5 text-[10px] font-semibold tracking-tight text-success">
+                      <span className="size-1.5 rounded-full bg-success" aria-hidden />
+                      Live traffic
+                    </span>
+                  )}
                 </div>
                 <div className={cn("text-muted-foreground tabular-nums", dense ? "text-[11px]" : "text-sm")}>
                   {first ? `${first} is ` : ""}
-                  {formatDistance(km)} from home
+                  {displayDistKm !== null ? formatDistance(displayDistKm) : ""} from home
                 </div>
               </>
             )}
           </div>
+        </div>
+      )}
+      {homeDigipin && (
+        <div className="pointer-events-none absolute bottom-3 left-3 z-[500] inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card/90 px-2.5 py-1 shadow-soft backdrop-blur">
+          <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">DIGIPIN</span>
+          <span className={cn("font-mono font-semibold tracking-wide text-foreground", dense ? "text-[11px]" : "text-xs")}>
+            {homeDigipin}
+          </span>
         </div>
       )}
     </div>

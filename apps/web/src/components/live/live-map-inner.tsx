@@ -12,6 +12,8 @@ export type LiveMapInnerProps = {
   home: LatLng & { label?: string };
   nurse?: LatLng | null;
   nurseName?: string;
+  /** Optional road-snapped polyline points from Google Routes API (>= 3 points renders solid route). */
+  routePoints?: LatLng[];
   height: number | string;
   /** Smaller marker labels, for staff screens with a lot on them. */
   dense?: boolean;
@@ -79,18 +81,30 @@ function nurseIcon(name?: string) {
 const FIT_PADDING = { paddingTopLeft: [56, 56] as L.PointTuple, paddingBottomRight: [56, 84] as L.PointTuple };
 
 /** Imperative nurse marker: animates between updates without React re-renders. */
-function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; nurseName?: string }) {
+function NurseLayer({
+  home,
+  nurse,
+  nurseName,
+  routePoints,
+}: {
+  home: LatLng;
+  nurse: LatLng;
+  nurseName?: string;
+  routePoints?: LatLng[];
+}) {
   const map = useMap();
   const markerRef = useRef<L.Marker | null>(null);
-  const lineRef = useRef<L.Polyline | null>(null);
+  const dashedLineRef = useRef<L.Polyline | null>(null);
+  const roadLineRef = useRef<L.Polyline | null>(null);
+  const hasRoadRouteRef = useRef(false);
   const animRef = useRef<number>(0);
   const fittedRef = useRef(false);
   const lastRefitRef = useRef(0);
 
-  // Create layers once.
+  // Create nurse marker and fallback dashed connector once.
   useEffect(() => {
     const marker = L.marker([nurse.lat, nurse.lng], { icon: nurseIcon(nurseName), zIndexOffset: 1000, keyboard: false });
-    const line = L.polyline(
+    const dashedLine = L.polyline(
       [
         [nurse.lat, nurse.lng],
         [home.lat, home.lng],
@@ -98,18 +112,21 @@ function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; n
       // Coloured by .nivar-route in live-map.css, so it follows the palette.
       { className: "nivar-route", weight: 3, opacity: 0.7, dashArray: "2 9", lineCap: "round", interactive: false },
     );
-    line.addTo(map);
+    dashedLine.addTo(map);
     marker.addTo(map);
     markerRef.current = marker;
-    lineRef.current = line;
+    dashedLineRef.current = dashedLine;
     return () => {
       cancelAnimationFrame(animRef.current);
       marker.remove();
-      line.remove();
+      dashedLine.remove();
+      roadLineRef.current?.remove();
       markerRef.current = null;
-      lineRef.current = null;
+      dashedLineRef.current = null;
+      roadLineRef.current = null;
+      hasRoadRouteRef.current = false;
     };
-    // Layers are created once; position/name updates are applied below.
+    // Layers are created once; position/name/route updates are applied below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 
@@ -117,11 +134,58 @@ function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; n
     markerRef.current?.setIcon(nurseIcon(nurseName));
   }, [nurseName]);
 
+  // Swap smoothly between road-snapped route polyline (>= 3 points) and 2-point dashed connector.
+  useEffect(() => {
+    const validPoints =
+      routePoints && routePoints.length >= 3
+        ? routePoints.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+        : [];
+
+    if (validPoints.length >= 3) {
+      const latLngs: L.LatLngTuple[] = validPoints.map((p) => [p.lat, p.lng]);
+      hasRoadRouteRef.current = true;
+      if (dashedLineRef.current && map.hasLayer(dashedLineRef.current)) {
+        dashedLineRef.current.remove();
+      }
+      if (roadLineRef.current) {
+        roadLineRef.current.setLatLngs(latLngs);
+        if (!map.hasLayer(roadLineRef.current)) {
+          roadLineRef.current.addTo(map);
+        }
+      } else {
+        const roadLine = L.polyline(latLngs, {
+          color: "#014c5e",
+          weight: 4,
+          opacity: 0.85,
+          lineCap: "round",
+          lineJoin: "round",
+          interactive: false,
+        });
+        roadLine.addTo(map);
+        roadLineRef.current = roadLine;
+      }
+    } else {
+      hasRoadRouteRef.current = false;
+      if (roadLineRef.current) {
+        roadLineRef.current.remove();
+        roadLineRef.current = null;
+      }
+      const dashedLine = dashedLineRef.current;
+      const marker = markerRef.current;
+      if (dashedLine && marker) {
+        dashedLine.setLatLngs([marker.getLatLng(), L.latLng(home.lat, home.lng)]);
+        if (!map.hasLayer(dashedLine)) {
+          dashedLine.addTo(map);
+        }
+      }
+    }
+  }, [routePoints, home.lat, home.lng, map]);
+
   // Animate to each new position and keep both points in view.
   useEffect(() => {
     const marker = markerRef.current;
-    const line = lineRef.current;
-    if (!marker || !line) return;
+    const dashedLine = dashedLineRef.current;
+    if (!marker || !dashedLine) return;
     const from = marker.getLatLng();
     const to = L.latLng(nurse.lat, nurse.lng);
     const homeLL = L.latLng(home.lat, home.lng);
@@ -144,7 +208,7 @@ function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; n
       }
     }
 
-    // Once the nurse is at the door, the markers overlap: hide the route line and the home label.
+    // Once the nurse is at the door, the markers overlap: hide the home label.
     const near = to.distanceTo(homeLL) < 150;
     map.getContainer().classList.toggle("nivar-map--near", near);
 
@@ -152,7 +216,7 @@ function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; n
     // Jumps over ~5 km are teleports (e.g. first fix); don't animate across the city.
     if (dist < 1 || dist > 5000) {
       marker.setLatLng(to);
-      line.setLatLngs([to, homeLL]);
+      if (!hasRoadRouteRef.current) dashedLine.setLatLngs([to, homeLL]);
       return;
     }
     const start = performance.now();
@@ -162,7 +226,7 @@ function NurseLayer({ home, nurse, nurseName }: { home: LatLng; nurse: LatLng; n
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       const p = L.latLng(from.lat + (to.lat - from.lat) * e, from.lng + (to.lng - from.lng) * e);
       marker.setLatLng(p);
-      line.setLatLngs([p, homeLL]);
+      if (!hasRoadRouteRef.current) dashedLine.setLatLngs([p, homeLL]);
       if (t < 1) animRef.current = requestAnimationFrame(step);
     };
     animRef.current = requestAnimationFrame(step);
@@ -192,7 +256,7 @@ function HomeOnlyView({ home, active }: { home: LatLng; active: boolean }) {
   return null;
 }
 
-export default function LiveMapInner({ home, nurse, nurseName, height, dense, className }: LiveMapInnerProps) {
+export default function LiveMapInner({ home, nurse, nurseName, routePoints, height, dense, className }: LiveMapInnerProps) {
   const icon = useMemo(() => homeIcon(home.label), [home.label]);
   const hasNurse = !!nurse && Number.isFinite(nurse.lat) && Number.isFinite(nurse.lng);
 
@@ -211,7 +275,7 @@ export default function LiveMapInner({ home, nurse, nurseName, height, dense, cl
         <ZoomControl position="bottomright" />
         <Marker position={[home.lat, home.lng]} icon={icon} keyboard={false} />
         {hasNurse && nurse ? (
-          <NurseLayer home={home} nurse={nurse} nurseName={nurseName} />
+          <NurseLayer home={home} nurse={nurse} nurseName={nurseName} routePoints={routePoints} />
         ) : null}
         <HomeOnlyView home={home} active={!hasNurse} />
       </MapContainer>
