@@ -9,7 +9,7 @@ import { FaqAccordion, type FaqItem } from "./faq";
 import { buttonClass, CALLBACK_HREF, Container, inr, revealProps, Section, SectionTitle } from "./primitives";
 import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 
-const QUESTION_MESSAGE = "Hi Nivar, I have a question about a home visit.";
+const QUESTION_MESSAGE = "Hi Nivar, I have a question about your home health visits.";
 const units = (s: string) => s.replace(/(\d) /g, "$1\u00a0");
 
 const TEL_LINK =
@@ -46,35 +46,36 @@ function More({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-function StillUnsure({ className, phone = false }: { className?: string; phone?: boolean }) {
-  const wa = phone ? whatsappHref(QUESTION_MESSAGE) : null;
-  if (phone && !wa) return null;
+function StillUnsure({ className }: { className?: string }) {
+  const wa = whatsappHref(QUESTION_MESSAGE);
   return (
     <div
       className={cn(
-        "flex-wrap items-center gap-4 rounded-2xl bg-card p-4 shadow-[0_0_0_1px_rgb(1_58_72/0.06)]",
-        phone && "sm:gap-5 sm:px-6 sm:py-5",
+        "flex-col rounded-2xl bg-card p-4 shadow-[0_0_0_1px_rgb(1_58_72/0.06)] sm:p-5",
         className,
       )}
     >
-      <span className="relative size-16 shrink-0 overflow-hidden rounded-full bg-aqua-2">
-        <Image src="/img/care-coordinator-1x1.jpg" alt="" fill sizes="64px" className="object-cover" />
-      </span>
-      <div className={cn("min-w-[10rem] flex-1", phone && "sm:flex sm:items-center sm:gap-6")}>
-        <p className={cn("text-small text-balance text-ink-2 sm:text-body", phone && "sm:flex-1")}>
-          <span className="font-semibold text-ink">Still unsure?</span>{" "}
-          {wa ? "Ask us on WhatsApp." : "Talk to a care coordinator."}
+      <div className="flex items-center gap-3.5 sm:gap-4">
+        <span className="relative size-14 shrink-0 overflow-hidden rounded-full bg-aqua-2 sm:size-16">
+          <Image src="/img/care-coordinator-1x1.jpg" alt="" fill sizes="64px" className="object-cover" />
+        </span>
+        <p className="min-w-0 flex-1 text-small text-balance text-ink-2 sm:text-body">
+          <span className="font-semibold text-ink">Still unsure?</span> Talk to a care coordinator.
         </p>
-        {wa ? (
-          <WhatsAppLink href={wa} className={buttonClass("whatsapp", "mt-3 max-w-full sm:mt-0")}>
+      </div>
+      <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+        {wa && (
+          <WhatsAppLink
+            href={wa}
+            className={buttonClass("whatsapp", "min-h-11 w-full px-4 sm:w-auto sm:px-5")}
+          >
             <WhatsAppIcon className="size-4.5!" />
-            Ask on WhatsApp
+            Message on WhatsApp
           </WhatsAppLink>
-        ) : (
-          <a href={CALLBACK_HREF} className={buttonClass("secondary", "mt-3 max-w-full")}>
-            Request a callback
-          </a>
         )}
+        <a href={CALLBACK_HREF} className={buttonClass("secondary", "min-h-11 w-full px-4 sm:w-auto sm:px-5")}>
+          Request a callback
+        </a>
       </div>
     </div>
   );
@@ -330,7 +331,7 @@ export function FaqSection({ fromPrice, completePrice }: { fromPrice: number | n
                 <FaqAccordion items={moreItems} />
               </Disclosure>
             </div>
-            <StillUnsure phone className="mt-5 flex lg:hidden" />
+            <StillUnsure className="mt-5 flex lg:hidden" />
           </div>
         </div>
       </Container>
