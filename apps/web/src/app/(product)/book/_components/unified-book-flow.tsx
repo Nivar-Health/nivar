@@ -23,6 +23,7 @@ import {
   Phone,
   PhoneCall,
   Plus,
+  QrCode,
   ShieldCheck,
   Sparkles,
   Stethoscope,
@@ -40,7 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
-import { demoMode } from "@/lib/features";
+import { demoMode, onlinePaymentEnabled } from "@/lib/features";
 import {
   EARLIEST_VISIT,
   EXPRESS_SLOT,
@@ -343,6 +344,8 @@ export function UnifiedBookFlow() {
   const [showOptionalRx, setShowOptionalRx] = useState(false);
 
   const [addressChoice, setAddressChoice] = useState<"auto" | "new" | string>("auto");
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>("pay_at_visit");
+  const effectivePaymentMode: PaymentMode = onlinePaymentEnabled ? paymentMode : "pay_at_visit";
 
   // Optional returning-patient history (only fetched when signed in as customer) + "Book again" draft restore
   const [pastBookings, setPastBookings] = useState<Booking[]>([]);
@@ -368,6 +371,7 @@ export function UnifiedBookFlow() {
               selfGender?: Gender | null;
               family?: FamilyDraft;
               addressId?: string | null;
+              paymentMode?: PaymentMode;
               at?: number;
             } | null;
             if (!d || d.source !== "again" || (typeof d.at === "number" && Date.now() - d.at > 2 * 60 * 60_000)) return;
@@ -377,6 +381,11 @@ export function UnifiedBookFlow() {
             if (d.selfGender) setSelfGenderChosen(d.selfGender);
             if (d.family) setFamily(d.family);
             if (d.addressId) setAddressChoice(d.addressId);
+            if (d.paymentMode) {
+              setPaymentMode(onlinePaymentEnabled ? d.paymentMode : "pay_at_visit");
+            } else if (!onlinePaymentEnabled) {
+              setPaymentMode("pay_at_visit");
+            }
           } catch {
             // Ignore storage errors
           }
@@ -417,8 +426,7 @@ export function UnifiedBookFlow() {
     }
   };
 
-  // Step 3 state: payment mode, errors, checkout sheet
-  const [paymentMode, setPaymentMode] = useState<PaymentMode>("pay_at_visit");
+  // Step 3 state: submission, errors, checkout sheet
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [payAtVisitLimitHit, setPayAtVisitLimitHit] = useState(false);
@@ -608,7 +616,7 @@ export function UnifiedBookFlow() {
       goStep(0);
       return;
     }
-    const modeToUse = overrideMode ?? paymentMode;
+    const modeToUse: PaymentMode = onlinePaymentEnabled ? (overrideMode ?? paymentMode) : "pay_at_visit";
     setPlacing(true);
     setPlaceError(null);
     setPayAtVisitLimitHit(false);
@@ -655,7 +663,7 @@ export function UnifiedBookFlow() {
 
       if (modeToUse === "pay_at_visit") {
         toast.success("Visit confirmed!", {
-          description: `${booking.code} booked with Pay at Visit. Assigning your nurse now.`,
+          description: `${booking.code} confirmed — pay by UPI QR or cash when your nurse arrives.`,
         });
         router.replace(`/app/bookings/${booking.id}`);
         return;
@@ -667,6 +675,15 @@ export function UnifiedBookFlow() {
       if (err instanceof ApiError) {
         if (err.code === "pay_at_visit_limit" || err.status === 429) {
           setPayAtVisitLimitHit(true);
+          setPlaceError(
+            onlinePaymentEnabled
+              ? err.message
+              : "You already have 2 active Pay-at-Visit bookings. Complete or cancel an existing visit in My Visits, or message our Bengaluru care desk if you're booking for another family member.",
+          );
+          return;
+        }
+        if (err.code === "online_payment_disabled") {
+          setPaymentMode("pay_at_visit");
           setPlaceError(err.message);
           return;
         }
@@ -708,8 +725,10 @@ export function UnifiedBookFlow() {
       ? "Continue to patient details"
       : step === 1
         ? "Review booking"
-        : paymentMode === "pay_at_visit"
-          ? `Confirm visit · Pay ${formatINR(total)} at door`
+        : effectivePaymentMode === "pay_at_visit"
+          ? total > 0
+            ? `Confirm visit · Pay ${formatINR(total)} at home`
+            : "Confirm visit"
           : `Proceed to pay ${formatINR(total)}`;
 
   const switchToNriTab = () => {
@@ -1695,7 +1714,9 @@ export function UnifiedBookFlow() {
                           </div>
                           <div className="my-2 border-t border-dashed border-border" />
                           <div className="flex items-baseline justify-between">
-                            <dt className="font-semibold text-foreground">Total payable</dt>
+                            <dt className="font-semibold text-foreground">
+                              {effectivePaymentMode === "pay_at_visit" ? "Total payable at home" : "Total payable"}
+                            </dt>
                             <dd className="tabular text-xl font-semibold text-foreground">{formatINR(total)}</dd>
                           </div>
                         </dl>
@@ -1748,78 +1769,162 @@ export function UnifiedBookFlow() {
                       </div>
                     )}
 
-                    {/* Payment Choice Radio (D4 + Tweak #2) */}
-                    <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
-                      <div>
-                        <h2 className="text-base font-semibold text-foreground">Choose how you&apos;d like to pay</h2>
-                        <p className="mt-0.5 text-sm text-muted-foreground">
-                          No advance payment required — or pay online now for contactless confirmation.
-                        </p>
-                      </div>
+                    {/* Payment Section (Pay-at-Home only by default; 2-option picker when onlinePaymentEnabled) */}
+                    <section
+                      aria-labelledby="payment-section-heading"
+                      className={cn(
+                        "space-y-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5",
+                        onlinePaymentEnabled ? "border-border" : "border-primary/25",
+                      )}
+                    >
+                      {onlinePaymentEnabled ? (
+                        <>
+                          <div>
+                            <h2 id="payment-section-heading" className="text-base font-semibold text-foreground">
+                              Choose how you&apos;d like to pay
+                            </h2>
+                            <p className="mt-0.5 text-sm text-muted-foreground">
+                              No advance payment required — or pay online now for contactless confirmation.
+                            </p>
+                          </div>
 
-                      <div role="radiogroup" aria-label="Payment choice" onKeyDown={chooseWithArrowKeys} className="space-y-2.5">
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={paymentMode === "pay_at_visit"}
-                          onClick={() => {
-                            setPaymentMode("pay_at_visit");
-                            setPayAtVisitLimitHit(false);
-                            setPlaceError(null);
-                          }}
-                          className={cn(CHOICE_CARD, "flex w-full items-start gap-3.5 p-4", chosen(paymentMode === "pay_at_visit"))}
-                        >
-                          <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tile(paymentMode === "pay_at_visit"))}>
-                            <Banknote className="size-5" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex flex-wrap items-center gap-2">
-                              <span className="text-small font-semibold text-foreground">Pay at Visit</span>
-                              <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
-                                Most chosen
+                          <div role="radiogroup" aria-label="Payment choice" onKeyDown={chooseWithArrowKeys} className="space-y-2.5">
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={effectivePaymentMode === "pay_at_visit"}
+                              onClick={() => {
+                                setPaymentMode("pay_at_visit");
+                                setPayAtVisitLimitHit(false);
+                                setPlaceError(null);
+                              }}
+                              className={cn(CHOICE_CARD, "flex w-full items-start gap-3.5 p-4", chosen(effectivePaymentMode === "pay_at_visit"))}
+                            >
+                              <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tile(effectivePaymentMode === "pay_at_visit"))}>
+                                <Banknote className="size-5" aria-hidden />
                               </span>
-                            </span>
-                            <span className="mt-0.5 block text-sm text-foreground-2">
-                              UPI QR or Cash when your nurse arrives. Visit confirms immediately.
-                            </span>
-                          </span>
-                          <RadioDot checked={paymentMode === "pay_at_visit"} />
-                        </button>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex flex-wrap items-center gap-2">
+                                  <span className="text-small font-semibold text-foreground">Pay at Visit</span>
+                                  <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
+                                    Most chosen
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 block text-sm text-foreground-2">
+                                  UPI QR or Cash when your nurse arrives. Visit confirms immediately.
+                                </span>
+                              </span>
+                              <RadioDot checked={effectivePaymentMode === "pay_at_visit"} />
+                            </button>
 
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={paymentMode === "prepaid"}
-                          onClick={() => {
-                            setPaymentMode("prepaid");
-                            setPayAtVisitLimitHit(false);
-                            setPlaceError(null);
-                          }}
-                          className={cn(CHOICE_CARD, "flex w-full items-start gap-3.5 p-4", chosen(paymentMode === "prepaid"))}
-                        >
-                          <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tile(paymentMode === "prepaid"))}>
-                            <CreditCard className="size-5" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex flex-wrap items-center gap-2">
-                              <span className="text-small font-semibold text-foreground">Pay Now (Online)</span>
-                              {demoMode && <DemoTag className="h-5 text-caption text-foreground-2" />}
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={effectivePaymentMode === "prepaid"}
+                              onClick={() => {
+                                setPaymentMode("prepaid");
+                                setPayAtVisitLimitHit(false);
+                                setPlaceError(null);
+                              }}
+                              className={cn(CHOICE_CARD, "flex w-full items-start gap-3.5 p-4", chosen(effectivePaymentMode === "prepaid"))}
+                            >
+                              <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tile(effectivePaymentMode === "prepaid"))}>
+                                <CreditCard className="size-5" aria-hidden />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex flex-wrap items-center gap-2">
+                                  <span className="text-small font-semibold text-foreground">Pay Now (Online)</span>
+                                  {demoMode && <DemoTag className="h-5 text-caption text-foreground-2" />}
+                                </span>
+                                <span className="mt-0.5 block text-sm text-foreground-2">
+                                  UPI, Card, or Netbanking · 15-minute slot hold during checkout.
+                                </span>
+                              </span>
+                              <RadioDot checked={effectivePaymentMode === "prepaid"} />
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-start gap-3.5">
+                            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+                              <QrCode className="size-5" aria-hidden />
                             </span>
-                            <span className="mt-0.5 block text-sm text-foreground-2">
-                              UPI, Card, or Netbanking · 15-minute slot hold during checkout.
-                            </span>
-                          </span>
-                          <RadioDot checked={paymentMode === "prepaid"} />
-                        </button>
-                      </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h2 id="payment-section-heading" className="text-base font-semibold text-foreground">
+                                  Pay at Home — UPI QR or Cash
+                                </h2>
+                                <span className="inline-flex items-center rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
+                                  ₹0 advance today · ₹0 travel fee
+                                </span>
+                              </div>
+                              <p className="mt-1 text-sm text-foreground-2">
+                                Pay{" "}
+                                <strong className="tabular font-semibold text-foreground">{formatINR(total)}</strong>{" "}
+                                directly when your nurse reaches your home.
+                              </p>
+                            </div>
+                          </div>
+
+                          <ul className="space-y-2.5 rounded-xl border border-border/80 bg-muted/35 p-3.5 text-sm text-foreground-2">
+                            <li className="flex items-start gap-2.5">
+                              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-success-bg text-success">
+                                <Check className="size-3" strokeWidth={3} aria-hidden />
+                              </span>
+                              <span>
+                                <strong className="font-semibold text-foreground">₹0 advance today</strong> ·{" "}
+                                <strong className="font-semibold text-foreground">₹0 travel fee</strong> — no upfront
+                                payment or card details required.
+                              </span>
+                            </li>
+                            <li className="flex items-start gap-2.5">
+                              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent text-primary">
+                                <Banknote className="size-3" aria-hidden />
+                              </span>
+                              <span>
+                                <strong className="font-semibold text-foreground">
+                                  Your nurse carries a verified UPI QR code &amp; accepts cash
+                                </strong>{" "}
+                                when they arrive.
+                              </span>
+                            </li>
+                            <li className="flex items-start gap-2.5">
+                              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent text-primary">
+                                <ShieldCheck className="size-3" aria-hidden />
+                              </span>
+                              <span>
+                                <strong className="font-semibold text-foreground">Instant slot confirmation</strong> ·{" "}
+                                <strong className="font-semibold text-foreground">
+                                  Free cancellation until your nurse starts the trip
+                                </strong>
+                                .
+                              </span>
+                            </li>
+                          </ul>
+                        </>
+                      )}
 
                       {placeError && (
-                        <div role="alert" className="rounded-xl border border-destructive/30 bg-danger-bg px-3.5 py-3 text-small">
-                          <p className="font-semibold text-destructive">
+                        <div
+                          role="alert"
+                          className={cn(
+                            "rounded-xl border px-4 py-3.5 text-small",
+                            payAtVisitLimitHit && !onlinePaymentEnabled
+                              ? "border-warning/40 bg-warning-bg/70"
+                              : "border-destructive/30 bg-danger-bg",
+                          )}
+                        >
+                          <p
+                            className={cn(
+                              "font-semibold",
+                              payAtVisitLimitHit && !onlinePaymentEnabled ? "text-foreground" : "text-destructive",
+                            )}
+                          >
                             {payAtVisitLimitHit ? "Pay-at-Visit limit reached" : "Couldn't confirm booking"}
                           </p>
-                          <p className="mt-0.5 text-foreground-2">{placeError}</p>
-                          {payAtVisitLimitHit && (
+                          <p className="mt-1 leading-relaxed text-foreground-2">{placeError}</p>
+                          {payAtVisitLimitHit && onlinePaymentEnabled && (
                             <Button
                               type="button"
                               size="sm"
@@ -1829,10 +1934,34 @@ export function UnifiedBookFlow() {
                                 setPlaceError(null);
                                 void confirmBooking("prepaid");
                               }}
-                              className="mt-2.5 h-10 rounded-full px-4 text-sm font-semibold"
+                              className="mt-3 h-10 rounded-full px-4 text-sm font-semibold"
                             >
                               Switch to Pay Now ({formatINR(total)})
                             </Button>
+                          )}
+                          {payAtVisitLimitHit && !onlinePaymentEnabled && (
+                            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                              <Link
+                                href="/app"
+                                className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-ring"
+                              >
+                                Open My Visits
+                                <ArrowRight className="size-3.5" aria-hidden />
+                              </Link>
+                              {SITE.whatsapp && (
+                                <a
+                                  href={`https://wa.me/${SITE.whatsapp.number}?text=${encodeURIComponent(
+                                    `Hi Nivar Bengaluru care desk, I already have 2 active visits and would like to book ${selectionTitle || "a home visit"} for another family member.`,
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm font-semibold text-primary transition-colors hover:bg-muted focus-ring"
+                                >
+                                  <MessageCircle className="size-4 shrink-0" aria-hidden />
+                                  Message care desk
+                                </a>
+                              )}
+                            </div>
                           )}
                         </div>
                       )}
@@ -1915,7 +2044,9 @@ export function UnifiedBookFlow() {
                   <div className="flex items-baseline justify-between border-t border-dashed border-border px-4 py-3">
                     <div>
                       <span className="block text-small font-semibold text-foreground">Total</span>
-                      <span className="block text-caption text-success">₹0 travel fee included</span>
+                      <span className="block text-caption text-success">
+                        {effectivePaymentMode === "pay_at_visit" ? "₹0 travel fee · Pay at home" : "₹0 travel fee included"}
+                      </span>
                     </div>
                     <span className="tabular text-xl font-semibold text-foreground">{formatINR(total)}</span>
                   </div>
@@ -2019,32 +2150,34 @@ export function UnifiedBookFlow() {
               </div>
             </div>
 
-            {/* Prepaid Checkout Dialog */}
-            <CheckoutDialog
-              booking={createdPrepaid}
-              open={checkoutOpen}
-              onOpenChange={(open) => {
-                setCheckoutOpen(open);
-                if (!open && createdPrepaid) {
-                  toast("Slot held for 15 minutes", {
-                    description: `Complete payment for ${createdPrepaid.code} from My bookings.`,
-                    action: { label: "View booking", onClick: () => router.push(`/app/bookings/${createdPrepaid.id}`) },
-                  });
-                }
-              }}
-              onPaid={onPrepaidPaid}
-              onExpired={() => {
-                setCreatedPrepaid(null);
-                setSlot(null);
-                setSlotNonce((n) => n + 1);
-                goStep(0);
-              }}
-              onSwitchToPayAtVisit={() => {
-                setPaymentMode("pay_at_visit");
-                setCreatedPrepaid(null);
-              }}
-              phone={user?.phone}
-            />
+            {/* Prepaid Checkout Dialog (only mounted when online prepayment is enabled) */}
+            {onlinePaymentEnabled && (
+              <CheckoutDialog
+                booking={createdPrepaid}
+                open={checkoutOpen}
+                onOpenChange={(open) => {
+                  setCheckoutOpen(open);
+                  if (!open && createdPrepaid) {
+                    toast("Slot held for 15 minutes", {
+                      description: `Complete payment for ${createdPrepaid.code} from My bookings.`,
+                      action: { label: "View booking", onClick: () => router.push(`/app/bookings/${createdPrepaid.id}`) },
+                    });
+                  }
+                }}
+                onPaid={onPrepaidPaid}
+                onExpired={() => {
+                  setCreatedPrepaid(null);
+                  setSlot(null);
+                  setSlotNonce((n) => n + 1);
+                  goStep(0);
+                }}
+                onSwitchToPayAtVisit={() => {
+                  setPaymentMode("pay_at_visit");
+                  setCreatedPrepaid(null);
+                }}
+                phone={user?.phone}
+              />
+            )}
           </>
         )}
       </main>

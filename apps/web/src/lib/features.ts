@@ -11,3 +11,11 @@ export const bookingEnabled = process.env.NEXT_PUBLIC_BOOKING_ENABLED !== "false
  * NEXT_PUBLIC_DEMO_MODE=false at launch to hide them from patients and staff. Inlined at build time.
  */
 export const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE !== "false";
+
+/**
+ * Online prepayment (Razorpay UPI / Card / Netbanking) at checkout. Defaults to false — Pay at
+ * Visit only (UPI QR or cash collected when the nurse arrives) until live Razorpay credentials are
+ * configured. Set NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT=true to re-enable the online checkout option.
+ * Inlined at build time, so a change needs a rebuild.
+ */
+export const onlinePaymentEnabled = process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT === "true";

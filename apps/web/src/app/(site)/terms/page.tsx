@@ -233,10 +233,11 @@ export default function TermsPage() {
                     <li className="flex items-start gap-2">
                       <FileCheck2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                       <span>
-                        <strong className="text-ink">Pay-at-Visit &amp; Prepaid Rules:</strong> Choose{" "}
-                        <em>Pay at Visit</em> (UPI QR or cash collected by your nurse; capped at 2 concurrent active
-                        unpaid bookings per account) or <em>Pay Now (Online)</em> (15-minute slot hold while completing
-                        checkout).
+                        <strong className="text-ink">Pay at Visit (Standard Payment Method):</strong>{" "}
+                        <em>Pay at Visit (UPI QR or Cash when the nurse arrives)</em> is our standard payment method,
+                        with ₹0 advance required and instant slot confirmation (capped at 2 concurrent active unpaid
+                        bookings per account). Online prepayment applies only where explicitly offered at checkout
+                        (subject to a 15-minute slot hold while completing checkout).
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
@@ -251,9 +252,11 @@ export default function TermsPage() {
                     <li className="flex items-start gap-2">
                       <FileCheck2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                       <span>
-                        <strong className="text-ink">Refunds:</strong> If you cancel a prepaid booking before dispatch,
-                        or if Nivar Health is unable to fulfill a confirmed visit, a 100% refund is initiated to your
-                        original payment method and typically reflects within 3–5 business days.
+                        <strong className="text-ink">Refunds:</strong> For Pay-at-Visit bookings cancelled before
+                        dispatch, no amount is charged. Where online prepayment is offered and paid at checkout — or if
+                        Nivar Health is unable to fulfill a confirmed visit after payment has been collected — a 100%
+                        refund is initiated to your original payment method and typically reflects within 3–5 business
+                        days.
                       </span>
                     </li>
                   </ul>

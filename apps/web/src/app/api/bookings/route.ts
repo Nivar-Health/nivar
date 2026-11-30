@@ -48,7 +48,7 @@ const createSchema = z
     serviceCodes: z.array(z.string().trim().min(1).max(40)).optional().default([]),
     scheduledDate: dateSchema,
     slot: slotSchema,
-    paymentMode: z.enum(PAYMENT_MODES).optional().default("prepaid"),
+    paymentMode: z.enum(PAYMENT_MODES).optional(),
     prescriptionFileId: uuidSchema.optional().nullable(),
     notes: z.string().trim().max(2000).optional().default(""),
   })
@@ -60,6 +60,14 @@ const createSchema = z
 export const POST = withAuth(
   async (req, { user }) => {
     const body = await parseBody(req, createSchema);
+    const onlinePaymentOn = process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT === "true";
+    if (!onlinePaymentOn && body.paymentMode === "prepaid") {
+      throw badRequest(
+        "Online payment is not enabled yet. Please choose Pay at Visit (UPI QR or Cash at home).",
+        "online_payment_disabled",
+      );
+    }
+    const paymentMode = body.paymentMode ?? (onlinePaymentOn ? "prepaid" : "pay_at_visit");
     const sb = supabaseAdmin();
     const today = todayIST();
     if (body.scheduledDate < today) throw badRequest("Pick today or a future date", "past_date");
@@ -145,7 +153,7 @@ export const POST = withAuth(
     const amount = (pkg?.price || 0) + extras.reduce((sum, c) => sum + (servicesMap.get(c)?.price ?? 0), 0);
 
     // 4. Tweak #2: Pay-at-Visit concurrent unpaid cap (max 2 active unpaid pay_at_visit bookings per customer)
-    if (body.paymentMode === "pay_at_visit") {
+    if (paymentMode === "pay_at_visit") {
       const { data: unpaidPav, error: pavErr } = await sb
         .from("bookings")
         .select("id, payment")
@@ -158,7 +166,9 @@ export const POST = withAuth(
       ).length;
       if (activeUnpaid >= MAX_CONCURRENT_PAY_AT_VISIT) {
         throw tooManyRequests(
-          `You can have at most ${MAX_CONCURRENT_PAY_AT_VISIT} active unpaid Pay-at-Visit bookings at once. Please complete payment on an existing booking or choose prepaid checkout.`,
+          onlinePaymentOn
+            ? `You can have at most ${MAX_CONCURRENT_PAY_AT_VISIT} active unpaid Pay-at-Visit bookings at once. Please complete payment on an existing booking or choose prepaid checkout.`
+            : `You already have ${MAX_CONCURRENT_PAY_AT_VISIT} active Pay-at-Visit bookings. Complete or cancel an existing visit in My Visits, or message our Bengaluru care desk if you're booking for another family member.`,
           "pay_at_visit_limit",
         );
       }
@@ -179,7 +189,7 @@ export const POST = withAuth(
         : areaCentroid(addr.area);
 
     const now = new Date();
-    const isPayAtVisit = body.paymentMode === "pay_at_visit";
+    const isPayAtVisit = paymentMode === "pay_at_visit";
     const initialStatus: BookingStatus = isPayAtVisit ? "confirmed" : "pending_payment";
     const paymentExpiresAt = isPayAtVisit ? null : new Date(now.getTime() + PREPAID_HOLD_MINUTES * 60_000).toISOString();
     const slaAssignDueAt = isPayAtVisit ? new Date(now.getTime() + 15 * 60_000).toISOString() : null;
@@ -205,7 +215,7 @@ export const POST = withAuth(
         amount,
         notes: body.notes,
         status: initialStatus,
-        payment_mode: body.paymentMode,
+        payment_mode: paymentMode,
         payment_expires_at: paymentExpiresAt,
         prescription_file_id: body.prescriptionFileId ?? null,
         sla_assign_due_at: slaAssignDueAt,
