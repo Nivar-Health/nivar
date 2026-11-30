@@ -79,7 +79,7 @@ export function LiveMap({
   const hasValidHome = Number.isFinite(home.lat) && Number.isFinite(home.lng);
   const hasValidNurse = Boolean(nurse && Number.isFinite(nurse.lat) && Number.isFinite(nurse.lng));
   const km = hasValidHome && hasValidNurse && nurse ? haversineKm(nurse, home) : null;
-  const shouldFetchEta = Boolean(showEta && hasValidHome && hasValidNurse && km !== null && km >= 0.08);
+  const shouldFetchRoute = Boolean(hasValidHome && hasValidNurse && km !== null && km >= 0.08);
   const first = nurseName?.trim().split(/\s+/)[0];
 
   const [routeState, setRouteState] = useState<{
@@ -103,10 +103,12 @@ export function LiveMap({
     };
   }, [home.lat, home.lng, nurse]);
 
-  // Abort any in-flight ETA request strictly on unmount
+  // Abort any in-flight ETA request and reset throttle state on unmount (StrictMode-safe)
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      abortRef.current = null;
+      lastFetchRef.current = null;
     };
   }, []);
 
@@ -114,7 +116,7 @@ export function LiveMap({
   const nurseLng = nurse?.lng;
 
   useEffect(() => {
-    if (!shouldFetchEta || nurseLat === undefined || nurseLng === undefined) {
+    if (!shouldFetchRoute || nurseLat === undefined || nurseLng === undefined) {
       abortRef.current?.abort();
       abortRef.current = null;
       lastFetchRef.current = null;
@@ -164,11 +166,11 @@ export function LiveMap({
     };
 
     runFetch({ lat: nurseLat, lng: nurseLng }, { lat: home.lat, lng: home.lng });
-  }, [shouldFetchEta, nurseLat, nurseLng, home.lat, home.lng]);
+  }, [shouldFetchRoute, nurseLat, nurseLng, home.lat, home.lng]);
 
   // Also refresh live traffic ETA every 60s if nurse pauses at a traffic signal
   useEffect(() => {
-    if (!shouldFetchEta) return;
+    if (!shouldFetchRoute) return;
     const interval = setInterval(() => {
       const cur = coordsRef.current;
       if (!cur.nurse) return;
@@ -207,10 +209,10 @@ export function LiveMap({
     }, ETA_MIN_INTERVAL_MS);
 
     return () => clearInterval(interval);
-  }, [shouldFetchEta]);
+  }, [shouldFetchRoute]);
 
   const route =
-    shouldFetchEta && routeState && routeState.homeLat === home.lat && routeState.homeLng === home.lng
+    shouldFetchRoute && routeState && routeState.homeLat === home.lat && routeState.homeLng === home.lng
       ? routeState.data
       : null;
 
@@ -267,7 +269,7 @@ export function LiveMap({
         </div>
       )}
       {homeDigipin && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-[500] inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card/90 px-2.5 py-1 shadow-soft backdrop-blur">
+        <div className="pointer-events-none absolute bottom-7 left-3 z-[500] inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card/90 px-2.5 py-1 shadow-soft backdrop-blur sm:bottom-3">
           <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">DIGIPIN</span>
           <span className={cn("font-mono font-semibold tracking-wide text-foreground", dense ? "text-[11px]" : "text-xs")}>
             {homeDigipin}

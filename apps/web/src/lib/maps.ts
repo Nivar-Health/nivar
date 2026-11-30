@@ -396,20 +396,19 @@ export function resolveFallbackGeocode(opts: {
   if (pid) {
     if (pid.startsWith("digipin:")) {
       const pt = decodeDigipin(pid.slice("digipin:".length));
-      if (pt) {
-        const code = encodeDigipin(pt.lat, pt.lng);
-        const near = nearestCurated(pt.lat, pt.lng);
-        return toResult(
-          pt.lat,
-          pt.lng,
-          near ? `${near.primaryText}, ${near.secondaryText}` : `DIGIPIN ${code ?? ""}`.trim(),
-          {
-            displayName: code ? `DIGIPIN ${code}` : undefined,
-            area: near?.area,
-            pincode: near?.pincode,
-          },
-        );
-      }
+      if (!pt) return null;
+      const code = encodeDigipin(pt.lat, pt.lng);
+      const near = nearestCurated(pt.lat, pt.lng);
+      return toResult(
+        pt.lat,
+        pt.lng,
+        near ? `${near.primaryText}, ${near.secondaryText}` : `DIGIPIN ${code ?? ""}`.trim(),
+        {
+          displayName: code ? `DIGIPIN ${code}` : undefined,
+          area: near?.area,
+          pincode: near?.pincode,
+        },
+      );
     }
 
     if (pid.startsWith("fallback:")) {
@@ -439,6 +438,7 @@ export function resolveFallbackGeocode(opts: {
           );
         }
       }
+      return null;
     }
   }
 

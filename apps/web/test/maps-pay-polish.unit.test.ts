@@ -100,6 +100,58 @@ test("lib/maps: resolveFallbackGeocode handles fallback placeId, address, and re
   assert.equal(byCoords.provider, "osm_fallback");
 });
 
+test("lib/maps: resolveFallbackGeocode short-circuits digipin: and fallback: placeIds cleanly", () => {
+  const code = encodeDigipin(12.9121, 77.6446)!;
+  const decoded = decodeDigipin(code)!;
+  const cleanCode = code.replace(/-/g, "");
+
+  // Valid digipin: placeId preserves exact decoded DIGIPIN coords even if synthetic label address is present
+  const byDigipinId = resolveFallbackGeocode({
+    placeId: `digipin:${cleanCode}`,
+    address: `DIGIPIN ${code}, ${decoded.lat.toFixed(5)}, ${decoded.lng.toFixed(5)} · India Post Grid`,
+  });
+  assert.ok(byDigipinId);
+  assert.equal(byDigipinId.lat, decoded.lat);
+  assert.equal(byDigipinId.lng, decoded.lng);
+  assert.equal(byDigipinId.digipin, code);
+  assert.equal(byDigipinId.area, "HSR Layout");
+  assert.equal(byDigipinId.pincode, "560102");
+  assert.equal(byDigipinId.provider, "osm_fallback");
+
+  // Raw DIGIPIN passed directly as address decodes exact cell center
+  const byDigipinAddr = resolveFallbackGeocode({ address: code });
+  assert.ok(byDigipinAddr);
+  assert.equal(byDigipinAddr.lat, decoded.lat);
+  assert.equal(byDigipinAddr.lng, decoded.lng);
+  assert.equal(byDigipinAddr.digipin, code);
+
+  // Invalid digipin: placeId short-circuits to null rather than leaking into freeform address matching
+  assert.equal(
+    resolveFallbackGeocode({
+      placeId: "digipin:INVALID000",
+      address: "HSR Layout Sector 2, Bengaluru 560102",
+    }),
+    null,
+  );
+
+  // Curated fallback: and zone fallback: placeIds short-circuit deterministically; unknown fallback: returns null
+  const byZoneFallback = resolveFallbackGeocode({
+    placeId: "fallback:zone-hsr-layout-core",
+    address: "Koramangala 560034",
+  });
+  assert.ok(byZoneFallback);
+  assert.equal(byZoneFallback.pincode, "560102");
+  assert.equal(byZoneFallback.provider, "osm_fallback");
+
+  assert.equal(
+    resolveFallbackGeocode({
+      placeId: "fallback:does-not-exist",
+      address: "HSR Layout 560102",
+    }),
+    null,
+  );
+});
+
 test("lib/maps: fallbackRouteEta computes road-adjusted two-wheeler vs car ETAs", () => {
   const from = { lat: 12.9352, lng: 77.6245 }; // Koramangala
   const to = { lat: 12.9121, lng: 77.6446 }; // HSR Layout

@@ -498,12 +498,14 @@ export function UnifiedBookFlow() {
 
   const resolvedAddress: AddressDraft = (() => {
     if (chosenSavedAddress) return chosenSavedAddress;
-    // Finding #7 fix: never attach synthetic HSR_CENTER fallback coordinates; only include lat/lng
-    // when explicitly GPS-pinned so server-side border-pincode precision cannot be bypassed.
+    // Never attach synthetic HSR_CENTER fallback coordinates; only include lat/lng when explicitly
+    // pinned via GPS or apartment/place search (AddressFields already strips GPS coords for remote
+    // parent bookings while preserving searched apartment pins).
     const hasExplicitCoords =
-      !inlineAddress.bookingForParentAtOtherAddress &&
       typeof inlineAddress.lat === "number" &&
-      typeof inlineAddress.lng === "number";
+      Number.isFinite(inlineAddress.lat) &&
+      typeof inlineAddress.lng === "number" &&
+      Number.isFinite(inlineAddress.lng);
     return {
       label: inlineAddress.label.trim() || (patientMode === "family" ? "Parents" : "Home"),
       line1: inlineAddress.line1.trim(),

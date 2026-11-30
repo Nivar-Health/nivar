@@ -240,6 +240,7 @@ export function AddressFields({
   useEffect(() => {
     if (skipNextSearchRef.current) {
       skipNextSearchRef.current = false;
+      setSearching(false);
       return;
     }
 
@@ -298,6 +299,7 @@ export function AddressFields({
   }, [searchQuery]);
 
   const handleSearchChange = (next: string) => {
+    skipNextSearchRef.current = false;
     setSearchQuery(next);
     if (next.trim().length < 2) {
       setSuggestions([]);
@@ -369,8 +371,11 @@ export function AddressFields({
     const token = sessionTokenRef.current;
     // Reset session token immediately after picking a place (Google bills Autocomplete + Place Details as 1 session)
     sessionTokenRef.current = null;
-    skipNextSearchRef.current = true;
-    setSearchQuery(suggestion.primaryText);
+    if (suggestion.primaryText !== searchQuery) {
+      skipNextSearchRef.current = true;
+      setSearchQuery(suggestion.primaryText);
+    }
+    setSearching(false);
     setDropdownOpen(false);
     setActiveIndex(-1);
     setLocNote(null);
@@ -382,9 +387,11 @@ export function AddressFields({
 
     let geo: GeocodeResult | null = null;
     try {
+      const isSyntheticPlaceId =
+        suggestion.placeId.startsWith("digipin:") || suggestion.placeId.startsWith("fallback:");
       const params = new URLSearchParams({ placeId: suggestion.placeId });
-      if (token) params.set("sessionToken", token);
-      if (suggestion.primaryText) {
+      if (token && !isSyntheticPlaceId) params.set("sessionToken", token);
+      if (!isSyntheticPlaceId && suggestion.primaryText) {
         params.set(
           "address",
           suggestion.secondaryText
@@ -630,6 +637,7 @@ export function AddressFields({
               type="button"
               aria-label="Clear search"
               onClick={() => {
+                skipNextSearchRef.current = false;
                 sessionTokenRef.current = null;
                 setSearchQuery("");
                 setSuggestions([]);

@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  decodeDigipin,
   decodeGooglePolyline,
   encodeDigipin,
   fallbackBengaluruSuggestions,
@@ -182,6 +183,76 @@ export async function searchPlacesAutocomplete(
   return { suggestions: fallbackBengaluruSuggestions(q), provider: "osm_fallback" };
 }
 
+async function reverseGeocodeWithGoogle(
+  lat: number,
+  lng: number,
+  key: string,
+  displayName?: string,
+): Promise<GeocodeResult | null> {
+  const cacheKey = `rev:${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = cacheGet(geocodeCache, cacheKey);
+  if (cached) {
+    // Always preserve exact caller/DIGIPIN coordinates even when reusing a ~11m reverse-geocode cache cell
+    return buildGeocodeResult(lat, lng, cached.formattedAddress, {
+      displayName: displayName ?? cached.displayName,
+      area: cached.area,
+      pincode: cached.pincode,
+      provider: cached.provider,
+    });
+  }
+
+  try {
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(`${lat},${lng}`)}&key=${encodeURIComponent(key)}`;
+    const res = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        status?: string;
+        results?: Array<{
+          formatted_address?: string;
+          geometry?: { location?: { lat?: number; lng?: number } };
+          address_components?: Array<{
+            long_name?: string;
+            short_name?: string;
+            types?: string[];
+          }>;
+        }>;
+      };
+      const first = data.status === "OK" ? data.results?.[0] : undefined;
+      if (first) {
+        const formattedAddress = first.formatted_address?.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        const { area, pincode } = extractAreaAndPincode(
+          first.address_components?.map((c) => ({ text: c.long_name ?? c.short_name, types: c.types })),
+          formattedAddress,
+        );
+        const cachedEntry = buildGeocodeResult(lat, lng, formattedAddress, {
+          area,
+          pincode,
+          provider: "google",
+        });
+        cacheSet(geocodeCache, cacheKey, cachedEntry, GEOCODE_TTL_MS);
+        return displayName
+          ? buildGeocodeResult(lat, lng, formattedAddress, {
+              displayName,
+              area,
+              pincode,
+              provider: "google",
+            })
+          : cachedEntry;
+      }
+    } else {
+      console.error("[maps] Google Reverse Geocode error:", res.status);
+    }
+  } catch (err) {
+    console.error("[maps] Google Reverse Geocode exception:", err);
+  }
+
+  return null;
+}
+
 /**
  * Resolve a Google Place ID (Places API New), address (Geocoding API), or lat/lng (reverse geocode)
  * into a DIGIPIN-enriched `GeocodeResult`. Cached 30 min in an LRU cache (max 400 entries).
@@ -213,8 +284,49 @@ export async function geocodePlace(opts: {
 
   const key = googleKey();
 
+  // Short-circuit synthetic India Post DIGIPIN place IDs before Google Place Details / Forward Geocode:
+  // decode exact coordinates directly, optionally reverse-geocode those exact (lat, lng) for area/pincode,
+  // and ALWAYS preserve the exact decoded DIGIPIN lat/lng.
+  if (placeId?.startsWith("digipin:")) {
+    const pt = decodeDigipin(placeId.slice("digipin:".length));
+    if (!pt) return null;
+
+    const canonical = encodeDigipin(pt.lat, pt.lng);
+    const displayName = canonical ? `DIGIPIN ${canonical}` : undefined;
+    if (key) {
+      const enriched = await reverseGeocodeWithGoogle(pt.lat, pt.lng, key, displayName);
+      if (enriched) return enriched;
+    }
+
+    const fallback = resolveFallbackGeocode({ placeId });
+    if (!fallback) {
+      return buildGeocodeResult(pt.lat, pt.lng, displayName ?? `${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}`, {
+        displayName,
+        provider: "osm_fallback",
+      });
+    }
+    return buildGeocodeResult(pt.lat, pt.lng, fallback.formattedAddress, {
+      displayName: fallback.displayName ?? displayName,
+      area: fallback.area,
+      pincode: fallback.pincode,
+      provider: "osm_fallback",
+    });
+  }
+
+  // Short-circuit curated Bengaluru fallback place IDs before Google Forward Geocode
+  if (placeId?.startsWith("fallback:")) {
+    const fallback = resolveFallbackGeocode({ placeId });
+    if (!fallback) return null;
+    return buildGeocodeResult(fallback.lat, fallback.lng, fallback.formattedAddress, {
+      displayName: fallback.displayName,
+      area: fallback.area,
+      pincode: fallback.pincode,
+      provider: "osm_fallback",
+    });
+  }
+
   // Path A: Google Places API (New) Place Details for real Google Place IDs
-  if (placeId && !placeId.startsWith("fallback:") && !placeId.startsWith("digipin:")) {
+  if (placeId) {
     const cacheKey = `place:${placeId}`;
     const cached = cacheGet(geocodeCache, cacheKey);
     if (cached) return cached;
@@ -274,52 +386,29 @@ export async function geocodePlace(opts: {
 
   // Path B: Google Geocoding API for reverse (lat, lng) or forward (address) geocoding
   if (hasCoords && key) {
-    const lat = opts.lat!;
-    const lng = opts.lng!;
-    const cacheKey = `rev:${lat.toFixed(4)},${lng.toFixed(4)}`;
-    const cached = cacheGet(geocodeCache, cacheKey);
-    if (cached) return cached;
+    const reversed = await reverseGeocodeWithGoogle(opts.lat!, opts.lng!, key);
+    if (reversed) return reversed;
+  }
 
-    try {
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(`${lat},${lng}`)}&key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, {
-        method: "GET",
-        signal: AbortSignal.timeout(4000),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          status?: string;
-          results?: Array<{
-            formatted_address?: string;
-            geometry?: { location?: { lat?: number; lng?: number } };
-            address_components?: Array<{
-              long_name?: string;
-              short_name?: string;
-              types?: string[];
-            }>;
-          }>;
-        };
-        const first = data.status === "OK" ? data.results?.[0] : undefined;
-        if (first) {
-          const formattedAddress = first.formatted_address?.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-          const { area, pincode } = extractAreaAndPincode(
-            first.address_components?.map((c) => ({ text: c.long_name ?? c.short_name, types: c.types })),
-            formattedAddress,
-          );
-          const result = buildGeocodeResult(lat, lng, formattedAddress, {
-            area,
-            pincode,
-            provider: "google",
-          });
-          cacheSet(geocodeCache, cacheKey, result, GEOCODE_TTL_MS);
-          return result;
-        }
-      } else {
-        console.error("[maps] Google Reverse Geocode error:", res.status);
+  // Direct DIGIPIN address query (without placeId/coords): decode exact coords and enrich via reverse geocode
+  if (!hasCoords && address && isValidDigipin(address)) {
+    const pt = decodeDigipin(address);
+    if (pt) {
+      const canonical = encodeDigipin(pt.lat, pt.lng);
+      const displayName = canonical ? `DIGIPIN ${canonical}` : undefined;
+      if (key) {
+        const enriched = await reverseGeocodeWithGoogle(pt.lat, pt.lng, key, displayName);
+        if (enriched) return enriched;
       }
-    } catch (err) {
-      console.error("[maps] Google Reverse Geocode exception:", err);
+      const fallback = resolveFallbackGeocode({ address });
+      if (fallback) {
+        return buildGeocodeResult(pt.lat, pt.lng, fallback.formattedAddress, {
+          displayName: fallback.displayName ?? displayName,
+          area: fallback.area,
+          pincode: fallback.pincode,
+          provider: "osm_fallback",
+        });
+      }
     }
   }
 
