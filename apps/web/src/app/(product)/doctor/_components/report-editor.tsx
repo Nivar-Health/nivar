@@ -51,6 +51,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatDateLong, formatTime, relative } from "@/lib/format";
@@ -873,7 +874,23 @@ export function ReportEditor({
       return;
     }
     const res = await publish();
-    if (res.ok) onPreviewOpenChange(false);
+    if (res.ok) {
+      const hasCapturedSteth = Boolean(
+        (booking.stethoscope &&
+          (booking.stethoscope.captured ||
+            booking.stethoscope.capturedAt ||
+            booking.stethoscope.samples?.length ||
+            booking.stethoscope.findings?.trim())) ||
+          draft.stethInterpretation.trim(),
+      );
+      trackEvent(ANALYTICS_EVENTS.REPORT_PUBLISHED, {
+        has_ecg: hasCapturedEcg,
+        has_steth: hasCapturedSteth,
+        rx_item_count: medicines.length,
+        follow_up_needed: Boolean(draft.followUpNeeded || draft.followUp.trim()),
+      });
+      onPreviewOpenChange(false);
+    }
   };
 
   const canSkipToReview = diagnosisReady && rxSafe && activeTab !== "orders";

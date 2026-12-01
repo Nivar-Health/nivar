@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { api, errorMessage } from "@/lib/api";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import { SITE } from "@/lib/site-facts";
@@ -116,12 +117,13 @@ export function ZoneChecker({
   }, []);
 
   const runCheck = useCallback(
-    async (params: { pincode?: string; locality?: string; lat?: number | null; lng?: number | null }) => {
+    async (params: { pincode?: string; locality?: string; lat?: number | null; lng?: number | null; usedGps?: boolean }) => {
       const current = valueRef.current;
       const nextPin = (params.pincode ?? current.pincode).replace(/\D/g, "").slice(0, 6);
       const nextLocality = params.locality !== undefined ? params.locality : current.locality;
       const nextLat = params.lat !== undefined ? params.lat : current.lat;
       const nextLng = params.lng !== undefined ? params.lng : current.lng;
+      const usedGps = params.usedGps ?? (typeof nextLat === "number" && typeof nextLng === "number");
       const seq = ++checkSeqRef.current;
 
       setForceWaitlist(false);
@@ -174,6 +176,13 @@ export function ZoneChecker({
             lng: nextLng,
             result: finalResult,
             checking: false,
+          });
+
+          trackEvent(ANALYTICS_EVENTS.ZONE_CHECKED, {
+            mode: finalResult.mode,
+            serviceable: finalResult.serviceable,
+            zone_slug: finalResult.zone?.slug ?? null,
+            used_gps: usedGps,
           });
         }
       }
@@ -241,6 +250,7 @@ export function ZoneChecker({
           locality: current.locality,
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
+          usedGps: true,
         });
       },
       (err) => {

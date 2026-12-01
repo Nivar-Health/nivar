@@ -11,6 +11,15 @@ import { sanitizeRoutePath, scrubPhiObject, scrubPhiString } from "../src/lib/ph
 import { formatDosageSchedule, formatSealId } from "../src/lib/pdf-report.ts";
 import { decodeDigipin, encodeDigipin, isValidDigipin } from "../src/lib/maps.ts";
 import { classifyNetworkQuality } from "../src/lib/video-config.ts";
+import {
+  ANALYTICS_EVENTS,
+  buildPostHogIdentifyPayload,
+  buildPostHogPayload,
+  buildSentryEnvelope,
+  getOrCreateSessionId,
+  parseSentryDsn,
+  resetAnalyticsUser,
+} from "../src/lib/analytics.ts";
 
 test("lib/vitals-avg: 1, 2, 3 BP readings, discarded exclusion, variance check & scalar averages", () => {
   const r1 = { systolic: 138, diastolic: 88, arm: "left" as const, posture: "seated" as const, recordedAt: "2026-11-29T05:00:00Z" };
@@ -186,4 +195,185 @@ test("lib/video-config: classifyNetworkQuality tiers", () => {
   assert.equal(classifyNetworkQuality({ rttMs: 120, packetLossPct: 3.0 }), "fair");
   assert.equal(classifyNetworkQuality({ rttMs: 450, packetLossPct: 0 }), "poor");
   assert.equal(classifyNetworkQuality({ rttMs: 90, packetLossPct: 8.0 }), "poor");
+});
+
+const UUIDV7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+test("lib/analytics: PostHog Web Analytics payload includes UUIDv7 $session_id, sanitized $current_url, referrer domain, clinical_route & PHI scrubbing", () => {
+  const s1 = getOrCreateSessionId(1_733_000_000_000);
+  assert.match(s1, UUIDV7_RE, "$session_id must be a valid UUIDv7");
+  // Same session within 30-min rolling window
+  assert.equal(getOrCreateSessionId(1_733_000_000_000 + 10 * 60_000), s1);
+  // New session after >30-min inactivity
+  const sExpired = getOrCreateSessionId(1_733_000_000_000 + 45 * 60_000);
+  assert.match(sExpired, UUIDV7_RE);
+  assert.notEqual(sExpired, s1);
+
+  const payload = buildPostHogPayload(
+    ANALYTICS_EVENTS.BOOKING_CONFIRMED,
+    {
+      payment_mode: "pay_at_visit",
+      slot_type: "express",
+      service_count: 3,
+      has_package: true,
+      zone_slug: "hsr-layout-core",
+      amount_inr: 1299,
+      // Adversarial PHI props must always be scrubbed
+      phone: "+91 98765 43210",
+      patient_name: "Sunita Gupta",
+      diagnosis: "Hypertension",
+      comment: "Call me on 9845012345 or sunita@example.com",
+      free_text: "Booking NV-2048 for +91 98450 12345",
+    },
+    {
+      distinctId: "user-uuid-1",
+      role: "customer",
+      origin: "https://www.nivarhealth.com",
+      pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?phone=9876543210&token=secret123",
+      referrer: "https://www.google.com/search?q=home+nurse+9876543210",
+      apiKey: "phc_test_key",
+    },
+  );
+
+  assert.equal(payload.event, "booking_confirmed");
+  assert.equal(payload.distinct_id, "user-uuid-1");
+  const props = payload.properties as Record<string, unknown>;
+  assert.match(String(props.$session_id), UUIDV7_RE);
+  assert.equal(props.$current_url, "https://www.nivarhealth.com/app/bookings/:id");
+  assert.equal(props.$host, "www.nivarhealth.com");
+  assert.equal(props.$pathname, "/app/bookings/:id");
+  assert.equal(props.$lib, "nivar-web-analytics");
+  assert.equal(props.$referring_domain, "www.google.com");
+  assert.equal(props.$referrer, "https://www.google.com");
+  assert.equal(props.clinical_route, false);
+  assert.equal(props.role, "customer");
+  assert.equal(props.zone_slug, "hsr-layout-core");
+  assert.equal(props.amount_inr, 1299);
+  assert.equal(props.phone, "[REDACTED]");
+  assert.equal(props.patient_name, "[REDACTED]");
+  assert.equal(props.diagnosis, "[REDACTED]");
+  assert.equal(props.comment, "[REDACTED]");
+  assert.ok(!String(props.free_text).includes("NV-2048"));
+  assert.ok(!String(props.free_text).includes("98450"));
+
+  const serialized = JSON.stringify(payload);
+  assert.ok(!serialized.includes("6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03"));
+  assert.ok(!serialized.includes("9876543210"));
+  assert.ok(!serialized.includes("secret123"));
+  assert.ok(!serialized.includes("Sunita Gupta"));
+  assert.ok(!serialized.includes("sunita@example.com"));
+
+  // Clinical route detection + share token & booking code scrubbing in URLs + direct referrer
+  const clinicalPayload = buildPostHogPayload(
+    "$pageview",
+    {},
+    {
+      origin: "https://www.nivarhealth.com",
+      pathname: "/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?patient=Rahul",
+      referrer: "",
+    },
+  );
+  const clinicalProps = clinicalPayload.properties as Record<string, unknown>;
+  assert.equal(clinicalProps.clinical_route, true);
+  assert.equal(clinicalProps.$current_url, "https://www.nivarhealth.com/doctor/consults/:id");
+  assert.equal(clinicalProps.$pathname, "/doctor/consults/:id");
+  assert.equal(clinicalProps.$referring_domain, "$direct");
+  assert.equal(clinicalProps.$referrer, "$direct");
+
+  const sharedPayload = buildPostHogPayload(
+    "$pageleave",
+    { duration_ms: 12450 },
+    {
+      origin: "https://www.nivarhealth.com",
+      pathname: "/reports/shared/secretShareTok99?phone=9876543210",
+    },
+  );
+  const sharedProps = sharedPayload.properties as Record<string, unknown>;
+  assert.equal(sharedProps.clinical_route, true);
+  assert.equal(sharedProps.$current_url, "https://www.nivarhealth.com/reports/shared/:token");
+  assert.equal(sharedProps.duration_ms, 12450);
+
+  // $identify payload carries strictly pseudonymous UUID + role only
+  const identifyPayload = buildPostHogIdentifyPayload("auth-user-uuid", "doctor", "anon-uuid-1", {
+    apiKey: "phc_test_key",
+  });
+  assert.equal(identifyPayload.event, "$identify");
+  assert.equal(identifyPayload.distinct_id, "auth-user-uuid");
+  const idProps = identifyPayload.properties as Record<string, unknown>;
+  assert.equal(idProps.$anon_distinct_id, "anon-uuid-1");
+  assert.deepEqual(idProps.$set, { role: "doctor" });
+  assert.equal(idProps.role, "doctor");
+  assert.equal(idProps.app, "nivar-web");
+  assert.match(String(idProps.$session_id), UUIDV7_RE);
+
+  // Logout rotates session ID so shared clinical kiosks never merge two patients' sessions
+  const beforeReset = getOrCreateSessionId();
+  resetAnalyticsUser();
+  const afterReset = getOrCreateSessionId();
+  assert.match(afterReset, UUIDV7_RE);
+  assert.notEqual(afterReset, beforeReset);
+});
+
+test("lib/analytics: parseSentryDsn & buildSentryEnvelope scrub PHI deterministically", () => {
+  assert.equal(parseSentryDsn(null), null);
+  assert.equal(parseSentryDsn(""), null);
+  assert.equal(parseSentryDsn("not-a-valid-dsn"), null);
+  assert.equal(parseSentryDsn("https://o123.ingest.de.sentry.io/456"), null);
+
+  const dsn = parseSentryDsn("https://pubKeyEU99@o450123.ingest.de.sentry.io/450987");
+  assert.ok(dsn);
+  assert.equal(dsn.publicKey, "pubKeyEU99");
+  assert.equal(dsn.projectId, "450987");
+  assert.equal(dsn.host, "o450123.ingest.de.sentry.io");
+  assert.equal(dsn.endpoint, "https://o450123.ingest.de.sentry.io/api/450987/envelope/");
+
+  const err = new Error(
+    "Publish failed for NV-3091 patient +91 98765 43210 email doc@nivarhealth.in ABHA 12-3456-7890-1234",
+  );
+  const envelope = buildSentryEnvelope(err, dsn, {
+    pathname: "/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?token=leakMe",
+    role: "doctor",
+    userId: "doc-uuid-1",
+    tags: { source: "window_error" },
+    extra: {
+      soap: { chiefComplaint: "Chest pain" },
+      vitals: { bpSystolic: 170, bpDiastolic: 100 },
+      patient_name: "Ramesh Iyer",
+      safe_flag: true,
+    },
+  });
+
+  const lines = envelope.split("\n");
+  assert.equal(lines.length, 3, "Sentry envelope must have 3 newline-delimited JSON frames");
+  const header = JSON.parse(lines[0]) as Record<string, unknown>;
+  const itemHeader = JSON.parse(lines[1]) as Record<string, unknown>;
+  const body = JSON.parse(lines[2]) as {
+    tags: Record<string, unknown>;
+    extra: Record<string, unknown>;
+    user?: { id?: string; segment?: string };
+    exception: { values: Array<{ value: string }> };
+  };
+
+  assert.equal(header.dsn, "https://pubKeyEU99@o450123.ingest.de.sentry.io/450987");
+  assert.equal(itemHeader.type, "event");
+  assert.equal(body.tags.route, "/doctor/consults/:id");
+  assert.equal(body.tags.role, "doctor");
+  assert.equal(body.tags.source, "window_error");
+  assert.equal(body.user?.id, "doc-uuid-1");
+  assert.equal(body.extra.soap, "[REDACTED]");
+  assert.equal(body.extra.vitals, "[REDACTED]");
+  assert.equal(body.extra.patient_name, "[REDACTED]");
+  assert.equal(body.extra.safe_flag, true);
+
+  assert.ok(!envelope.includes("NV-3091"));
+  assert.ok(!envelope.includes("98765"));
+  assert.ok(!envelope.includes("doc@nivarhealth.in"));
+  assert.ok(!envelope.includes("12-3456-7890-1234"));
+  assert.ok(!envelope.includes("6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03"));
+  assert.ok(!envelope.includes("leakMe"));
+  assert.ok(!envelope.includes("Chest pain"));
+  assert.ok(!envelope.includes("Ramesh Iyer"));
+  assert.ok(body.exception.values[0].value.includes("[REDACTED_PHONE]"));
+  assert.ok(body.exception.values[0].value.includes("[REDACTED_EMAIL]"));
+  assert.ok(body.exception.values[0].value.includes("[REDACTED_ABHA]"));
 });
