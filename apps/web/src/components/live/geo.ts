@@ -76,6 +76,118 @@ export function buildRoute(from: LatLng, to: LatLng): LatLng[] {
   return route;
 }
 
+function cumulativeDistancesKm(route: LatLng[]): number[] {
+  const cum = [0];
+  for (let i = 1; i < route.length; i++) {
+    cum.push(cum[i - 1] + haversineKm(route[i - 1], route[i]));
+  }
+  return cum;
+}
+
+/** Total length of a polyline in kilometres. */
+export function polylineDistanceKm(route: LatLng[]): number {
+  if (route.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < route.length; i++) {
+    total += haversineKm(route[i - 1], route[i]);
+  }
+  return total;
+}
+
+function projectOntoSegment(p: LatLng, a: LatLng, b: LatLng): { point: LatLng; t: number; distKm: number } {
+  const cosLat = Math.cos((((a.lat + b.lat) * 0.5) * Math.PI) / 180) || 1;
+  const dx = (b.lng - a.lng) * cosLat;
+  const dy = b.lat - a.lat;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-14) {
+    return { point: a, t: 0, distKm: haversineKm(p, a) };
+  }
+  const px = (p.lng - a.lng) * cosLat;
+  const py = p.lat - a.lat;
+  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+  const point: LatLng = {
+    lat: a.lat + (b.lat - a.lat) * t,
+    lng: a.lng + (b.lng - a.lng) * t,
+  };
+  return { point, t, distKm: haversineKm(p, point) };
+}
+
+function findClosestOnRoute(route: LatLng[], pos: LatLng, cum?: number[]) {
+  const dists = cum ?? cumulativeDistancesKm(route);
+  let bestSeg = 0;
+  let bestT = 0;
+  let bestPt = route[0];
+  let bestDistKm = Infinity;
+  let bestAlongKm = 0;
+
+  for (let i = 0; i < route.length - 1; i++) {
+    const proj = projectOntoSegment(pos, route[i], route[i + 1]);
+    if (proj.distKm < bestDistKm) {
+      bestDistKm = proj.distKm;
+      bestSeg = i;
+      bestT = proj.t;
+      bestPt = proj.point;
+      bestAlongKm = dists[i] + (dists[i + 1] - dists[i]) * proj.t;
+    }
+  }
+
+  return {
+    segIndex: bestSeg,
+    t: bestT,
+    point: bestPt,
+    distKm: bestDistKm,
+    distAlongKm: bestAlongKm,
+    totalKm: dists[dists.length - 1] ?? 0,
+    cum: dists,
+  };
+}
+
+/** Shortest distance in kilometres from a coordinate to any segment of a polyline. */
+export function minDistanceToPolylineKm(route: LatLng[], pos: LatLng): number {
+  if (route.length === 0) return Infinity;
+  if (route.length === 1) return haversineKm(route[0], pos);
+  return findClosestOnRoute(route, pos).distKm;
+}
+
+/**
+ * Trims the already-driven portion of a road polyline behind `pos`, returning
+ * `[pos, ...remainingRoadVertices]` so the drawn path shrinks cleanly ahead of
+ * the nurse along every road turn. Leaves `route` untouched if `pos` is further
+ * than `maxSnapKm` off-route.
+ */
+export function sliceRemainingRoute(route: LatLng[], pos: LatLng, maxSnapKm = 0.35): LatLng[] {
+  if (route.length < 2) return route;
+  const closest = findClosestOnRoute(route, pos);
+  if (closest.distKm > maxSnapKm) return route;
+
+  const tail = route.slice(closest.segIndex + 1);
+  if (tail.length === 0) return [pos, route[route.length - 1]];
+  // Skip immediate next vertex if virtually identical to `pos` (prevents 0-length micro-segments)
+  const startIdx = tail.length > 1 && haversineKm(pos, tail[0]) < 0.003 ? 1 : 0;
+  return [pos, ...tail.slice(startIdx)];
+}
+
+/**
+ * Interpolates a gliding marker from `from` to `to` at progress `t` (0..1),
+ * following road corners along `route` whenever both points lie near the road.
+ */
+export function interpolateAlongRoute(route: LatLng[] | undefined, from: LatLng, to: LatLng, t: number): LatLng {
+  const clamped = Math.max(0, Math.min(1, t));
+  if (route && route.length >= 3) {
+    const cum = cumulativeDistancesKm(route);
+    const pFrom = findClosestOnRoute(route, from, cum);
+    const pTo = findClosestOnRoute(route, to, cum);
+    const spanKm = pTo.distAlongKm - pFrom.distAlongKm;
+    if (pFrom.distKm <= 0.08 && pTo.distKm <= 0.08 && spanKm > 0.001 && spanKm <= 1.5) {
+      return pointAlong(route, cum, pFrom.distAlongKm + spanKm * clamped);
+    }
+  }
+  return {
+    lat: from.lat + (to.lat - from.lat) * clamped,
+    lng: from.lng + (to.lng - from.lng) * clamped,
+  };
+}
+
 function pointAlong(route: LatLng[], cum: number[], d: number): LatLng {
   if (d <= 0) return route[0];
   const total = cum[cum.length - 1];
@@ -92,22 +204,38 @@ function pointAlong(route: LatLng[], cum: number[], d: number): LatLng {
 export type DriveOptions = {
   durationMs?: number;
   intervalMs?: number;
+  /** Optional real road-snapped route polyline (e.g. from Google Routes API). Falls back to `buildRoute` if omitted. */
+  route?: LatLng[];
   onPoint: (point: LatLng, info: { progress: number; done: boolean }) => void;
 };
 
 /**
- * Simulates a nurse driving from `from` to `to`. Emits a point immediately and
- * then every `intervalMs`; position is derived from elapsed wall-clock time so
- * throttled background tabs stay on schedule. Returns `stop()`.
+ * Simulates a nurse driving from `from` to `to` along `route` (when provided)
+ * or a fallback city-grid route. Emits a point immediately and then every
+ * `intervalMs`; position is derived from elapsed wall-clock time so throttled
+ * background tabs stay on schedule. Returns `stop()`.
  */
 export function simulateDrive(
   from: LatLng,
   to: LatLng,
-  { durationMs = 45000, intervalMs = 1000, onPoint }: DriveOptions,
+  { durationMs = 45000, intervalMs = 1000, route: customRoute, onPoint }: DriveOptions,
 ): () => void {
-  const route = buildRoute(from, to);
-  const cum = [0];
-  for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + haversineKm(route[i - 1], route[i]));
+  const validCustom =
+    customRoute && customRoute.length >= 2
+      ? customRoute.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+      : [];
+
+  let route: LatLng[];
+  if (validCustom.length >= 2) {
+    route = [...validCustom];
+    if (haversineKm(route[route.length - 1], to) > 0.005) {
+      route.push(to);
+    }
+  } else {
+    route = buildRoute(from, to);
+  }
+
+  const cum = cumulativeDistancesKm(route);
   const total = cum[cum.length - 1];
   const startedAt = Date.now();
   let stopped = false;

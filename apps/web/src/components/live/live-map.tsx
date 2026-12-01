@@ -5,11 +5,30 @@ import dynamic from "next/dynamic";
 import { Navigation } from "lucide-react";
 import { encodeDigipin, type RouteEtaResult } from "@/lib/maps";
 import { cn } from "@/lib/utils";
-import { etaMinutes, formatDistance, haversineKm, type LatLng } from "./geo";
+import {
+  etaMinutes,
+  formatDistance,
+  haversineKm,
+  minDistanceToPolylineKm,
+  polylineDistanceKm,
+  sliceRemainingRoute,
+  type LatLng,
+} from "./geo";
 import { GOOGLE_MAPS_BROWSER_KEY } from "./google-maps-loader";
 
-export { buildRoute, etaMinutes, formatDistance, haversineKm, simulateDrive } from "./geo";
+export {
+  buildRoute,
+  etaMinutes,
+  formatDistance,
+  haversineKm,
+  interpolateAlongRoute,
+  minDistanceToPolylineKm,
+  polylineDistanceKm,
+  simulateDrive,
+  sliceRemainingRoute,
+} from "./geo";
 export type { DriveOptions, LatLng } from "./geo";
+export { fetchRoadRoute } from "./route-fetch";
 
 export type LiveMapProps = {
   home: LatLng & { label?: string };
@@ -34,8 +53,14 @@ export type LiveMapProps = {
 const TOUCH_SCROLLS_PAGE =
   "pointer-coarse:[&_.leaflet-container]:pointer-events-none! pointer-coarse:[&_.leaflet-container]:touch-auto! pointer-coarse:[&_.leaflet-marker-icon]:pointer-events-none! pointer-coarse:[&_.leaflet-bar_a]:size-11! pointer-coarse:[&_.leaflet-bar_a]:leading-[2.75rem]!";
 
-/** Re-fetch Google Routes traffic ETA only when nurse moves >= 120m or >= 60s has elapsed. */
+/**
+ * Re-fetch Google Routes traffic ETA when:
+ *  - No road-snapped polyline yet and nurse moved >= 120m, OR
+ *  - Nurse deviated > 80m off the active road polyline (real-world detour), OR
+ *  - >= 60s elapsed (live Bengaluru traffic refresh).
+ */
 const ETA_MIN_MOVE_KM = 0.12;
+const ETA_OFF_ROUTE_KM = 0.08;
 const ETA_MIN_INTERVAL_MS = 60_000;
 
 function MapSkeleton({ height }: { height: number | string }) {
@@ -99,6 +124,7 @@ export function LiveMap({
   } | null>(null);
 
   const lastFetchRef = useRef<{ nurse: LatLng; home: LatLng; at: number } | null>(null);
+  const activePolylineRef = useRef<LatLng[] | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
   const coordsRef = useRef<{ home: LatLng; nurse: LatLng | null }>({
@@ -119,6 +145,7 @@ export function LiveMap({
       abortRef.current?.abort();
       abortRef.current = null;
       lastFetchRef.current = null;
+      activePolylineRef.current = null;
     };
   }, []);
 
@@ -130,6 +157,7 @@ export function LiveMap({
       abortRef.current?.abort();
       abortRef.current = null;
       lastFetchRef.current = null;
+      activePolylineRef.current = null;
       return;
     }
 
@@ -140,8 +168,16 @@ export function LiveMap({
       const homeChanged = last ? haversineKm(last.home, toPt) >= 0.02 : true;
       const elapsedMs = last ? now - last.at : Infinity;
 
-      if (last && !homeChanged && movedKm < ETA_MIN_MOVE_KM && elapsedMs < ETA_MIN_INTERVAL_MS) {
-        return;
+      if (last && !homeChanged && elapsedMs < ETA_MIN_INTERVAL_MS) {
+        const currentPoly = activePolylineRef.current;
+        if (currentPoly && currentPoly.length >= 3) {
+          // Stay locked onto the active Google road polyline while the nurse remains on-road (< 80m).
+          if (minDistanceToPolylineKm(currentPoly, fromPt) <= ETA_OFF_ROUTE_KM) {
+            return;
+          }
+        } else if (movedKm < ETA_MIN_MOVE_KM) {
+          return;
+        }
       }
 
       abortRef.current?.abort();
@@ -163,6 +199,7 @@ export function LiveMap({
         .then((data) => {
           if (controller.signal.aborted || seq !== reqSeqRef.current || !data) return;
           if (typeof data.durationMin === "number" && Number.isFinite(data.durationMin)) {
+            activePolylineRef.current = data.polyline && data.polyline.length >= 3 ? data.polyline : null;
             setRouteState({
               homeLat: toPt.lat,
               homeLng: toPt.lng,
@@ -206,6 +243,7 @@ export function LiveMap({
         .then((data) => {
           if (controller.signal.aborted || seq !== reqSeqRef.current || !data) return;
           if (typeof data.durationMin === "number" && Number.isFinite(data.durationMin)) {
+            activePolylineRef.current = data.polyline && data.polyline.length >= 3 ? data.polyline : null;
             setRouteState({
               homeLat: cur.home.lat,
               homeLng: cur.home.lng,
@@ -226,8 +264,25 @@ export function LiveMap({
       ? routeState.data
       : null;
 
-  const etaMin = route?.durationMin ?? (km !== null ? etaMinutes(km) : 0);
-  const displayDistKm = route?.distanceKm ?? km;
+  // Compute remaining road distance and scaled ETA smoothly along the active street polyline
+  const { etaMin, displayDistKm } = useMemo(() => {
+    if (route && nurse && route.polyline && route.polyline.length >= 3) {
+      const fullKm = polylineDistanceKm(route.polyline);
+      const remainingPoly = sliceRemainingRoute(route.polyline, nurse);
+      const remKm = polylineDistanceKm(remainingPoly);
+      if (fullKm > 0.05 && remKm > 0) {
+        const ratio = Math.min(1, remKm / fullKm);
+        return {
+          displayDistKm: Math.min(route.distanceKm, Math.max(km ?? 0, remKm)),
+          etaMin: Math.max(1, Math.round(route.durationMin * ratio)),
+        };
+      }
+    }
+    return {
+      etaMin: route?.durationMin ?? (km !== null ? etaMinutes(km) : 0),
+      displayDistKm: route?.distanceKm ?? km,
+    };
+  }, [route, nurse, km]);
   const homeDigipin = useMemo(
     () => (hasValidHome ? encodeDigipin(home.lat, home.lng) : null),
     [hasValidHome, home.lat, home.lng],

@@ -181,3 +181,52 @@ test("lib/features: onlinePaymentEnabled defaults to false when NEXT_PUBLIC_ENAB
     if (prev !== undefined) process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT = prev;
   }
 });
+
+test("live/geo: sliceRemainingRoute, interpolateAlongRoute & simulateDrive follow the exact road polyline around corners", async () => {
+  const {
+    interpolateAlongRoute,
+    minDistanceToPolylineKm,
+    polylineDistanceKm,
+    simulateDrive,
+    sliceRemainingRoute,
+  } = await import("../src/components/live/geo.ts");
+
+  // L-shaped Bengaluru street turn: North along 27th Main then East along 19th Cross
+  const roadRoute = [
+    { lat: 12.9050, lng: 77.6440 },
+    { lat: 12.9100, lng: 77.6440 }, // exact street corner
+    { lat: 12.9100, lng: 77.6490 },
+  ];
+
+  // Midpoint along first leg -> remaining route trims behind pos and keeps the corner + destination
+  const midFirstLeg = { lat: 12.9075, lng: 77.6440 };
+  const sliced = sliceRemainingRoute(roadRoute, midFirstLeg);
+  assert.equal(sliced.length, 3);
+  assert.deepEqual(sliced[0], midFirstLeg);
+  assert.deepEqual(sliced[1], roadRoute[1]);
+  assert.deepEqual(sliced[2], roadRoute[2]);
+  assert.ok(polylineDistanceKm(sliced) < polylineDistanceKm(roadRoute));
+
+  // Off-route point > 350m away leaves original route intact until reroute
+  const farAway = { lat: 12.9500, lng: 77.7000 };
+  assert.ok(minDistanceToPolylineKm(roadRoute, farAway) > 1);
+  assert.deepEqual(sliceRemainingRoute(roadRoute, farAway), roadRoute);
+
+  // Interpolating across the 90-degree street corner stays strictly ON the road instead of cutting diagonally
+  const beforeCorner = { lat: 12.9080, lng: 77.6440 };
+  const afterCorner = { lat: 12.9100, lng: 77.6460 };
+  const halfway = interpolateAlongRoute(roadRoute, beforeCorner, afterCorner, 0.5);
+  assert.ok(minDistanceToPolylineKm(roadRoute, halfway) < 0.01); // < 10m from actual street!
+
+  // simulateDrive with custom road route starts strictly on roadRoute[0]
+  const emitted: Array<{ lat: number; lng: number }> = [];
+  const stop = simulateDrive(roadRoute[0], roadRoute[2], {
+    route: roadRoute,
+    durationMs: 10_000,
+    intervalMs: 1000,
+    onPoint: (pt) => emitted.push(pt),
+  });
+  stop();
+  assert.ok(emitted.length >= 1);
+  assert.ok(minDistanceToPolylineKm(roadRoute, emitted[0]) < 0.005);
+});

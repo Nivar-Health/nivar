@@ -11,6 +11,7 @@ import {
   LiveMap,
   StethMonitor,
   VideoCall,
+  fetchRoadRoute,
   simulateDrive,
   type LatLng,
   type MonitorStatus,
@@ -110,20 +111,38 @@ function MapDemo() {
   const [nurse, setNurse] = useState<LatLng | null>(INDIRANAGAR);
   const [driving, setDriving] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopRef.current?.(), []);
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      stopRef.current?.();
+    },
+    [],
+  );
 
   const drive = () => {
+    abortRef.current?.abort();
     stopRef.current?.();
     setDriving(true);
-    stopRef.current = simulateDrive(INDIRANAGAR, KORAMANGALA, {
-      durationMs: 45000,
-      onPoint: (p, { done }) => {
-        setNurse(p);
-        if (done) setDriving(false);
-      },
-    });
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    void (async () => {
+      const roadRoute = await fetchRoadRoute(INDIRANAGAR, KORAMANGALA, controller.signal);
+      if (controller.signal.aborted) return;
+      stopRef.current = simulateDrive(INDIRANAGAR, KORAMANGALA, {
+        route: roadRoute ?? undefined,
+        durationMs: 45000,
+        intervalMs: 850,
+        onPoint: (p, { done }) => {
+          setNurse(p);
+          if (done) setDriving(false);
+        },
+      });
+    })();
   };
   const reset = () => {
+    abortRef.current?.abort();
     stopRef.current?.();
     setDriving(false);
     setNurse(INDIRANAGAR);

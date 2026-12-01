@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { haversineKm, simulateDrive, type LatLng } from "@/components/live";
+import { fetchRoadRoute, haversineKm, simulateDrive, type LatLng } from "@/components/live";
 import { api } from "@/lib/api";
 import { demoMode } from "@/lib/features";
 import { emit } from "@/lib/socket";
@@ -191,22 +191,38 @@ export function useLocationSharing({
     [bookingId, persist],
   );
 
-  // Simulated drive (demo mode only).
+  // Simulated drive (demo mode only): fetches the real Google Routes road polyline
+  // first so the simulated nurse follows actual Bengaluru streets instead of cutting across blocks.
   useEffect(() => {
     if (!active || !simulate) return;
     const start = positionRef.current ?? fromRef.current;
     const dest = toRef.current;
     if (!start) return;
-    const stop = simulateDrive(start, dest, {
-      durationMs: DRIVE_MS,
-      intervalMs: 1000,
-      onPoint: (p, { progress: pr, done }) => {
-        share(p);
-        setProgress(pr);
-        if (done) setReached(true);
-      },
-    });
-    return stop;
+
+    let cancelled = false;
+    let stopDrive: (() => void) | null = null;
+    const controller = new AbortController();
+
+    void (async () => {
+      const roadRoute = await fetchRoadRoute(start, dest, controller.signal);
+      if (cancelled) return;
+      stopDrive = simulateDrive(start, dest, {
+        route: roadRoute ?? undefined,
+        durationMs: DRIVE_MS,
+        intervalMs: 850,
+        onPoint: (p, { progress: pr, done }) => {
+          share(p);
+          setProgress(pr);
+          if (done) setReached(true);
+        },
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      stopDrive?.();
+    };
   }, [active, simulate, share]);
 
   // Real GPS (in demo mode it also decides the automatic default on the first fix or failure).

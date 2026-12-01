@@ -3,7 +3,7 @@
 import "@/components/live/live-map.css";
 
 import { useEffect, useRef, useState } from "react";
-import { haversineKm, type LatLng } from "./geo";
+import { haversineKm, interpolateAlongRoute, sliceRemainingRoute, type LatLng } from "./geo";
 import {
   createHtmlMarkerOverlay,
   GOOGLE_MAPS_BROWSER_KEY,
@@ -29,7 +29,7 @@ const FIT_PADDING = { top: 64, right: 56, bottom: 88, left: 56 };
 const INITIAL_MAX_ZOOM = 16;
 const REFIT_MAX_ZOOM = 17;
 const HOME_ONLY_ZOOM = 15;
-const GLIDE_DURATION_MS = 950;
+const GLIDE_DURATION_MS = 820;
 const REFIT_COOLDOWN_MS = 4_000;
 const NEAR_HOME_METERS = 150;
 
@@ -139,6 +139,7 @@ export default function GoogleLiveMapInner({
   const nurseOverlayRef = useRef<HtmlMarkerOverlayHandle | null>(null);
   const dashedLineRef = useRef<GoogleMapsPolyline | null>(null);
   const roadLineRef = useRef<GoogleMapsPolyline | null>(null);
+  const validRouteRef = useRef<LatLng[]>([]);
   const hasRoadRouteRef = useRef(false);
   const animFrameRef = useRef<number>(0);
   const fittedRef = useRef(false);
@@ -220,6 +221,7 @@ export default function GoogleLiveMapInner({
       dashedLineRef.current = null;
       roadLineRef.current?.setMap(null);
       roadLineRef.current = null;
+      validRouteRef.current = [];
       hasRoadRouteRef.current = false;
       fittedRef.current = false;
       if (mapInstance && gmapsRef) {
@@ -292,6 +294,7 @@ export default function GoogleLiveMapInner({
       dashedLineRef.current = null;
       roadLineRef.current?.setMap(null);
       roadLineRef.current = null;
+      validRouteRef.current = [];
       hasRoadRouteRef.current = false;
       fittedRef.current = false;
       return;
@@ -372,7 +375,10 @@ export default function GoogleLiveMapInner({
         : [];
 
     if (validPoints.length >= 3) {
-      const path = validPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
+      validRouteRef.current = validPoints;
+      const currentPos = nurseOverlayRef.current?.getPosition();
+      const trimmed = currentPos ? sliceRemainingRoute(validPoints, currentPos) : validPoints;
+      const path = trimmed.map((p) => ({ lat: p.lat, lng: p.lng }));
       hasRoadRouteRef.current = true;
       dashedLineRef.current?.setMap(null);
 
@@ -394,6 +400,7 @@ export default function GoogleLiveMapInner({
         });
       }
     } else {
+      validRouteRef.current = [];
       hasRoadRouteRef.current = false;
       if (roadLineRef.current) {
         roadLineRef.current.setMap(null);
@@ -410,7 +417,7 @@ export default function GoogleLiveMapInner({
     }
   }, [ctx, hasNurse, routePoints, safeHomeLat, safeHomeLng]);
 
-  // 8. Smooth 950ms nurse glide animation, smart camera fitting, and near-home label toggle
+  // 8. Smooth road-snapped nurse glide animation, smart camera fitting, and near-home label toggle
   useEffect(() => {
     if (!ctx || !hasNurse || nurseLat === null || nurseLng === null) return;
     const overlay = nurseOverlayRef.current;
@@ -485,12 +492,19 @@ export default function GoogleLiveMapInner({
     const near = haversineKm(to, homePt) * 1000 < NEAR_HOME_METERS;
     wrapperRef.current?.classList.toggle("nivar-map--near", near);
 
+    const updateActiveLine = (pos: LatLng) => {
+      if (hasRoadRouteRef.current && roadLineRef.current && validRouteRef.current.length >= 3) {
+        const remaining = sliceRemainingRoute(validRouteRef.current, pos);
+        roadLineRef.current.setPath(remaining);
+      } else if (!hasRoadRouteRef.current) {
+        dashedLine.setPath([pos, homePt]);
+      }
+    };
+
     const distM = haversineKm(from, to) * 1000;
     if (distM < 1 || distM > 5000) {
       overlay.setPosition(to.lat, to.lng);
-      if (!hasRoadRouteRef.current) {
-        dashedLine.setPath([to, homePt]);
-      }
+      updateActiveLine(to);
       return;
     }
 
@@ -498,12 +512,9 @@ export default function GoogleLiveMapInner({
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / GLIDE_DURATION_MS);
       const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      const lat = from.lat + (to.lat - from.lat) * eased;
-      const lng = from.lng + (to.lng - from.lng) * eased;
-      overlay.setPosition(lat, lng);
-      if (!hasRoadRouteRef.current) {
-        dashedLine.setPath([{ lat, lng }, homePt]);
-      }
+      const pt = interpolateAlongRoute(validRouteRef.current, from, to, eased);
+      overlay.setPosition(pt.lat, pt.lng);
+      updateActiveLine(pt);
       if (t < 1) {
         animFrameRef.current = requestAnimationFrame(step);
       }

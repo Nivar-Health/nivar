@@ -6,7 +6,7 @@ import "./live-map.css";
 import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import { MapContainer, Marker, TileLayer, ZoomControl, useMap } from "react-leaflet";
-import type { LatLng } from "./geo";
+import { interpolateAlongRoute, sliceRemainingRoute, type LatLng } from "./geo";
 
 export type LiveMapInnerProps = {
   home: LatLng & { label?: string };
@@ -96,6 +96,7 @@ function NurseLayer({
   const markerRef = useRef<L.Marker | null>(null);
   const dashedLineRef = useRef<L.Polyline | null>(null);
   const roadLineRef = useRef<L.Polyline | null>(null);
+  const validRouteRef = useRef<LatLng[]>([]);
   const hasRoadRouteRef = useRef(false);
   const animRef = useRef<number>(0);
   const fittedRef = useRef(false);
@@ -124,6 +125,7 @@ function NurseLayer({
       markerRef.current = null;
       dashedLineRef.current = null;
       roadLineRef.current = null;
+      validRouteRef.current = [];
       hasRoadRouteRef.current = false;
     };
     // Layers are created once; position/name/route updates are applied below.
@@ -142,7 +144,12 @@ function NurseLayer({
         : [];
 
     if (validPoints.length >= 3) {
-      const latLngs: L.LatLngTuple[] = validPoints.map((p) => [p.lat, p.lng]);
+      validRouteRef.current = validPoints;
+      const curLL = markerRef.current?.getLatLng();
+      const trimmed = curLL
+        ? sliceRemainingRoute(validPoints, { lat: curLL.lat, lng: curLL.lng })
+        : validPoints;
+      const latLngs: L.LatLngTuple[] = trimmed.map((p) => [p.lat, p.lng]);
       hasRoadRouteRef.current = true;
       if (dashedLineRef.current && map.hasLayer(dashedLineRef.current)) {
         dashedLineRef.current.remove();
@@ -165,6 +172,7 @@ function NurseLayer({
         roadLineRef.current = roadLine;
       }
     } else {
+      validRouteRef.current = [];
       hasRoadRouteRef.current = false;
       if (roadLineRef.current) {
         roadLineRef.current.remove();
@@ -181,12 +189,14 @@ function NurseLayer({
     }
   }, [routePoints, home.lat, home.lng, map]);
 
-  // Animate to each new position and keep both points in view.
+  // Animate to each new position along the active road polyline and keep both points in view.
   useEffect(() => {
     const marker = markerRef.current;
     const dashedLine = dashedLineRef.current;
     if (!marker || !dashedLine) return;
-    const from = marker.getLatLng();
+    const fromLL = marker.getLatLng();
+    const fromPt: LatLng = { lat: fromLL.lat, lng: fromLL.lng };
+    const toPt: LatLng = { lat: nurse.lat, lng: nurse.lng };
     const to = L.latLng(nurse.lat, nurse.lng);
     const homeLL = L.latLng(home.lat, home.lng);
     cancelAnimationFrame(animRef.current);
@@ -212,21 +222,30 @@ function NurseLayer({
     const near = to.distanceTo(homeLL) < 150;
     map.getContainer().classList.toggle("nivar-map--near", near);
 
-    const dist = from.distanceTo(to);
+    const updateActiveLine = (pos: LatLng) => {
+      if (hasRoadRouteRef.current && roadLineRef.current && validRouteRef.current.length >= 3) {
+        const remaining = sliceRemainingRoute(validRouteRef.current, pos);
+        roadLineRef.current.setLatLngs(remaining.map((pt) => [pt.lat, pt.lng] as L.LatLngTuple));
+      } else if (!hasRoadRouteRef.current) {
+        dashedLine.setLatLngs([L.latLng(pos.lat, pos.lng), homeLL]);
+      }
+    };
+
+    const dist = fromLL.distanceTo(to);
     // Jumps over ~5 km are teleports (e.g. first fix); don't animate across the city.
     if (dist < 1 || dist > 5000) {
       marker.setLatLng(to);
-      if (!hasRoadRouteRef.current) dashedLine.setLatLngs([to, homeLL]);
+      updateActiveLine(toPt);
       return;
     }
     const start = performance.now();
-    const duration = 950;
+    const duration = 820;
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / duration);
       const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      const p = L.latLng(from.lat + (to.lat - from.lat) * e, from.lng + (to.lng - from.lng) * e);
-      marker.setLatLng(p);
-      if (!hasRoadRouteRef.current) dashedLine.setLatLngs([p, homeLL]);
+      const pt = interpolateAlongRoute(validRouteRef.current, fromPt, toPt, e);
+      marker.setLatLng(L.latLng(pt.lat, pt.lng));
+      updateActiveLine(pt);
       if (t < 1) animRef.current = requestAnimationFrame(step);
     };
     animRef.current = requestAnimationFrame(step);

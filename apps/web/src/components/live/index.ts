@@ -7,9 +7,14 @@ export {
   etaMinutes,
   formatDistance,
   haversineKm,
+  interpolateAlongRoute,
+  minDistanceToPolylineKm,
+  polylineDistanceKm,
   simulateDrive,
+  sliceRemainingRoute,
   type DriveOptions,
   type LatLng,
 } from "./geo";
+export { fetchRoadRoute } from "./route-fetch";
 export { VideoCall, type VideoCallProps } from "./video-call";
 export type { MonitorStatus } from "./monitor-shared";
