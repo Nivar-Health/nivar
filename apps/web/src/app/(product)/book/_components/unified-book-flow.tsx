@@ -38,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
@@ -301,6 +302,17 @@ export function UnifiedBookFlow() {
 
   // Step 1 state: service, zone, date & slot
   const [step, setStep] = useState<0 | 1 | 2>(0);
+  const lastTrackedStepRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${activeMode}:${step}`;
+    if (lastTrackedStepRef.current === key) return;
+    lastTrackedStepRef.current = key;
+    trackEvent(ANALYTICS_EVENTS.BOOK_STEP_VIEWED, {
+      step: step + 1,
+      mode: activeMode,
+      is_authenticated: Boolean(user),
+    });
+  }, [activeMode, step, user]);
   const [pkgRef, setPkgRef] = useState<string | null>(initialQuery.pkgRef);
   const [extraCodes, setExtraCodes] = useState<string[]>(initialQuery.extraCodes);
   const [zone, setZone] = useState<ZoneState>({
@@ -662,6 +674,15 @@ export function UnifiedBookFlow() {
       } catch {
         // ignore
       }
+
+      trackEvent(ANALYTICS_EVENTS.BOOKING_CONFIRMED, {
+        payment_mode: modeToUse,
+        slot_type: slot === EXPRESS_SLOT ? "express" : "scheduled",
+        service_count: codes.length,
+        has_package: Boolean(pkg?.id),
+        zone_slug: zone.result?.zone?.slug ?? null,
+        amount_inr: total,
+      });
 
       if (modeToUse === "pay_at_visit") {
         toast.success("Visit confirmed!", {
@@ -1639,6 +1660,7 @@ export function UnifiedBookFlow() {
                         <div className="border-t border-border px-4 py-4 sm:px-5">
                           <RxUploader
                             compact
+                            flow="booking_optional"
                             value={optionalRx}
                             onChange={setOptionalRx}
                             label="Attach optional prescription photo or PDF"

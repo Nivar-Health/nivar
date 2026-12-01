@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { api } from "@/lib/api";
 import { callToastId, type Signalling } from "@/lib/socket";
 import {
   DEFAULT_STUN_SERVERS,
   classifyNetworkQuality,
   type NetworkQualityLevel,
+  type VideoProviderType,
   type VideoSessionConfig,
 } from "@/lib/video-config";
 import {
@@ -178,7 +180,9 @@ async function acquireMedia(
   }
 }
 
-async function fetchVideoConfig(bookingId: string): Promise<{ iceServers: RTCIceServer[]; turnEnabled: boolean }> {
+async function fetchVideoConfig(
+  bookingId: string,
+): Promise<{ iceServers: RTCIceServer[]; turnEnabled: boolean; provider: VideoProviderType }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000);
   try {
@@ -193,9 +197,10 @@ async function fetchVideoConfig(bookingId: string): Promise<{ iceServers: RTCIce
             ...(s.credential ? { credential: s.credential } : {}),
           }))
         : DEFAULT_STUN_SERVERS;
-    return { iceServers: servers, turnEnabled: Boolean(cfg?.turnEnabled) };
+    const provider: VideoProviderType = cfg?.provider === "livekit" ? "livekit" : "webrtc_mesh";
+    return { iceServers: servers, turnEnabled: Boolean(cfg?.turnEnabled), provider };
   } catch {
-    return { iceServers: DEFAULT_STUN_SERVERS, turnEnabled: false };
+    return { iceServers: DEFAULT_STUN_SERVERS, turnEnabled: false, provider: "webrtc_mesh" };
   } finally {
     clearTimeout(timeoutId);
   }
@@ -477,6 +482,8 @@ function CallSession({
   const primaryRemoteVideoRef = useRef<HTMLVideoElement>(null);
   const localRef = useRef<MediaStream | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_STUN_SERVERS);
+  const videoProviderRef = useRef<VideoProviderType>("webrtc_mesh");
+  const videoJoinedTrackedRef = useRef(false);
   const pcsRef = useRef<Map<string, PeerConn>>(new Map());
   const mediaStateRef = useRef({ audio: true, video: true });
   const selfRef = useRef(self);
@@ -667,6 +674,46 @@ function CallSession({
         if (pc.connectionState === "connected") {
           setReconnectingMedia(false);
           sendMediaState(id);
+          if (!videoJoinedTrackedRef.current) {
+            videoJoinedTrackedRef.current = true;
+            void (async () => {
+              let turnRelayed = false;
+              try {
+                const stats = await pc.getStats();
+                const candidateTypes = new Map<string, string>();
+                let activePair: { localCandidateId?: string; remoteCandidateId?: string } | null = null;
+                stats.forEach((report) => {
+                  if (report.type === "local-candidate" || report.type === "remote-candidate") {
+                    const cand = report as { id: string; candidateType?: string };
+                    if (cand.candidateType) candidateTypes.set(cand.id, cand.candidateType);
+                  } else if (report.type === "candidate-pair") {
+                    const pair = report as {
+                      state?: string;
+                      nominated?: boolean;
+                      localCandidateId?: string;
+                      remoteCandidateId?: string;
+                    };
+                    if (pair.state === "succeeded" || pair.nominated) activePair = pair;
+                  }
+                });
+                if (activePair) {
+                  const p = activePair as { localCandidateId?: string; remoteCandidateId?: string };
+                  const localType = p.localCandidateId ? candidateTypes.get(p.localCandidateId) : undefined;
+                  const remoteType = p.remoteCandidateId ? candidateTypes.get(p.remoteCandidateId) : undefined;
+                  if (localType === "relay" || remoteType === "relay") turnRelayed = true;
+                }
+              } catch {
+                // ignore stats errors; still record join
+              }
+              if (!disposed) {
+                trackEvent(ANALYTICS_EVENTS.VIDEO_JOINED, {
+                  role: selfRef.current.role || "guest",
+                  provider: videoProviderRef.current,
+                  turn_relayed: turnRelayed,
+                });
+              }
+            })();
+          }
         } else if (pc.connectionState === "failed") {
           triggerIceRestart(entry);
         }
@@ -763,6 +810,7 @@ function CallSession({
         return;
       }
       iceServersRef.current = videoCfg.iceServers;
+      videoProviderRef.current = videoCfg.provider;
       setTurnEnabled(videoCfg.turnEnabled);
 
       localRef.current = stream;

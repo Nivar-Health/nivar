@@ -18,19 +18,100 @@ export const ANALYTICS_EVENTS = {
 
 export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[keyof typeof ANALYTICS_EVENTS] | (string & {});
 
+const ANON_ID_STORAGE_KEY = "nivar:anon-id";
+const SESSION_ID_STORAGE_KEY = "nivar:ph-session-id";
+const SESSION_TS_STORAGE_KEY = "nivar:ph-session-ts";
+const IDENTIFIED_UID_STORAGE_KEY = "nivar:ph-identified-uid";
+const SESSION_INACTIVITY_MS = 30 * 60 * 1000;
+const ANALYTICS_LIB = "nivar-web-analytics";
+
 interface AnalyticsIdentity {
   distinctId: string;
   role: Role | "guest";
 }
 
 let currentIdentity: AnalyticsIdentity | null = null;
+let lastIdentifiedUserId: string | null = null;
 let cachedAnonId: string | null = null;
+let cachedSessionId: string | null = null;
+let cachedSessionTs = 0;
 
 function getPostHogConfig(): { key: string; host: string } | null {
   const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
   if (!key) return null;
   const host = (process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://eu.i.posthog.com").replace(/\/+$/, "");
   return { key, host };
+}
+
+/** Generate an RFC 9562 UUIDv7 (required by PostHog Web Analytics for `$session_id`). */
+function generateUuidV7(nowMs = Date.now()): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const ts = Math.max(0, Math.floor(nowMs));
+  bytes[0] = Math.floor(ts / 2 ** 40) & 0xff;
+  bytes[1] = Math.floor(ts / 2 ** 32) & 0xff;
+  bytes[2] = (ts >>> 24) & 0xff;
+  bytes[3] = (ts >>> 16) & 0xff;
+  bytes[4] = (ts >>> 8) & 0xff;
+  bytes[5] = ts & 0xff;
+  bytes[6] = (bytes[6] & 0x0f) | 0x70; // version 7
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 9562 variant 10xx
+
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function generateAnonId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return generateUuidV7();
+}
+
+function getStorage(kind: "local" | "session"): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return kind === "local" ? window.localStorage : window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeStorageGet(kind: "local" | "session", key: string): string | null {
+  const storage = getStorage(kind);
+  if (!storage) return null;
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(kind: "local" | "session", key: string, value: string): boolean {
+  const storage = getStorage(kind);
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeStorageRemove(kind: "local" | "session", key: string): void {
+  const storage = getStorage(kind);
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export interface ParsedSentryDsn {
@@ -61,54 +142,296 @@ export function parseSentryDsn(dsn: string | null | undefined): ParsedSentryDsn 
   }
 }
 
-function getOrCreateAnonId(): string {
+/** Persistent cookie-free anonymous visitor ID stored in localStorage (falling back to sessionStorage/memory). */
+export function getOrCreateAnonId(): string {
   if (cachedAnonId) return cachedAnonId;
   if (typeof window !== "undefined") {
-    try {
-      const stored = window.sessionStorage.getItem("nivar:anon-id");
-      if (stored) {
-        cachedAnonId = stored;
-        return stored;
-      }
-      const next = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `anon-${Date.now()}`;
-      window.sessionStorage.setItem("nivar:anon-id", next);
-      cachedAnonId = next;
-      return next;
-    } catch {
-      // ignore storage errors
+    const fromLocal = safeStorageGet("local", ANON_ID_STORAGE_KEY);
+    if (fromLocal) {
+      cachedAnonId = fromLocal;
+      return fromLocal;
     }
+    const fromSession = safeStorageGet("session", ANON_ID_STORAGE_KEY);
+    if (fromSession) {
+      safeStorageSet("local", ANON_ID_STORAGE_KEY, fromSession);
+      cachedAnonId = fromSession;
+      return fromSession;
+    }
+    const next = generateAnonId();
+    if (!safeStorageSet("local", ANON_ID_STORAGE_KEY, next)) {
+      safeStorageSet("session", ANON_ID_STORAGE_KEY, next);
+    }
+    cachedAnonId = next;
+    return next;
   }
-  cachedAnonId = `anon-${Date.now()}`;
+  cachedAnonId = generateAnonId();
   return cachedAnonId;
 }
 
-/** Identify the current session strictly by pseudonymous internal UUID + role (zero PII). */
+function rotateAnonId(): string {
+  const next = generateAnonId();
+  cachedAnonId = next;
+  if (typeof window !== "undefined") {
+    if (!safeStorageSet("local", ANON_ID_STORAGE_KEY, next)) {
+      safeStorageSet("session", ANON_ID_STORAGE_KEY, next);
+    } else {
+      safeStorageRemove("session", ANON_ID_STORAGE_KEY);
+    }
+  }
+  return next;
+}
+
+/** Cookie-free session ID (UUIDv7) stored in sessionStorage with a 30-min rolling inactivity window. */
+export function getOrCreateSessionId(nowMs = Date.now()): string {
+  if (typeof window !== "undefined") {
+    const storedId = safeStorageGet("session", SESSION_ID_STORAGE_KEY);
+    const storedTsRaw = safeStorageGet("session", SESSION_TS_STORAGE_KEY);
+    const storedTs = storedTsRaw ? Number(storedTsRaw) : Number.NaN;
+    if (storedId && Number.isFinite(storedTs) && nowMs - storedTs < SESSION_INACTIVITY_MS) {
+      safeStorageSet("session", SESSION_TS_STORAGE_KEY, String(nowMs));
+      cachedSessionId = storedId;
+      cachedSessionTs = nowMs;
+      return storedId;
+    }
+    const next = generateUuidV7(nowMs);
+    safeStorageSet("session", SESSION_ID_STORAGE_KEY, next);
+    safeStorageSet("session", SESSION_TS_STORAGE_KEY, String(nowMs));
+    cachedSessionId = next;
+    cachedSessionTs = nowMs;
+    return next;
+  }
+
+  if (cachedSessionId && nowMs - cachedSessionTs < SESSION_INACTIVITY_MS) {
+    cachedSessionTs = nowMs;
+    return cachedSessionId;
+  }
+  const next = generateUuidV7(nowMs);
+  cachedSessionId = next;
+  cachedSessionTs = nowMs;
+  return next;
+}
+
+function rotateSessionId(nowMs = Date.now()): string {
+  const next = generateUuidV7(nowMs);
+  cachedSessionId = next;
+  cachedSessionTs = nowMs;
+  if (typeof window !== "undefined") {
+    safeStorageSet("session", SESSION_ID_STORAGE_KEY, next);
+    safeStorageSet("session", SESSION_TS_STORAGE_KEY, String(nowMs));
+  }
+  return next;
+}
+
+function sanitizeAnalyticsPath(rawPath: string | null | undefined): string {
+  const cleaned = scrubPhiString(sanitizeRoutePath(rawPath));
+  if (!cleaned) return "/";
+  return cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
+}
+
+function extractOriginAndHost(
+  explicitOrigin: string | undefined,
+  rawPathname: string | undefined,
+): { origin: string; host: string } | null {
+  const tryParse = (candidate: string | undefined): { origin: string; host: string } | null => {
+    if (!candidate || !/^https?:\/\//i.test(candidate.trim())) return null;
+    try {
+      const u = new URL(candidate.trim());
+      if (!u.host || u.origin === "null") return null;
+      return { origin: u.origin, host: u.host };
+    } catch {
+      return null;
+    }
+  };
+
+  const fromExplicit = tryParse(explicitOrigin);
+  if (fromExplicit) return fromExplicit;
+
+  if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null" && window.location.host) {
+    return { origin: window.location.origin, host: window.location.host };
+  }
+
+  return tryParse(rawPathname);
+}
+
+function sanitizeReferrerInfo(rawReferrer: string | null | undefined): {
+  $referring_domain: string;
+  $referrer: string;
+} {
+  if (!rawReferrer?.trim()) {
+    return { $referring_domain: "$direct", $referrer: "$direct" };
+  }
+  try {
+    const u = new URL(rawReferrer.trim());
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname) {
+      return {
+        $referring_domain: u.hostname.toLowerCase(),
+        $referrer: u.origin,
+      };
+    }
+  } catch {
+    // ignore malformed referrer
+  }
+  return { $referring_domain: "$direct", $referrer: "$direct" };
+}
+
+function sendPostHogPayload(
+  cfg: { key: string; host: string },
+  payload: Record<string, unknown>,
+  opts: { isPageLeave?: boolean } = {},
+): void {
+  const body = JSON.stringify(payload);
+  const url = `${cfg.host}/capture/`;
+
+  const sendBeaconFallback = () => {
+    if (!opts.isPageLeave) return;
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      try {
+        navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }));
+      } catch {
+        // Analytics must never crash user flows
+      }
+    }
+  };
+
+  try {
+    if (typeof fetch === "function") {
+      void fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true,
+      }).catch(() => {
+        sendBeaconFallback();
+      });
+      return;
+    }
+    sendBeaconFallback();
+  } catch {
+    sendBeaconFallback();
+  }
+}
+
+/** Build a PHI-safe PostHog `$identify` payload (strictly pseudonymous UUID + role only). */
+export function buildPostHogIdentifyPayload(
+  userId: string,
+  role: Role,
+  anonId: string,
+  opts: { apiKey?: string; sessionId?: string } = {},
+): Record<string, unknown> {
+  return {
+    api_key: opts.apiKey ?? "",
+    event: "$identify",
+    distinct_id: userId,
+    properties: {
+      ...(anonId && anonId !== userId ? { $anon_distinct_id: anonId } : {}),
+      $set: { role },
+      $session_id: opts.sessionId ?? getOrCreateSessionId(),
+      $lib: ANALYTICS_LIB,
+      role,
+      app: "nivar-web",
+    },
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Identify the current session strictly by pseudonymous internal UUID + role (zero PII).
+ * Emits a deduplicated PostHog `$identify` event once per session when switching from anonymous to signed-in.
+ */
 export function identifyAnalyticsUser(userId: string, role: Role): void {
   if (!userId) return;
   currentIdentity = { distinctId: userId, role };
+
+  const storedIdentified =
+    typeof window !== "undefined" ? safeStorageGet("session", IDENTIFIED_UID_STORAGE_KEY) : null;
+  if (lastIdentifiedUserId === userId || storedIdentified === userId) {
+    lastIdentifiedUserId = userId;
+    return;
+  }
+
+  lastIdentifiedUserId = userId;
+  if (typeof window !== "undefined") {
+    safeStorageSet("session", IDENTIFIED_UID_STORAGE_KEY, userId);
+  }
+
+  const cfg = getPostHogConfig();
+  if (!cfg) return;
+
+  const anonId = getOrCreateAnonId();
+  const payload = buildPostHogIdentifyPayload(userId, role, anonId, { apiKey: cfg.key });
+  sendPostHogPayload(cfg, payload);
 }
 
-/** Clear analytics identity on sign-out. */
+/** Clear analytics identity and rotate session + anonymous IDs on sign-out (safe for shared clinical kiosks). */
 export function resetAnalyticsUser(): void {
   currentIdentity = null;
+  lastIdentifiedUserId = null;
+  if (typeof window !== "undefined") {
+    safeStorageRemove("session", IDENTIFIED_UID_STORAGE_KEY);
+  }
+  rotateSessionId();
+  rotateAnonId();
+}
+
+export interface PostHogPayloadOptions {
+  distinctId?: string;
+  role?: Role | "guest";
+  pathname?: string;
+  apiKey?: string;
+  sessionId?: string;
+  origin?: string;
+  referrer?: string;
 }
 
 /** Build a PHI-scrubbed PostHog capture payload (pure helper, unit-testable). */
 export function buildPostHogPayload(
   event: string,
   properties: Record<string, unknown> = {},
-  opts: { distinctId?: string; role?: Role | "guest"; pathname?: string; apiKey?: string } = {},
+  opts: PostHogPayloadOptions = {},
 ): Record<string, unknown> {
   const safeProps = scrubPhiObject(properties);
-  const path = sanitizeRoutePath(opts.pathname ?? (typeof window !== "undefined" ? window.location.pathname : "/"));
+  const rawPath = opts.pathname ?? (typeof window !== "undefined" ? window.location.pathname : "/");
+  const path = sanitizeAnalyticsPath(rawPath);
+  const originInfo = extractOriginAndHost(opts.origin, opts.pathname);
+  const currentUrl = originInfo ? `${originInfo.origin}${path}` : path;
+  const sessionId = opts.sessionId ?? getOrCreateSessionId();
+
+  const referrerProps =
+    opts.referrer !== undefined
+      ? sanitizeReferrerInfo(opts.referrer)
+      : typeof document !== "undefined"
+        ? sanitizeReferrerInfo(document.referrer)
+        : {};
+
+  const viewportProps: Record<string, number> = {};
+  if (typeof window !== "undefined") {
+    if (Number.isFinite(window.innerWidth) && window.innerWidth > 0) {
+      viewportProps.$viewport_width = window.innerWidth;
+    }
+    if (Number.isFinite(window.innerHeight) && window.innerHeight > 0) {
+      viewportProps.$viewport_height = window.innerHeight;
+    }
+    if (window.screen && Number.isFinite(window.screen.width) && window.screen.width > 0) {
+      viewportProps.$screen_width = window.screen.width;
+    }
+    if (window.screen && Number.isFinite(window.screen.height) && window.screen.height > 0) {
+      viewportProps.$screen_height = window.screen.height;
+    }
+  }
+
   return {
     api_key: opts.apiKey ?? "",
     event: scrubPhiString(event),
     distinct_id: opts.distinctId ?? currentIdentity?.distinctId ?? getOrCreateAnonId(),
     properties: {
       ...safeProps,
-      $current_url: path,
+      $current_url: currentUrl,
+      ...(originInfo ? { $host: originInfo.host } : {}),
       $pathname: path,
+      $session_id: sessionId,
+      $lib: ANALYTICS_LIB,
+      ...referrerProps,
+      ...viewportProps,
       role: opts.role ?? currentIdentity?.role ?? "guest",
       clinical_route: isClinicalPhiRoute(path),
       app: "nivar-web",
@@ -121,32 +444,32 @@ export function buildPostHogPayload(
 export function trackEvent(
   event: AnalyticsEventName,
   properties: Record<string, unknown> = {},
-  opts: { distinctId?: string; role?: Role | "guest"; pathname?: string } = {},
+  opts: Omit<PostHogPayloadOptions, "apiKey"> = {},
 ): void {
   const cfg = getPostHogConfig();
   if (!cfg) return;
   const payload = buildPostHogPayload(event, properties, { ...opts, apiKey: cfg.key });
-  const body = JSON.stringify(payload);
-
-  try {
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      navigator.sendBeacon(`${cfg.host}/capture/`, new Blob([body], { type: "application/json" }));
-      return;
-    }
-    void fetch(`${cfg.host}/capture/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      keepalive: true,
-    }).catch(() => {});
-  } catch {
-    // Analytics must never crash user flows
-  }
+  sendPostHogPayload(cfg, payload);
 }
 
-/** Manual sanitized pageview tracker (strips UUIDs and report share tokens). */
+/** Manual sanitized pageview tracker (strips UUIDs, booking codes, query params, and report share tokens). */
 export function trackPageView(pathname: string): void {
-  trackEvent("$pageview", { pathname: sanitizeRoutePath(pathname) }, { pathname });
+  trackEvent("$pageview", { pathname: sanitizeAnalyticsPath(pathname) }, { pathname });
+}
+
+/** Manual sanitized pageleave tracker for PostHog Web Analytics bounce rate & time-on-page accuracy. */
+export function trackPageLeave(pathname: string, durationMs?: number): void {
+  const cfg = getPostHogConfig();
+  if (!cfg) return;
+  const safePath = sanitizeAnalyticsPath(pathname);
+  const props: Record<string, unknown> = {
+    pathname: safePath,
+    ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0
+      ? { duration_ms: Math.round(durationMs) }
+      : {}),
+  };
+  const payload = buildPostHogPayload("$pageleave", props, { pathname, apiKey: cfg.key });
+  sendPostHogPayload(cfg, payload, { isPageLeave: true });
 }
 
 /** Build a PHI-scrubbed Sentry envelope string (pure helper, unit-testable). */

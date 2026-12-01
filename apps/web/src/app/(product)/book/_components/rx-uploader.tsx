@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Camera, CheckCircle2, FileText, LoaderCircle, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { API_BASE, tokenStore } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +27,12 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function rxSizeBucket(bytes: number): "<500kb" | "500kb-2mb" | ">2mb" {
+  if (bytes < 500 * 1024) return "<500kb";
+  if (bytes <= 2 * 1024 * 1024) return "500kb-2mb";
+  return ">2mb";
 }
 
 async function decodeImage(file: File): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; cleanup: () => void }> {
@@ -153,6 +160,7 @@ export function RxUploader({
   value,
   onChange,
   compact = false,
+  flow,
   label = "Doctor's prescription (photo or PDF)",
   helper = "Take a clear photo or upload JPG, PNG, WebP, or PDF (auto-compressed for fast upload).",
   id,
@@ -160,12 +168,14 @@ export function RxUploader({
   value: UploadedRx | null;
   onChange: (rx: UploadedRx | null) => void;
   compact?: boolean;
+  flow?: string;
   label?: string;
   helper?: string;
   id?: string;
 }) {
   const uid = useId();
   const fieldId = id ?? `${uid}-rx`;
+  const resolvedFlow = flow ?? (compact ? "booking_optional" : "rx_quote");
   const galleryRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -223,11 +233,20 @@ export function RxUploader({
       const previewUrl = prepared.mimeType.startsWith("image/") ? URL.createObjectURL(prepared.blob) : null;
       previewUrlRef.current = previewUrl;
 
+      const uploadedMime = data.mimeType || prepared.mimeType;
+      const uploadedSize = data.sizeBytes ?? prepared.blob.size;
+
+      trackEvent(ANALYTICS_EVENTS.RX_UPLOADED, {
+        mime_type: uploadedMime,
+        size_bucket: rxSizeBucket(uploadedSize),
+        flow: resolvedFlow,
+      });
+
       onChange({
         fileId: data.fileId,
         filename: data.filename || prepared.filename,
-        mimeType: data.mimeType || prepared.mimeType,
-        sizeBytes: data.sizeBytes ?? prepared.blob.size,
+        mimeType: uploadedMime,
+        sizeBytes: uploadedSize,
         expiresAt: data.expiresAt,
         previewUrl,
         compressedFromBytes: prepared.compressedFromBytes,

@@ -49,6 +49,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { API_BASE, api, errorMessage, tokenStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
@@ -1337,6 +1338,14 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
         ...(npsScore !== null ? { npsScore } : {}),
         ...(Object.keys(cleanedSubs).length > 0 ? { subRatings: cleanedSubs } : {}),
         ...(selectedTags.length > 0 ? { tags: selectedTags } : {}),
+      });
+      const isLowScore = score <= 3 || (npsScore !== null && npsScore <= 6);
+      trackEvent(ANALYTICS_EVENTS.FEEDBACK_SUBMITTED, {
+        source: "post_visit",
+        category: "visit_care",
+        overall_rating: score,
+        nps_score: npsScore,
+        is_low_score: isLowScore,
       });
       setBooking(next);
       toast.success("Thank you for your feedback");
