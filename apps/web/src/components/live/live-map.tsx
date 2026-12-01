@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Navigation } from "lucide-react";
 import { encodeDigipin, type RouteEtaResult } from "@/lib/maps";
 import { cn } from "@/lib/utils";
 import { etaMinutes, formatDistance, haversineKm, type LatLng } from "./geo";
+import { GOOGLE_MAPS_BROWSER_KEY } from "./google-maps-loader";
 
 export { buildRoute, etaMinutes, formatDistance, haversineKm, simulateDrive } from "./geo";
 export type { DriveOptions, LatLng } from "./geo";
@@ -61,10 +62,15 @@ const LiveMapInner = dynamic(() => import("./live-map-inner"), {
   loading: () => <MapSkeleton height="100%" />,
 });
 
+const GoogleLiveMapInner = dynamic(() => import("./google-live-map-inner"), {
+  ssr: false,
+  loading: () => <MapSkeleton height="100%" />,
+});
+
 /**
  * Live tracking map: patient home pin, nurse avatar that glides between
  * position updates, traffic-aware two-wheeler ETA, road-snapped polyline,
- * and India Post DIGIPIN chip. Client-only (Leaflet).
+ * and India Post DIGIPIN chip. Client-only (Google Maps JS with Leaflet fallback).
  */
 export function LiveMap({
   home,
@@ -81,6 +87,10 @@ export function LiveMap({
   const km = hasValidHome && hasValidNurse && nurse ? haversineKm(nurse, home) : null;
   const shouldFetchRoute = Boolean(hasValidHome && hasValidNurse && km !== null && km >= 0.08);
   const first = nurseName?.trim().split(/\s+/)[0];
+
+  const [googleFailed, setGoogleFailed] = useState(false);
+  const handleGoogleLoadError = useCallback(() => setGoogleFailed(true), []);
+  const useGoogleMap = Boolean(GOOGLE_MAPS_BROWSER_KEY) && !googleFailed;
 
   const [routeState, setRouteState] = useState<{
     homeLat: number;
@@ -227,19 +237,32 @@ export function LiveMap({
     <div
       className={cn(
         "relative isolate overflow-hidden rounded-2xl border border-border bg-muted",
-        touchScrollsPage && TOUCH_SCROLLS_PAGE,
+        touchScrollsPage && !useGoogleMap && TOUCH_SCROLLS_PAGE,
         className,
       )}
       style={{ height }}
     >
-      <LiveMapInner
-        home={home}
-        nurse={nurse}
-        nurseName={nurseName}
-        routePoints={route?.polyline}
-        height="100%"
-        dense={dense}
-      />
+      {useGoogleMap ? (
+        <GoogleLiveMapInner
+          home={home}
+          nurse={nurse}
+          nurseName={nurseName}
+          routePoints={route?.polyline}
+          height="100%"
+          dense={dense}
+          touchScrollsPage={touchScrollsPage}
+          onLoadError={handleGoogleLoadError}
+        />
+      ) : (
+        <LiveMapInner
+          home={home}
+          nurse={nurse}
+          nurseName={nurseName}
+          routePoints={route?.polyline}
+          height="100%"
+          dense={dense}
+        />
+      )}
       {showEta && km !== null && (
         <div className="pointer-events-none absolute top-3 left-3 z-[500] flex items-center gap-2.5 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-soft backdrop-blur">
           <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
