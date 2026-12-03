@@ -1,5 +1,6 @@
 // Shared test helpers: tiny authed HTTP client, Supabase sign-in for staff and demo customers,
 // a service-role client for cleanup, and booking fixtures.
+import { randomInt } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Booking, User } from "../src/lib/types.ts";
 import { addDays, todayIST } from "../src/server/time.ts";
@@ -34,8 +35,12 @@ export interface Res {
   body: Json;
 }
 
+// The API rate-limits OTP requests per client address in server memory, and the suite shares one dev
+// server across test files and reruns. Each test process is its own client, as it would be in production.
+const CLIENT_IP = `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
+
 async function call(method: string, url: string, token: string | null, body?: unknown): Promise<Res> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "x-forwarded-for": CLIENT_IP };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
   const res = await fetch(`${BASE_URL}${url}`, {
@@ -110,11 +115,16 @@ export async function staffToken(email: string, password = PASSWORD): Promise<Se
   return { token, user: await me(token) };
 }
 
-/** Request an OTP through the API, then verify it with Supabase (test numbers only). */
+/**
+ * Sign a customer in with the demo OTP, straight through Supabase Auth (test numbers only).
+ * Not through POST /api/auth/otp/request: that route allows 5 requests per phone per 15 minutes,
+ * fewer than the suite needs sessions. auth.test.ts covers the route itself.
+ */
 export async function customerToken(phone: string): Promise<Session> {
-  const req = await anon.post("/api/auth/otp/request", { phone });
-  if (req.status !== 200) throw new Error(`otp request ${phone} failed: ${req.status} ${JSON.stringify(req.body)}`);
-  const { data, error } = await anonClient().auth.verifyOtp({ phone: `+91${phone}`, token: DEMO_OTP, type: "sms" });
+  const sb = anonClient();
+  const req = await sb.auth.signInWithOtp({ phone: `+91${phone}` });
+  if (req.error) throw new Error(`otp request ${phone} failed: ${req.error.message}`);
+  const { data, error } = await sb.auth.verifyOtp({ phone: `+91${phone}`, token: DEMO_OTP, type: "sms" });
   if (error || !data.session) throw new Error(`otp verify ${phone} failed: ${error?.message ?? "no session"}`);
   const token = data.session.access_token;
   refreshTokens.set(token, data.session.refresh_token);
