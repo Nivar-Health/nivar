@@ -113,7 +113,7 @@ export function CallbackNriFlow({
   if (submitted) {
     const refCode = `${isNri ? "NRI" : "CB"}-${submitted.id.slice(0, 8).toUpperCase()}`;
     return (
-      <div className="mx-auto max-w-2xl animate-fade-up rounded-3xl border border-border bg-card p-6 shadow-soft sm:p-8">
+      <div className="mx-auto max-w-2xl animate-fade-up rounded-3xl border border-border bg-card p-6 sm:p-8">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-success-bg text-success">
             <CheckCircle2 className="size-6" aria-hidden />
@@ -179,7 +179,7 @@ export function CallbackNriFlow({
 
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <form onSubmit={submit} className="space-y-5 rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6" noValidate>
+      <form onSubmit={submit} className="space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6" noValidate>
         <input
           type="text"
           name="website"
@@ -203,7 +203,7 @@ export function CallbackNriFlow({
             }}
             className={cn(
               "flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors outline-none focus-ring",
-              !isNri ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              !isNri ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <PhoneCall className="size-4 shrink-0" aria-hidden />
@@ -220,7 +220,7 @@ export function CallbackNriFlow({
             }}
             className={cn(
               "flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors outline-none focus-ring",
-              isNri ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              isNri ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <Globe2 className="size-4 shrink-0" aria-hidden />
@@ -426,7 +426,7 @@ export function CallbackNriFlow({
       </form>
 
       <aside className="space-y-4 lg:sticky lg:top-24">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-soft">
+        <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-small font-semibold text-foreground">Built for families &amp; elderly parents</p>
           <ul className="mt-3 space-y-2.5 text-sm text-foreground-2">
             <li className="flex items-start gap-2">
@@ -445,7 +445,7 @@ export function CallbackNriFlow({
         </div>
 
         {waHref && (
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
+          <div className="rounded-2xl border border-border bg-card p-4">
             <p className="text-sm font-semibold text-foreground">Instant WhatsApp concierge</p>
             <p className="mt-0.5 text-sm text-muted-foreground">
               Message our HSR Layout care desk directly from anywhere in the world.

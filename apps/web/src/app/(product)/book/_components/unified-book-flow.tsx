@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -28,6 +29,9 @@ import {
   Sparkles,
   Stethoscope,
   Upload,
+  Sun,
+  Sunrise,
+  Sunset,
   UserRound,
   UsersRound,
   Video,
@@ -89,7 +93,9 @@ import {
   IndiaTimeNote,
   RELATION_LABEL,
   Surface,
+  DateLeaf,
   ageFromDob,
+  packagePhoto,
   serviceIcon,
   serviceMap,
 } from "@/app/(product)/app/_components/shared";
@@ -109,10 +115,13 @@ interface FamilyDraft {
   relation: Exclude<Relation, "self"> | "";
 }
 
+type Step = 0 | 1 | 2 | 3;
+
 const STEPS = [
-  { title: "Service, area & slot", short: "Service & Slot", mobileShort: "Service" },
-  { title: "Patient & visit address", short: "Patient & Address", mobileShort: "Details" },
-  { title: "Review & confirm", short: "Review & Confirm", mobileShort: "Confirm" },
+  { title: "Choose a check-up", short: "Check-up", lede: "Every visit includes a KSNC registered nurse and no travel fee." },
+  { title: "Pick a time", short: "Time", lede: "Check that we cover your area, then choose when the nurse arrives." },
+  { title: "Who and where", short: "Details", lede: "Tell us who the nurse is visiting and where." },
+  { title: "Review and confirm", short: "Confirm", lede: "Check the details before you confirm." },
 ] as const;
 
 const QUOTE_SERVICE_TO_CATEGORY: Record<string, string> = {
@@ -123,9 +132,9 @@ const QUOTE_SERVICE_TO_CATEGORY: Record<string, string> = {
 };
 
 const SLOT_GROUPS = [
-  { label: "Morning", from: 7, to: 12 },
-  { label: "Afternoon", from: 12, to: 16 },
-  { label: "Evening", from: 16, to: 21 },
+  { label: "Morning", icon: Sunrise, from: 7, to: 12 },
+  { label: "Afternoon", icon: Sun, from: 12, to: 16 },
+  { label: "Evening", icon: Sunset, from: 16, to: 21 },
 ];
 
 const GENDER_OPTIONS = (["male", "female", "other"] as const).map((g) => ({ value: g, label: GENDER_LABEL[g] }));
@@ -198,7 +207,8 @@ function defaultStartDate(): string {
   return tooLate ? addDays(now.date, 1) : now.date;
 }
 
-const CHOICE_CARD = "rounded-2xl border bg-card text-left transition-colors outline-none focus-ring";
+const CHOICE_CARD =
+  "rounded-2xl border bg-card text-left transition duration-150 outline-none focus-ring active:scale-[0.985] motion-reduce:transform-none";
 const chosen = (on: boolean) => (on ? "border-primary ring-1 ring-primary" : "border-border hover:border-primary/40");
 const tile = (on: boolean) => (on ? "bg-primary text-primary-foreground" : "border border-border bg-card text-foreground");
 
@@ -301,7 +311,7 @@ export function UnifiedBookFlow() {
   }, []);
 
   // Step 1 state: service, zone, date & slot
-  const [step, setStep] = useState<0 | 1 | 2>(0);
+  const [step, setStep] = useState<Step>(0);
   const lastTrackedStepRef = useRef<string | null>(null);
   useEffect(() => {
     const key = `${activeMode}:${step}`;
@@ -445,6 +455,7 @@ export function UnifiedBookFlow() {
   const [createdPrepaid, setCreatedPrepaid] = useState<Booking | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [attemptedStep, setAttemptedStep] = useState<number | null>(null);
+  const [testsOpenChosen, setTestsOpenChosen] = useState<boolean | null>(null);
 
   const titleRef = useRef<HTMLHeadingElement>(null);
 
@@ -497,6 +508,8 @@ export function UnifiedBookFlow() {
     [catalog.packages, pkgRef],
   );
   const included: ServiceCode[] = pkg?.serviceCodes ?? [];
+  // Single tests stay folded under the packages until asked for, unless they are all there is or one is already picked.
+  const testsOpen = testsOpenChosen ?? (extraCodes.length > 0 || (catalogLoaded && catalog.packages.length === 0));
   const extras = extraCodes.filter(
     (c) => c in servicesByCode && servicesByCode[c]?.pricingMode !== "quote_required" && !included.includes(c),
   );
@@ -576,7 +589,14 @@ export function UnifiedBookFlow() {
     }
   }
 
-  const activeProblems = step === 0 ? step1Problems : step === 1 ? step2Problems : [];
+  const activeProblems =
+    step === 0
+      ? step1Problems.filter((p) => p.target === "step1-services")
+      : step === 1
+        ? step1Problems.filter((p) => p.target !== "step1-services")
+        : step === 2
+          ? step2Problems
+          : [];
   const showProblems = attemptedStep === step && activeProblems.length > 0;
 
   const scrollToStepTop = () => {
@@ -584,7 +604,7 @@ export function UnifiedBookFlow() {
     window.setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 120);
   };
 
-  const goStep = (next: 0 | 1 | 2) => {
+  const goStep = (next: Step) => {
     setAttemptedStep(null);
     setPlaceError(null);
     setPayAtVisitLimitHit(false);
@@ -593,25 +613,16 @@ export function UnifiedBookFlow() {
   };
 
   const handleNext = () => {
-    if (step === 0) {
-      if (step1Problems.length > 0) {
-        setAttemptedStep(0);
-        document.getElementById(step1Problems[0].target)?.scrollIntoView({ behavior: "smooth", block: "center" });
-        return;
-      }
-      goStep(1);
+    if (step === 3) {
+      void confirmBooking();
       return;
     }
-    if (step === 1) {
-      if (step2Problems.length > 0) {
-        setAttemptedStep(1);
-        document.getElementById(step2Problems[0].target)?.scrollIntoView({ behavior: "smooth", block: "center" });
-        return;
-      }
-      goStep(2);
+    if (activeProblems.length > 0) {
+      setAttemptedStep(step);
+      document.getElementById(activeProblems[0].target)?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    void confirmBooking();
+    goStep((step + 1) as Step);
   };
 
   const switchToQuoteService = (svc: Service) => {
@@ -627,7 +638,7 @@ export function UnifiedBookFlow() {
       return;
     }
     if (!slot) {
-      goStep(0);
+      goStep(1);
       return;
     }
     const modeToUse: PaymentMode = onlinePaymentEnabled ? (overrideMode ?? paymentMode) : "pay_at_visit";
@@ -686,7 +697,7 @@ export function UnifiedBookFlow() {
 
       if (modeToUse === "pay_at_visit") {
         toast.success("Visit confirmed!", {
-          description: `${booking.code} confirmed — pay by UPI QR or cash when your nurse arrives.`,
+          description: `${booking.code} confirmed. Pay by UPI QR or cash when your nurse arrives.`,
         });
         router.replace(`/app/bookings/${booking.id}`);
         return;
@@ -713,7 +724,7 @@ export function UnifiedBookFlow() {
         if (err.code === "slot_unavailable") {
           setSlot(null);
           setSlotNonce((n) => n + 1);
-          setStep(0);
+          setStep(1);
           toast.error("That slot was just taken", { description: "Please pick another available slot." });
           return;
         }
@@ -745,9 +756,11 @@ export function UnifiedBookFlow() {
 
   const primaryCtaLabel =
     step === 0
-      ? "Continue to patient details"
+      ? "Pick a time"
       : step === 1
-        ? "Review booking"
+        ? "Continue to your details"
+        : step === 2
+          ? "Review booking"
         : effectivePaymentMode === "pay_at_visit"
           ? total > 0
             ? `Confirm visit · Pay ${formatINR(total)} at home`
@@ -762,12 +775,12 @@ export function UnifiedBookFlow() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div className="flex min-h-dvh flex-col bg-neutral-100 text-foreground">
       {/* Clean Nivar Teal public booking header */}
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:h-16 sm:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="rounded-lg outline-none focus-ring" aria-label="Nivar Health home">
+            <Link href={isSignedInCustomer ? "/app" : "/"} className="rounded-lg outline-none focus-ring" aria-label="Nivar Health home">
               <Logo size="sm" />
             </Link>
             <span className="hidden h-5 w-px bg-border sm:block" aria-hidden />
@@ -803,7 +816,7 @@ export function UnifiedBookFlow() {
         {/* Top Mode Switcher: Book a Visit | Upload Prescription | Callback / Outside India */}
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 ref={titleRef} tabIndex={-1} className="font-display text-[1.75rem] leading-tight font-semibold outline-none sm:text-3xl">
+            <h1 ref={titleRef} tabIndex={-1} className="font-display text-xl leading-tight font-semibold outline-none sm:text-3xl">
               {activeMode === "book"
                 ? STEPS[step].title
                 : activeMode === "rx"
@@ -812,24 +825,26 @@ export function UnifiedBookFlow() {
             </h1>
             <p className="mt-1 text-small text-foreground-2">
               {activeMode === "book"
-                ? "Guest-first booking — check coverage, pick your slot, and verify mobile only when confirming."
+                ? `${STEPS[step].lede}${step === 0 && !isSignedInCustomer ? " You verify your mobile number only at the end." : ""}`
                 : activeMode === "rx"
-                  ? "For injections, IV drips, wound care & blood tests — zero OTP required."
+                  ? "For injections, IV drips, wound care and blood tests. No OTP needed."
                   : "Speak with a Bengaluru care coordinator or book remotely for parents from abroad."}
             </p>
           </div>
         </div>
 
+        {/* Choosing a track belongs to the start; later steps keep the screen for the task in hand. */}
+        {(activeMode !== "book" || step === 0) && (
         <div
           role="tablist"
           aria-label="Booking track"
-          className="mb-6 grid grid-cols-1 gap-2 rounded-2xl border border-border bg-card p-1.5 shadow-xs sm:grid-cols-3"
+          className="mb-6 flex gap-0.5 rounded-2xl border border-border bg-card p-1 sm:grid sm:grid-cols-3 sm:gap-2 sm:p-1.5"
         >
           {(
             [
-              { id: "book" as const, label: "Book a Visit", sub: "ECG, Vitals & Check-ups", icon: HeartPulse },
-              { id: "rx" as const, label: "Upload Prescription", sub: "Injections, IV, Wound, Labs", icon: Upload },
-              { id: "callback" as const, label: "Callback / Outside India", sub: "Coordinator & NRI desk", icon: PhoneCall },
+              { id: "book" as const, label: "Book a visit", sub: "ECG, vitals and check-ups", icon: HeartPulse },
+              { id: "rx" as const, label: "Upload prescription", sub: "Injections, IV, wound care, labs", icon: Upload },
+              { id: "callback" as const, label: "Callback or abroad", sub: "Coordinator and NRI desk", icon: PhoneCall },
             ] as const
           ).map((t) => {
             const selected = activeMode === t.id;
@@ -842,23 +857,23 @@ export function UnifiedBookFlow() {
                 aria-selected={selected}
                 onClick={() => setActiveMode(t.id)}
                 className={cn(
-                  "flex min-h-13 items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors outline-none focus-ring",
+                  "flex min-h-11 flex-auto flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-1.5 text-center transition-colors outline-none focus-ring sm:flex-row sm:justify-start sm:gap-3 sm:px-3.5 sm:text-left",
                   selected
-                    ? "bg-primary text-primary-foreground shadow-xs"
+                    ? "bg-primary text-primary-foreground"
                     : "bg-transparent text-foreground hover:bg-muted/70",
                 )}
               >
                 <span
                   className={cn(
-                    "grid size-9 shrink-0 place-items-center rounded-lg",
+                    "hidden size-9 shrink-0 place-items-center rounded-lg sm:grid",
                     selected ? "bg-primary-foreground/15 text-primary-foreground" : "bg-accent text-primary",
                   )}
                 >
                   <Icon className="size-4" aria-hidden />
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-small leading-tight font-semibold">{t.label}</span>
-                  <span className={cn("block truncate text-caption", selected ? "text-primary-foreground/80" : "text-muted-foreground")}>
+                  <span className="block text-xs leading-tight font-semibold tracking-tight whitespace-nowrap sm:text-small sm:tracking-normal sm:whitespace-normal">{t.label}</span>
+                  <span className={cn("hidden truncate text-caption sm:block", selected ? "text-primary-foreground/80" : "text-muted-foreground")}>
                     {t.sub}
                   </span>
                 </span>
@@ -866,6 +881,7 @@ export function UnifiedBookFlow() {
             );
           })}
         </div>
+        )}
 
         {/* TRACK 2: 1-Screen Prescription Upload Fast-Track */}
         {activeMode === "rx" && (
@@ -897,7 +913,7 @@ export function UnifiedBookFlow() {
           <>
             {/* 3-step progress bar */}
             <nav aria-label="Booking progress" className="mb-6">
-              <ol className="grid grid-cols-3 gap-2">
+              <ol className="grid grid-cols-4 gap-2">
                 {STEPS.map((s, i) => {
                   const done = i < step;
                   const current = i === step;
@@ -907,7 +923,7 @@ export function UnifiedBookFlow() {
                       <button
                         type="button"
                         disabled={!clickable}
-                        onClick={() => clickable && goStep(i as 0 | 1 | 2)}
+                        onClick={() => clickable && goStep(i as Step)}
                         className={cn(
                           "w-full text-left outline-none focus-ring rounded-lg",
                           clickable ? "cursor-pointer" : "cursor-default",
@@ -923,6 +939,8 @@ export function UnifiedBookFlow() {
                           <span
                             className={cn(
                               "tabular grid size-5 shrink-0 place-items-center rounded-full text-caption",
+                              // Four labels share a phone's width: the bar above already shows the order.
+                              "max-sm:hidden",
                               done
                                 ? "bg-primary text-primary-foreground"
                                 : current
@@ -933,8 +951,7 @@ export function UnifiedBookFlow() {
                             {done ? <Check className="size-3" strokeWidth={3} aria-hidden /> : i + 1}
                           </span>
                           <span className={cn("whitespace-nowrap", current || done ? "text-foreground" : "text-muted-foreground")}>
-                            <span className="sm:hidden">{s.mobileShort}</span>
-                            <span className="hidden sm:inline">{s.short}</span>
+                            {s.short}
                           </span>
                         </span>
                       </button>
@@ -952,13 +969,6 @@ export function UnifiedBookFlow() {
                   <>
                     {/* 1A. Packages & Individual Fixed-Price Tests */}
                     <section id="step1-services" className="space-y-5">
-                      <div>
-                        <h2 className="text-base font-semibold text-foreground">1. Choose your home check-up or tests</h2>
-                        <p className="mt-0.5 text-sm text-muted-foreground">
-                          All fixed-price visits include ₹0 travel fee &amp; a full-time KSNC registered nurse.
-                        </p>
-                      </div>
-
                       {!catalogLoaded && catalog.packages.length === 0 ? (
                         <div className="grid gap-3 sm:grid-cols-2">
                           {[0, 1, 2, 3].map((i) => (
@@ -966,7 +976,7 @@ export function UnifiedBookFlow() {
                           ))}
                         </div>
                       ) : (
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-2.5 sm:grid-cols-2">
                           {catalog.packages.map((p) => {
                             const selected = pkg?.id === p.id;
                             return (
@@ -975,34 +985,33 @@ export function UnifiedBookFlow() {
                                 type="button"
                                 aria-pressed={selected}
                                 onClick={() => setPkgRef((cur) => (cur === p.id || cur === p.slug ? null : p.id))}
-                                className={cn(CHOICE_CARD, "relative flex flex-col p-4", chosen(selected))}
+                                className={cn(CHOICE_CARD, "relative flex overflow-hidden", chosen(selected))}
                               >
-                                <span className="flex w-full items-start justify-between gap-3">
-                                  <span className="min-w-0">
-                                    <span className="block text-base leading-snug font-semibold text-foreground">{p.name}</span>
-                                    <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{p.tagline}</span>
-                                  </span>
-                                  <span
-                                    aria-hidden
-                                    className={cn(
-                                      "grid size-6 shrink-0 place-items-center rounded-full border-2 transition-colors",
-                                      selected ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                                    )}
-                                  >
-                                    {selected && <Check className="size-3.5" strokeWidth={3} />}
-                                  </span>
+                                <span className="relative w-24 shrink-0 self-stretch bg-aqua">
+                                  <Image src={packagePhoto(p.slug)} alt="" fill sizes="96px" className="object-cover" />
                                 </span>
-                                <span className="mt-2.5 block text-sm leading-snug text-foreground-2">
-                                  {checksInWords(p.serviceCodes)}
-                                </span>
-                                {p.serviceCodes.includes("CONSULT") && (
-                                  <span className="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-primary">
-                                    <Video className="size-4 shrink-0" aria-hidden /> Includes live Nivar doctor video consult
+                                <span className="flex min-w-0 flex-1 flex-col p-3.5">
+                                  <span className="flex w-full items-center gap-2.5">
+                                    <span className="min-w-0 flex-1 text-small leading-snug font-semibold text-foreground">{p.name}</span>
+                                    <span className="tabular shrink-0 text-small font-semibold text-foreground">{formatINR(p.price)}</span>
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        "grid size-6 shrink-0 place-items-center rounded-full border-2 transition-colors",
+                                        selected ? "border-primary bg-primary text-primary-foreground" : "border-input",
+                                      )}
+                                    >
+                                      {selected && <Check className="size-3.5" strokeWidth={3} />}
+                                    </span>
                                   </span>
-                                )}
-                                <span className="mt-auto flex items-baseline justify-between gap-2 pt-3.5">
-                                  <span className="tabular text-xl leading-none font-semibold text-foreground">{formatINR(p.price)}</span>
-                                  <span className="text-caption font-medium text-success">₹0 travel fee</span>
+                                  <span className="mt-1 block text-sm leading-snug text-muted-foreground">
+                                    {checksInWords(p.serviceCodes)}
+                                  </span>
+                                  {p.serviceCodes.includes("CONSULT") && (
+                                    <span className="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-primary">
+                                      <Video className="size-4 shrink-0" aria-hidden /> Doctor video call included
+                                    </span>
+                                  )}
                                 </span>
                               </button>
                             );
@@ -1012,14 +1021,23 @@ export function UnifiedBookFlow() {
 
                       {/* Individual fixed-price tests */}
                       <div>
-                        <div className="mb-2.5 flex items-center gap-3">
-                          <span className="h-px flex-1 bg-border" />
-                          <span className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">
-                            {pkg ? "Add individual tests" : "Or pick individual fixed-price tests"}
+                        <button
+                          type="button"
+                          aria-expanded={testsOpen}
+                          aria-controls="step1-tests"
+                          onClick={() => setTestsOpenChosen(!testsOpen)}
+                          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-2.5 text-left text-small font-semibold text-foreground transition-colors outline-none hover:bg-muted/50 focus-ring"
+                        >
+                          <span>
+                            {pkg ? "Add individual tests" : "Or pick individual tests"}
+                            {extraCodes.length > 0 && (
+                              <span className="font-medium text-muted-foreground"> ({extraCodes.length} added)</span>
+                            )}
                           </span>
-                          <span className="h-px flex-1 bg-border" />
-                        </div>
-                        <Surface className="divide-y divide-border overflow-hidden">
+                          <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", testsOpen && "rotate-180")} aria-hidden />
+                        </button>
+                        {testsOpen && (
+                        <Surface id="step1-tests" className="mt-2.5 divide-y divide-border overflow-hidden">
                           {fixedServices.map((s) => {
                             const inPkg = included.includes(s.code);
                             const checked = inPkg || extras.includes(s.code);
@@ -1074,35 +1092,31 @@ export function UnifiedBookFlow() {
                             );
                           })}
                         </Surface>
+                        )}
                       </div>
 
                       {/* Quote-required Nursing & Lab Procedures -> smooth switch to Rx Upload tab */}
                       {quoteServices.length > 0 && (
-                        <div className="rounded-2xl border border-border bg-muted/45 p-4">
+                        <div className="rounded-2xl border border-border bg-muted/45 p-4 max-sm:hidden">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <p className="text-small font-semibold text-foreground">
                                 Need an injection, IV drip, wound dressing, or blood test?
                               </p>
                               <p className="text-sm text-muted-foreground">
-                                Select any below to upload your prescription and get a locked quote in ~15 min.
+                                These need a prescription. Upload it and get a fixed quote in about 15 minutes.
                               </p>
                             </div>
                           </div>
-                          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          <div className="mt-3 flex flex-wrap gap-2">
                             {quoteServices.map((s) => (
                               <button
                                 key={s.code}
                                 type="button"
                                 onClick={() => switchToQuoteService(s)}
-                                className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 text-left transition-colors outline-none hover:border-primary/50 hover:bg-accent/30 focus-ring"
+                                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-small font-semibold text-foreground transition-colors outline-none hover:border-primary/50 hover:bg-accent/30 focus-ring"
                               >
-                                <span className="min-w-0">
-                                  <span className="block text-small font-semibold text-foreground">{s.shortName || s.name}</span>
-                                  <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-caption font-semibold text-warning-ink">
-                                    Requires Rx · Quote in ~15 min
-                                  </span>
-                                </span>
+                                {s.shortName || s.name}
                                 <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden />
                               </button>
                             ))}
@@ -1110,7 +1124,12 @@ export function UnifiedBookFlow() {
                         </div>
                       )}
                     </section>
+                  </>
+                )}
 
+                {/* ---------------- STEP 2: Coverage check & slot ---------------- */}
+                {step === 1 && (
+                  <>
                     {/* 1B. Config-Driven HSR Layout + Adjacent ~3-4 km Serviceability Check */}
                     <ZoneChecker
                       value={zone}
@@ -1124,11 +1143,11 @@ export function UnifiedBookFlow() {
                     />
 
                     {/* 1C. Slot Picker (Express + 7-day strip + Morning/Afternoon/Evening grid) */}
-                    <section id="step1-slots" className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+                    <section id="step1-slots" className="rounded-2xl border border-border bg-card p-4 sm:p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
                           <CalendarDays className="size-4 shrink-0 text-primary" aria-hidden />
-                          3. Pick a date and arrival slot
+                          Date and arrival time
                         </h2>
                         <IndiaTimeNote />
                       </div>
@@ -1149,16 +1168,19 @@ export function UnifiedBookFlow() {
                                   setSlot(null);
                                 }}
                                 className={cn(
-                                  "flex h-16 w-[5.25rem] shrink-0 flex-col items-center justify-center rounded-2xl border text-center transition-colors outline-none focus-ring sm:w-auto sm:min-w-0 sm:flex-1",
+                                  "flex h-[4.75rem] w-[4.5rem] shrink-0 flex-col items-center justify-center rounded-2xl border text-center transition-colors outline-none focus-ring sm:w-auto sm:min-w-0 sm:flex-1",
                                   selected
                                     ? "border-primary bg-primary text-primary-foreground"
                                     : "border-border bg-background hover:border-primary/40",
                                 )}
                               >
-                                <span className={cn("text-caption font-medium", selected ? "text-primary-foreground/85" : "text-muted-foreground")}>
+                                <span className={cn("text-xs font-medium", selected ? "text-primary-foreground/85" : "text-muted-foreground")}>
                                   {d.top}
                                 </span>
-                                <span className="tabular text-small font-semibold">{d.bottom}</span>
+                                <span className="tabular mt-1 font-display text-xl leading-none font-semibold">{d.bottom.split(" ")[0]}</span>
+                                <span className={cn("mt-1 text-xs leading-none", selected ? "text-primary-foreground/85" : "text-muted-foreground")}>
+                                  {d.bottom.split(" ")[1]}
+                                </span>
                               </button>
                             );
                           })}
@@ -1208,7 +1230,7 @@ export function UnifiedBookFlow() {
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="flex flex-wrap items-center gap-2">
-                                  <span className="text-base font-semibold text-foreground">{EARLIEST_VISIT.title}</span>
+                                  <span className="text-small font-semibold text-foreground">{EARLIEST_VISIT.title}</span>
                                   {expressSlot.available && (
                                     <span className="tabular inline-flex rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
                                       ~{expressSlot.expressEtaMin ?? 35}–{expressSlot.expressEtaMax ?? 55} min
@@ -1217,7 +1239,7 @@ export function UnifiedBookFlow() {
                                 </span>
                                 <span className="mt-0.5 block text-sm text-foreground-2">
                                   {expressSlot.available
-                                    ? "The next available full-time HSR nurse is dispatched immediately."
+                                    ? "The next free nurse sets off right away."
                                     : expressSlot.reason || "Express visits are currently unavailable. Pick a scheduled slot below."}
                                 </span>
                               </span>
@@ -1247,14 +1269,16 @@ export function UnifiedBookFlow() {
                           ) : (
                             <div role="radiogroup" aria-label="Hourly time slots" onKeyDown={chooseWithArrowKeys} className="space-y-4">
                               {SLOT_GROUPS.map((g) => {
+                                // Only the times still open: a wall of struck-out slots is noise on a phone.
                                 const items = hourlySlots.filter((s) => {
                                   const h = Number(s.slot.slice(0, 2));
-                                  return h >= g.from && h < g.to;
+                                  return (s.available || s.slot === slot) && h >= g.from && h < g.to;
                                 });
                                 if (!items.length) return null;
                                 return (
                                   <div key={g.label}>
-                                    <p className="mb-2 text-caption font-semibold tracking-wide text-muted-foreground uppercase">
+                                    <p className="mb-2 flex items-center gap-1.5 text-caption font-semibold text-muted-foreground">
+                                      <g.icon className="size-4" aria-hidden />
                                       {g.label}
                                     </p>
                                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -1294,17 +1318,17 @@ export function UnifiedBookFlow() {
                 )}
 
                 {/* ---------------- STEP 2: Patient, Address & Optional Rx ---------------- */}
-                {step === 1 && (
+                {step === 2 && (
                   <>
                     {/* 2A. Patient details */}
-                    <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
-                      <h2 className="text-base font-semibold text-foreground">1. Who is the visit for?</h2>
+                    <section className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
+                      <h2 className="text-base font-semibold text-foreground">Who is the visit for?</h2>
 
                       <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Patient type" onKeyDown={chooseWithArrowKeys}>
                         {(
                           [
                             { id: "self" as const, label: "Myself", sub: selfName || "Your visit", icon: UserRound },
-                            { id: "family" as const, label: "Parent / Family", sub: "Mother, father, spouse", icon: UsersRound },
+                            { id: "family" as const, label: "Family member", sub: "Parent, spouse, child", icon: UsersRound },
                           ] as const
                         ).map((o) => {
                           const selected = patientMode === o.id;
@@ -1322,12 +1346,12 @@ export function UnifiedBookFlow() {
                               }}
                               className={cn(CHOICE_CARD, "flex items-center gap-3 p-3.5", chosen(selected))}
                             >
-                              <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tile(selected))}>
+                              <span className={cn("hidden size-10 shrink-0 place-items-center rounded-xl sm:grid", tile(selected))}>
                                 <o.icon className="size-4" aria-hidden />
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block text-small font-semibold text-foreground">{o.label}</span>
-                                <span className="block truncate text-caption text-muted-foreground">{o.sub}</span>
+                                <span className="line-clamp-2 text-caption text-muted-foreground">{o.sub}</span>
                               </span>
                               <RadioDot checked={selected} />
                             </button>
@@ -1338,7 +1362,7 @@ export function UnifiedBookFlow() {
                       {/* Saved family quick-picks when signed in */}
                       {savedFamily.length > 0 && (
                         <div className="space-y-2">
-                          <p className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">
+                          <p className="text-caption font-semibold text-muted-foreground">
                             Booked for before
                           </p>
                           <div className="grid gap-2 sm:grid-cols-2">
@@ -1550,9 +1574,9 @@ export function UnifiedBookFlow() {
                     </section>
 
                     {/* 2B. Visit Address (Saved addresses for signed-in users + Upgraded AddressFields) */}
-                    <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+                    <section className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-base font-semibold text-foreground">2. Visit address</h2>
+                        <h2 className="text-base font-semibold text-foreground">Visit address</h2>
                         {zone.pincode && (
                           <span className="tabular inline-flex items-center gap-1 rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
                             <MapPin className="size-3" aria-hidden />
@@ -1628,7 +1652,7 @@ export function UnifiedBookFlow() {
                     </section>
 
                     {/* 2C. Optional Collapsible Prescription Attachment */}
-                    <section className="rounded-2xl border border-border bg-card shadow-soft overflow-hidden">
+                    <section className="rounded-2xl border border-border bg-card overflow-hidden">
                       <button
                         type="button"
                         aria-expanded={showOptionalRx || Boolean(optionalRx)}
@@ -1672,54 +1696,68 @@ export function UnifiedBookFlow() {
                 )}
 
                 {/* ---------------- STEP 3: Review, Deferred Inline OTP & Payment Choice ---------------- */}
-                {step === 2 && (
+                {step === 3 && (
                   <>
                     {/* Editable Review Cards */}
                     <div className="space-y-3">
-                      <ReviewCard title="Service & slot" icon={CalendarDays} onEdit={() => goStep(0)}>
-                        <p className="text-small font-semibold text-foreground">{selectionTitle}</p>
-                        <p className="mt-0.5 text-sm text-foreground-2">{checksInWords(codes)}</p>
-                        <p className="tabular mt-1.5 flex items-center gap-1.5 text-sm font-medium text-primary">
-                          <Clock className="size-4 shrink-0" aria-hidden />
-                          {slot === EXPRESS_SLOT
-                            ? `${EARLIEST_VISIT.title} (~${expressSlot?.expressEtaMin ?? 35}–${expressSlot?.expressEtaMax ?? 55} min)`
-                            : `${formatDayLong(date)} · ${slotLabel(slot)}`}
-                        </p>
-                      </ReviewCard>
-
-                      <ReviewCard title="Patient" icon={UserRound} onEdit={() => goStep(1)}>
-                        <p className="text-small font-semibold text-foreground">{patientPayload.name}</p>
-                        <p className="text-sm text-foreground-2">
-                          {patientPayload.age} years · {GENDER_LABEL[patientPayload.gender] ?? patientPayload.gender} ·{" "}
-                          {RELATION_LABEL[patientPayload.relation] ?? patientPayload.relation}
-                        </p>
-                        {notes.trim() && (
-                          <p className="mt-1.5 rounded-lg bg-muted/60 px-3 py-1.5 text-sm text-foreground-2">
-                            &ldquo;{notes.trim()}&rdquo;
-                          </p>
-                        )}
-                        {optionalRx && (
-                          <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-success">
-                            <FileText className="size-4" aria-hidden /> Prescription attached ({optionalRx.filename})
-                          </p>
-                        )}
-                      </ReviewCard>
-
-                      <ReviewCard title="Visit address" icon={MapPin} onEdit={() => goStep(1)}>
-                        <p className="text-small font-semibold text-foreground">{resolvedAddress.label}</p>
-                        <p className="text-sm text-foreground-2">
-                          {resolvedAddress.line1}
-                          {resolvedAddress.landmark ? ` (${resolvedAddress.landmark})` : ""}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {[resolvedAddress.area, resolvedAddress.city, resolvedAddress.pincode].filter(Boolean).join(", ")}
-                        </p>
-                      </ReviewCard>
-
-                      {/* Itemized Total Card */}
-                      <Surface className="p-4 sm:p-5">
-                        <p className="mb-3 text-small font-semibold text-foreground">Price breakdown</p>
-                        <dl className="space-y-2 text-small">
+                      {/* The visit as a ticket: what and when on jade, who and where under it, the price at its foot. */}
+                      <Surface className="overflow-hidden rounded-3xl">
+                        <div className="flex items-start gap-3.5 bg-primary p-4 text-primary-foreground [--ring:#fff] sm:p-5">
+                          {slot === EXPRESS_SLOT ? (
+                            <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white/15">
+                              <Clock className="size-6" aria-hidden />
+                            </span>
+                          ) : (
+                            <DateLeaf date={date} tone="onDark" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-base leading-snug font-semibold">{selectionTitle}</p>
+                            <p className="tabular mt-0.5 text-sm font-medium text-primary-foreground/90">
+                              {slot === EXPRESS_SLOT
+                                ? `${EARLIEST_VISIT.title} (~${expressSlot?.expressEtaMin ?? 35}–${expressSlot?.expressEtaMax ?? 55} min)`
+                                : `${formatDayLong(date)} · ${slotLabel(slot)}`}
+                            </p>
+                            <p className="mt-1 text-sm text-primary-foreground/70">{checksInWords(codes)}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => goStep(0)}
+                            aria-label="Edit check-up and time"
+                            className="-mt-1.5 -mr-2 inline-flex h-9 shrink-0 items-center rounded-full px-3 text-sm font-semibold underline underline-offset-4 outline-none hover:bg-white/10 focus-ring"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                        <div className="divide-y divide-border">
+                          <ReviewRow icon={UserRound} label="patient" onEdit={() => goStep(2)}>
+                            <p className="text-small font-semibold text-foreground">{patientPayload.name}</p>
+                            <p className="text-sm text-foreground-2">
+                              {patientPayload.age} years · {GENDER_LABEL[patientPayload.gender] ?? patientPayload.gender} ·{" "}
+                              {RELATION_LABEL[patientPayload.relation] ?? patientPayload.relation}
+                            </p>
+                            {notes.trim() && (
+                              <p className="mt-1.5 rounded-lg bg-muted/60 px-3 py-1.5 text-sm text-foreground-2">
+                                &ldquo;{notes.trim()}&rdquo;
+                              </p>
+                            )}
+                            {optionalRx && (
+                              <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-success">
+                                <FileText className="size-4" aria-hidden /> Prescription attached ({optionalRx.filename})
+                              </p>
+                            )}
+                          </ReviewRow>
+                          <ReviewRow icon={MapPin} label="visit address" onEdit={() => goStep(2)}>
+                            <p className="text-small font-semibold text-foreground">{resolvedAddress.label}</p>
+                            <p className="text-sm text-foreground-2">
+                              {resolvedAddress.line1}
+                              {resolvedAddress.landmark ? ` (${resolvedAddress.landmark})` : ""}
+                            </p>
+                            <p className="text-sm text-muted-foreground">
+                              {[resolvedAddress.area, resolvedAddress.city, resolvedAddress.pincode].filter(Boolean).join(", ")}
+                            </p>
+                          </ReviewRow>
+                        </div>
+                        <dl className="space-y-2 border-t border-dashed border-border px-4 py-4 text-small sm:px-5">
                           {pkg && (
                             <div className="flex justify-between gap-4">
                               <dt className="text-foreground-2">{pkg.name}</dt>
@@ -1797,7 +1835,7 @@ export function UnifiedBookFlow() {
                     <section
                       aria-labelledby="payment-section-heading"
                       className={cn(
-                        "space-y-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5",
+                        "space-y-3.5 rounded-2xl border bg-card p-4 sm:p-5",
                         onlinePaymentEnabled ? "border-border" : "border-primary/25",
                       )}
                     >
@@ -1808,7 +1846,7 @@ export function UnifiedBookFlow() {
                               Choose how you&apos;d like to pay
                             </h2>
                             <p className="mt-0.5 text-sm text-muted-foreground">
-                              No advance payment required — or pay online now for contactless confirmation.
+                              No advance payment required, or pay online now for contactless confirmation.
                             </p>
                           </div>
 
@@ -1871,13 +1909,13 @@ export function UnifiedBookFlow() {
                       ) : (
                         <>
                           <div className="flex items-start gap-3.5">
-                            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-xs">
+                            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
                               <QrCode className="size-5" aria-hidden />
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h2 id="payment-section-heading" className="text-base font-semibold text-foreground">
-                                  Pay at Home — UPI QR or Cash
+                                  Pay at home by UPI or cash
                                 </h2>
                                 <span className="inline-flex items-center rounded-full bg-success-bg px-2.5 py-0.5 text-caption font-semibold text-success">
                                   ₹0 advance today · ₹0 travel fee
@@ -1892,16 +1930,6 @@ export function UnifiedBookFlow() {
                           </div>
 
                           <ul className="space-y-2.5 rounded-xl border border-border/80 bg-muted/35 p-3.5 text-sm text-foreground-2">
-                            <li className="flex items-start gap-2.5">
-                              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-success-bg text-success">
-                                <Check className="size-3" strokeWidth={3} aria-hidden />
-                              </span>
-                              <span>
-                                <strong className="font-semibold text-foreground">₹0 advance today</strong> ·{" "}
-                                <strong className="font-semibold text-foreground">₹0 travel fee</strong> — no upfront
-                                payment or card details required.
-                              </span>
-                            </li>
                             <li className="flex items-start gap-2.5">
                               <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent text-primary">
                                 <Banknote className="size-3" aria-hidden />
@@ -1991,8 +2019,8 @@ export function UnifiedBookFlow() {
                       )}
                     </section>
 
-                    {/* Overseas / NRI reassurance strip */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-muted/40 px-4 py-3 text-sm text-foreground-2">
+                    {/* Overseas / NRI reassurance strip. A phone already has "Callback or abroad" on step one. */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl max-sm:hidden border border-border bg-muted/40 px-4 py-3 text-sm text-foreground-2">
                       <span className="flex items-center gap-2">
                         <Globe2 className="size-4 shrink-0 text-primary" aria-hidden />
                         Booking from outside India for parents in Bengaluru?
@@ -2085,19 +2113,19 @@ export function UnifiedBookFlow() {
                 <Button
                   type="button"
                   onClick={handleNext}
-                  disabled={placing || (step === 2 && !isSignedInCustomer)}
-                  className="h-12 w-full rounded-full text-base font-semibold"
+                  disabled={placing || (step === 3 && !isSignedInCustomer)}
+                  className="h-11 w-full rounded-full text-small font-semibold"
                 >
                   {placing && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
-                  {step === 2 && !isSignedInCustomer ? "Verify mobile to confirm" : primaryCtaLabel}
-                  {step < 2 && <ArrowRight className="size-4" aria-hidden />}
+                  {step === 3 && !isSignedInCustomer ? "Verify mobile to confirm" : primaryCtaLabel}
+                  {step < 3 && <ArrowRight className="size-4" aria-hidden />}
                 </Button>
 
                 {step > 0 && (
                   <Button
                     type="button"
                     variant="ghost"
-                    onClick={() => goStep((step - 1) as 0 | 1)}
+                    onClick={() => goStep((step - 1) as Step)}
                     className="h-10 w-full rounded-full text-sm text-foreground-2"
                   >
                     <ChevronLeft className="size-4" aria-hidden /> Back to {STEPS[step - 1].short}
@@ -2105,8 +2133,8 @@ export function UnifiedBookFlow() {
                 )}
 
                 {/* Clinical-trust rail */}
-                <div className="rounded-2xl border border-border bg-card p-4 text-sm text-foreground-2 shadow-xs">
-                  <p className="mb-2.5 flex items-center gap-1.5 text-caption font-semibold tracking-wide text-primary uppercase">
+                <div className="rounded-2xl border border-border bg-card p-4 text-sm text-foreground-2">
+                  <p className="mb-2.5 flex items-center gap-1.5 text-caption font-semibold text-primary">
                     <Sparkles className="size-3.5" aria-hidden /> The Nivar clinical standard
                   </p>
                   <ul className="space-y-2">
@@ -2132,7 +2160,7 @@ export function UnifiedBookFlow() {
             </div>
 
             {/* Mobile & Tablet Sticky Bottom CTA Bar */}
-            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur-md pb-safe shadow-[0_-10px_30px_-18px_color-mix(in_oklab,var(--foreground)_35%,transparent)] lg:hidden">
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur-md pb-safe lg:hidden">
               <div className="mx-auto flex max-w-2xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:block">
                   {showProblems ? (
@@ -2153,9 +2181,9 @@ export function UnifiedBookFlow() {
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => goStep((step - 1) as 0 | 1)}
+                      onClick={() => goStep((step - 1) as Step)}
                       aria-label="Previous step"
-                      className="h-12 shrink-0 rounded-full px-3.5"
+                      className="h-11 shrink-0 rounded-full px-3.5"
                     >
                       <ChevronLeft className="size-4" aria-hidden />
                     </Button>
@@ -2163,12 +2191,12 @@ export function UnifiedBookFlow() {
                   <Button
                     type="button"
                     onClick={handleNext}
-                    disabled={placing || (step === 2 && !isSignedInCustomer)}
-                    className="h-12 flex-1 rounded-full px-5 text-small font-semibold sm:flex-none"
+                    disabled={placing || (step === 3 && !isSignedInCustomer)}
+                    className="h-11 flex-1 rounded-full px-5 text-small font-semibold sm:flex-none"
                   >
                     {placing && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
-                    {step === 2 && !isSignedInCustomer ? "Verify mobile above" : primaryCtaLabel}
-                    {step < 2 && <ArrowRight className="size-4" aria-hidden />}
+                    {step === 3 && !isSignedInCustomer ? "Verify mobile above" : primaryCtaLabel}
+                    {step < 3 && <ArrowRight className="size-4" aria-hidden />}
                   </Button>
                 </div>
               </div>
@@ -2193,7 +2221,7 @@ export function UnifiedBookFlow() {
                   setCreatedPrepaid(null);
                   setSlot(null);
                   setSlotNonce((n) => n + 1);
-                  goStep(0);
+                  goStep(1);
                 }}
                 onSwitchToPayAtVisit={() => {
                   setPaymentMode("pay_at_visit");
@@ -2209,33 +2237,33 @@ export function UnifiedBookFlow() {
   );
 }
 
-function ReviewCard({
-  title,
+/** One line of the booking summary, with a way back to the step that set it. */
+function ReviewRow({
   icon: Icon,
+  label,
   onEdit,
   children,
 }: {
-  title: string;
   icon: typeof MapPin;
+  /** What Edit changes, for its accessible name. */
+  label: string;
   onEdit: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <Surface className="px-4 pt-3 pb-4">
-      <div className="flex items-center gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background text-primary">
-          <Icon className="size-4" aria-hidden />
-        </span>
-        <h3 className="min-w-0 flex-1 text-caption font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
-        <button
-          type="button"
-          onClick={onEdit}
-          className="inline-flex h-9 items-center rounded-full px-3 text-sm font-semibold text-primary underline underline-offset-4 hover:bg-muted focus-ring"
-        >
-          Edit
-        </button>
-      </div>
-      <div className="mt-2">{children}</div>
-    </Surface>
+    <div className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
+      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-primary">
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`Edit ${label}`}
+        className="-mt-1 -mr-2 inline-flex h-9 shrink-0 items-center rounded-full px-3 text-sm font-semibold text-primary underline underline-offset-4 outline-none hover:bg-muted focus-ring"
+      >
+        Edit
+      </button>
+    </div>
   );
 }

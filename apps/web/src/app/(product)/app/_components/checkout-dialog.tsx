@@ -43,7 +43,7 @@ const FIELD = "h-12 rounded-xl bg-card px-3.5 text-base md:text-base";
 export const SHEET_BACKDROP =
   "fixed inset-0 z-50 bg-foreground/45 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0";
 export const SHEET_POPUP = cn(
-  "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl bg-background text-foreground shadow-2xl outline-none transition-[transform,opacity] duration-300 ease-calm data-ending-style:translate-y-full data-starting-style:translate-y-full",
+  "fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl bg-background text-foreground outline-none transition-[transform,opacity] duration-300 ease-calm data-ending-style:translate-y-full data-starting-style:translate-y-full",
   "sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[26rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:data-ending-style:translate-y-[-46%] sm:data-ending-style:opacity-0 sm:data-starting-style:translate-y-[-46%] sm:data-starting-style:opacity-0",
 );
 
@@ -354,7 +354,7 @@ export function CheckoutDialog({
                       onClick={() => choose(m.id)}
                       className={cn(
                         "inline-flex h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-medium transition-colors outline-none focus-ring forced-colors:aria-selected:bg-[Highlight] forced-colors:aria-selected:text-[HighlightText]",
-                        method === m.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                        method === m.id ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
                       <m.icon className="hidden size-4 shrink-0 min-[24rem]:block" aria-hidden />

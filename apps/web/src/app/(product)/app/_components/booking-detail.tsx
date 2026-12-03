@@ -39,7 +39,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { BookingStepper } from "@/components/booking-stepper";
-import { EcgLine } from "@/components/brand/ecg-line";
 import { LiveMap } from "@/components/live/live-map";
 import { VideoCall } from "@/components/live/video-call";
 import { etaMinutes, formatDistance, haversineKm } from "@/components/live/geo";
@@ -101,6 +100,7 @@ import {
   PersonAvatar,
   RELATION_LABEL,
   SectionTitle,
+  DateLeaf,
   Surface,
   Unbroken,
   bookAgainHref,
@@ -221,7 +221,7 @@ const PAYMENT_WORD: Record<PaymentStatus, string> = {
 // Text sizes for this page: facts and instructions at 15px, meta at 14px, nothing smaller.
 const BODY = "text-small leading-relaxed text-foreground-2";
 const META = "text-sm text-muted-foreground";
-const MAIN_ACTION = "h-14 w-full rounded-full text-base font-semibold sm:h-12";
+const MAIN_ACTION = "h-11 w-full rounded-full text-small font-semibold";
 
 const PATIENT_SCROLL_TRIGGER_STATUSES: BookingStatus[] = [
   "en_route",
@@ -412,7 +412,7 @@ export function BookingDetail({ id }: { id: string }) {
           onRetry={gone ? undefined : reload}
         />
         {gone && (
-          <Link href="/app/bookings" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-12 w-full rounded-full text-small font-semibold")}>
+          <Link href="/app/bookings" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-11 w-full rounded-full text-small font-semibold")}>
             Go to My bookings
           </Link>
         )}
@@ -438,7 +438,7 @@ export function BookingDetail({ id }: { id: string }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-18 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-fade-up items-center gap-2 rounded-full bg-primary py-1.5 pr-2 pl-4 text-sm font-semibold text-white shadow-lift"
+          className="fixed top-18 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-fade-up items-center gap-2 rounded-full bg-primary py-1.5 pr-2 pl-4 text-sm font-semibold text-white"
         >
           <span className="live-dot size-2 shrink-0 text-trace" aria-hidden />
           <button
@@ -463,7 +463,7 @@ export function BookingDetail({ id }: { id: string }) {
           <button
             type="button"
             onClick={scrollToConsultCard}
-            className="inline-flex h-11 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-white shadow-lift transition-colors hover:bg-primary-hover outline-none focus-ring"
+            className="inline-flex h-11 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover outline-none focus-ring"
           >
             <span className="live-dot size-2 shrink-0 text-trace" aria-hidden />
             <Video className="size-4 shrink-0" aria-hidden />
@@ -475,50 +475,53 @@ export function BookingDetail({ id }: { id: string }) {
 
       <div>
         <BackLink past={past} />
-        <header className="mt-2">
-          <div className="flex items-center justify-between gap-3">
-            <span className="tabular font-mono text-sm font-semibold tracking-wider text-muted-foreground">{booking.code}</span>
-            <span className="flex flex-wrap items-center justify-end gap-2">
-              {lost && LIVE_STATUSES.includes(status) && (
-                <span role="status" className="inline-flex h-7 items-center gap-1.5 rounded-full bg-warning-bg px-2.5 text-sm font-medium text-warning-ink">
-                  <WifiOff className="size-3.5" aria-hidden /> Reconnecting…
-                </span>
-              )}
-              {payAtVisit && status !== "cancelled" && (
-                <span
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-caption font-semibold ring-1 ring-inset",
-                    booking.payment.status === "paid"
-                      ? "bg-success-bg text-success ring-success/25"
-                      : "bg-warning-bg text-warning-ink ring-warning/25",
-                  )}
-                >
-                  <Banknote className="size-3.5 shrink-0" aria-hidden />
-                  {booking.payment.status === "paid" ? "Pay at Visit · Paid" : "Pay at Visit · Pending"}
-                </span>
-              )}
-              <StatusBadge status={status} audience="patient" className="h-7 px-3 text-sm" />
-            </span>
-          </div>
-          <h1 className="mt-1.5 font-display text-[1.65rem] leading-tight md:text-3xl">
-            <Unbroken>{bookingTitle(booking, catalog)}</Unbroken>
-          </h1>
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-foreground-2">
-            <span className="tabular inline-flex items-center gap-1.5">
-              {booking.slot === EXPRESS_SLOT ? (
-                <Clock className="size-4 shrink-0" aria-hidden />
-              ) : (
-                <CalendarDays className="size-4 shrink-0" aria-hidden />
-              )}
-              {whenLabel(booking)}
-            </span>
-            {booking.patient.relation !== "self" && (
-              <span className="inline-flex items-center gap-1.5">
-                <UserRound className="size-4 shrink-0" aria-hidden />
-                For {booking.patient.name}
+        <header className="mt-3 flex items-start gap-3.5">
+          <DateLeaf date={booking.scheduledDate} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-3">
+              <span className="tabular font-mono text-sm font-semibold tracking-wider text-muted-foreground">{booking.code}</span>
+              <span className="flex flex-wrap items-center justify-end gap-2">
+                {lost && LIVE_STATUSES.includes(status) && (
+                  <span role="status" className="inline-flex h-7 items-center gap-1.5 rounded-full bg-warning-bg px-2.5 text-sm font-medium text-warning-ink">
+                    <WifiOff className="size-3.5" aria-hidden /> Reconnecting…
+                  </span>
+                )}
+                {payAtVisit && status !== "cancelled" && (
+                  <span
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-caption font-semibold ring-1 ring-inset",
+                      booking.payment.status === "paid"
+                        ? "bg-success-bg text-success ring-success/25"
+                        : "bg-warning-bg text-warning-ink ring-warning/25",
+                    )}
+                  >
+                    <Banknote className="size-3.5 shrink-0" aria-hidden />
+                    {booking.payment.status === "paid" ? "Pay at Visit · Paid" : "Pay at Visit · Pending"}
+                  </span>
+                )}
+                <StatusBadge status={status} audience="patient" className="h-7 px-3 text-sm" />
               </span>
-            )}
-          </p>
+            </div>
+            <h1 className="mt-1.5 font-display text-xl leading-tight md:text-3xl">
+              <Unbroken>{bookingTitle(booking, catalog)}</Unbroken>
+            </h1>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-foreground-2">
+              <span className="tabular inline-flex items-center gap-1.5">
+                {booking.slot === EXPRESS_SLOT ? (
+                  <Clock className="size-4 shrink-0" aria-hidden />
+                ) : (
+                  <CalendarDays className="size-4 shrink-0" aria-hidden />
+                )}
+                {whenLabel(booking)}
+              </span>
+              {booking.patient.relation !== "self" && (
+                <span className="inline-flex items-center gap-1.5">
+                  <UserRound className="size-4 shrink-0" aria-hidden />
+                  For {booking.patient.name}
+                </span>
+              )}
+            </p>
+          </div>
         </header>
       </div>
 
@@ -987,7 +990,6 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
   return (
     <>
       <div id="stage-consult" className="relative scroll-mt-20 animate-fade-up overflow-hidden rounded-2xl bg-primary p-5 text-primary-foreground">
-        <EcgLine beats={4} thin className="pointer-events-none absolute inset-x-0 top-3 h-14 opacity-60" strokeClassName="stroke-white/30" glowClassName="stroke-trace" />
         <div className="relative">
           <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-white/12 px-2.5 text-sm font-medium">
             <span className="live-dot size-1.5 text-trace" aria-hidden /> Doctor is ready
@@ -1008,7 +1010,7 @@ function ConsultPanel({ booking, doctor }: { booking: Booking; doctor: UserSumma
             ref={joinRef}
             onClick={() => setInCall(true)}
             disabled={!signalling}
-            className="mt-5 h-auto min-h-14 w-full rounded-full bg-white px-4 py-3 text-base leading-snug font-semibold whitespace-normal text-foreground hover:bg-white/90 sm:min-h-12"
+            className="mt-5 h-auto min-h-11 w-full rounded-full bg-white px-4 py-2.5 text-small leading-snug font-semibold whitespace-normal text-foreground hover:bg-white/90 sm:min-h-11"
           >
             <Video className="size-5" aria-hidden /> Join video call with {doctor ? `Dr. ${firstName(doctor.name)}` : "your doctor"}
           </Button>
@@ -1139,20 +1141,27 @@ function CompletedPanel({
 
   return (
     <div id="stage-report" className="scroll-mt-20 space-y-4">
-      <Surface className="animate-fade-up overflow-hidden">
-        <div className="relative border-b border-border px-4 pt-4 pb-4 sm:px-5">
-          <div className="relative flex items-start gap-3.5">
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary text-primary-foreground">
+      <Surface className="animate-fade-up overflow-hidden rounded-3xl">
+        {/* The one filled block of a finished visit: the report, and the way into it. */}
+        <div className="bg-primary px-4 pt-4 pb-4 text-primary-foreground [--ring:#fff] sm:px-5">
+          <div className="flex items-start gap-3.5">
+            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-white/15">
               <FileHeart className="size-5" aria-hidden />
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-base font-semibold">Your report is ready</p>
-              <p className={cn("tabular mt-0.5", META)}>
+              <p className="tabular mt-0.5 text-sm text-primary-foreground/70">
                 By {doctor?.name ?? "your doctor"}
                 {report?.publishedAt ? ` · ${formatDateTime(report.publishedAt)}` : ""}
               </p>
             </div>
           </div>
+          <Link
+            href={`/app/bookings/${booking.id}/report`}
+            className="mt-4 flex h-11 items-center justify-center gap-2 rounded-full bg-white text-small font-semibold text-foreground transition-transform duration-150 outline-none focus-ring active:scale-[0.97] motion-reduce:transform-none"
+          >
+            View full report <ChevronRight className="size-4" aria-hidden />
+          </Link>
         </div>
         <div className="space-y-3 px-4 py-4 sm:px-5">
           {report?.diagnosis && (
@@ -1174,21 +1183,17 @@ function CompletedPanel({
             )}
           </div>
 
-          <Link href={`/app/bookings/${booking.id}/report`} className={cn(buttonVariants(), "mt-1", MAIN_ACTION)}>
-            View full report <ChevronRight aria-hidden />
-          </Link>
-
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="flex flex-wrap gap-2.5 pt-1">
             {pdfFileId && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={downloadingPdf}
                 onClick={() => void handleDownloadPdf()}
-                className="h-12 w-full rounded-full text-small font-semibold"
+                className="h-11 min-w-[8.5rem] flex-1 rounded-full text-small font-semibold"
               >
                 {downloadingPdf ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
-                Download Official PDF
+                Download PDF
               </Button>
             )}
             <Button
@@ -1196,11 +1201,20 @@ function CompletedPanel({
               variant="outline"
               disabled={sharing}
               onClick={() => void handleGenerateShare()}
-              className={cn("h-12 w-full rounded-full text-small font-semibold", !pdfFileId && "sm:col-span-2")}
+              className="h-11 min-w-[8.5rem] flex-1 rounded-full text-small font-semibold"
             >
               {sharing ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Share2 className="size-4" aria-hidden />}
-              Share securely (30-min link)
+              Share report
             </Button>
+            {user && (
+              <Link
+                href={againHref}
+                onClick={() => saveDraftFromVisit(booking, user)}
+                className={cn(buttonVariants({ variant: "outline" }), "h-11 min-w-[8.5rem] flex-1 rounded-full text-small font-semibold")}
+              >
+                <RotateCcw aria-hidden /> Book again
+              </Link>
+            )}
           </div>
 
           {/* DPDP-safe expiring share drawer */}
@@ -1250,16 +1264,6 @@ function CompletedPanel({
                 )}
               </div>
             </div>
-          )}
-
-          {user && (
-            <Link
-              href={againHref}
-              onClick={() => saveDraftFromVisit(booking, user)}
-              className={cn(buttonVariants({ variant: "outline" }), "h-12 w-full rounded-full text-small font-semibold")}
-            >
-              <RotateCcw aria-hidden /> Book again
-            </Link>
           )}
         </div>
       </Surface>
@@ -1588,7 +1592,7 @@ function RatingCard({ booking, setBooking }: { booking: Booking; setBooking: (b:
             className="rounded-xl bg-card px-3.5 py-2.5 text-base md:text-base"
           />
 
-          <Button onClick={submit} disabled={saving} className="h-12 w-full rounded-full text-small font-semibold">
+          <Button onClick={submit} disabled={saving} className="h-11 w-full rounded-full text-small font-semibold">
             {saving && <LoaderCircle className="animate-spin" aria-hidden />} Submit feedback
           </Button>
         </div>
@@ -1617,7 +1621,7 @@ function CancelledPanel({ booking }: { booking: Booking }) {
           )}
         </div>
       </div>
-      <Link href="/book" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-12 w-full rounded-full text-small font-semibold")}>
+      <Link href="/book" className={cn(buttonVariants({ variant: "outline" }), "mt-4 h-11 w-full rounded-full text-small font-semibold")}>
         Book a new check-up
       </Link>
     </Surface>
@@ -1846,7 +1850,7 @@ function RescheduleBooking({ booking, setBooking }: { booking: Booking; setBooki
           setSubmitError(null);
           setOpen(true);
         }}
-        className="h-12 rounded-full px-5 text-small font-semibold"
+        className="h-11 rounded-full px-5 text-small font-semibold"
       >
         <CalendarClock className="size-4" aria-hidden /> Reschedule visit
       </Button>
@@ -1857,7 +1861,7 @@ function RescheduleBooking({ booking, setBooking }: { booking: Booking; setBooki
           <DialogPrimitive.Popup className={cn(SHEET_POPUP, "sm:w-[30rem]")}>
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
-                <DialogPrimitive.Title className="text-lg font-semibold">Reschedule visit</DialogPrimitive.Title>
+                <DialogPrimitive.Title className="text-base font-semibold">Reschedule visit</DialogPrimitive.Title>
                 <DialogPrimitive.Description className="text-sm text-muted-foreground">
                   Currently {whenLabel(booking)}
                 </DialogPrimitive.Description>
@@ -1954,7 +1958,7 @@ function RescheduleBooking({ booking, setBooking }: { booking: Booking; setBooki
             </div>
 
             <div className="border-t border-border bg-card px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-              <Button onClick={() => void submit()} disabled={!slot || saving} className="h-12 w-full rounded-full text-small font-semibold">
+              <Button onClick={() => void submit()} disabled={!slot || saving} className="h-11 w-full rounded-full text-small font-semibold">
                 {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
                 Confirm new time
               </Button>
@@ -2003,7 +2007,7 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
 
   return (
     <>
-      <Button variant="ghost" onClick={() => setOpen(true)} className="h-12 rounded-full px-5 text-small text-foreground-2 hover:text-destructive">
+      <Button variant="ghost" onClick={() => setOpen(true)} className="h-11 rounded-full px-5 text-small text-foreground-2 hover:text-destructive">
         Cancel booking
       </Button>
       <DialogPrimitive.Root open={open} onOpenChange={close} disablePointerDismissal={busy}>
@@ -2012,7 +2016,7 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
           <DialogPrimitive.Popup className={SHEET_POPUP} initialFocus={keepRef}>
             <div className="overflow-y-auto px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pt-6">
               <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border sm:hidden" aria-hidden />
-              <DialogPrimitive.Title className="text-lg font-semibold">Cancel this booking?</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="text-base font-semibold">Cancel this booking?</DialogPrimitive.Title>
               <DialogPrimitive.Description className={cn("mt-1.5", BODY)}>
                 {booking.code} · {whenLabel(booking)}.{" "}
                 {booking.payment.status === "paid"
@@ -2055,7 +2059,7 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
                 <Button
                   onClick={cancel}
                   disabled={busy}
-                  className="h-12 w-full rounded-full bg-destructive text-small font-semibold text-white hover:bg-destructive/90 sm:order-2"
+                  className="h-11 w-full rounded-full bg-destructive text-small font-semibold text-white hover:bg-destructive/90 sm:order-2"
                 >
                   {busy && <LoaderCircle className="animate-spin" aria-hidden />} Yes, cancel
                 </Button>
@@ -2064,7 +2068,7 @@ function CancelBooking({ booking, setBooking }: { booking: Booking; setBooking: 
                   variant="outline"
                   onClick={() => setOpen(false)}
                   disabled={busy}
-                  className="h-12 w-full rounded-full text-small font-semibold sm:order-1"
+                  className="h-11 w-full rounded-full text-small font-semibold sm:order-1"
                 >
                   Keep booking
                 </Button>

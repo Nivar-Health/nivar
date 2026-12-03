@@ -298,7 +298,7 @@ export function RxUploader({
       />
 
       {value ? (
-        <div className="rounded-2xl border border-primary/40 bg-card p-3.5 shadow-soft">
+        <div className="rounded-2xl border border-primary/40 bg-card p-3.5">
           <div className="flex items-start gap-3.5">
             {value.previewUrl ? (
               <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-border bg-muted">

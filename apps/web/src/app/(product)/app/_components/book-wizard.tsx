@@ -825,7 +825,7 @@ function Wizard({
           "inset-x-0 bottom-0 z-20 border-t border-border bg-card lg:hidden",
           barInFlow
             ? "-mx-4 mt-6 md:-mx-6"
-            : "fixed pb-safe shadow-[0_-10px_30px_-18px_color-mix(in_oklab,var(--foreground)_35%,transparent)]",
+            : "fixed pb-safe",
         )}
       >
         <div className="mx-auto flex max-w-2xl flex-col gap-x-3 gap-y-2 px-4 py-2.5 md:flex-row md:items-center md:px-6 md:py-3">

@@ -138,9 +138,10 @@ export function ProfileView() {
 
   return (
     <div className="space-y-7">
-      <h1 className="font-display text-[1.75rem] leading-tight font-semibold md:text-3xl">Profile</h1>
+      <h1 className="font-display text-xl leading-tight font-semibold md:text-2xl">Profile</h1>
 
-      <Surface className="p-4 sm:p-5">
+      {/* The one filled block on this screen: who is signed in. It turns back into a plain card to edit. */}
+      <Surface className={cn("rounded-3xl p-4 sm:p-5", !editingName && "border-transparent bg-primary text-primary-foreground [--ring:#fff]")}>
         {editingName ? (
           <form method="post" onSubmit={saveName} className="space-y-3" noValidate>
             <div className="space-y-1.5">
@@ -175,7 +176,7 @@ export function ProfileView() {
                 type="button"
                 variant="outline"
                 onClick={() => setEditingName(false)}
-                className="h-12 w-full rounded-full text-small sm:w-auto sm:flex-1"
+                className="h-11 w-full rounded-full text-small sm:w-auto sm:flex-1"
               >
                 Cancel
               </Button>
@@ -183,7 +184,7 @@ export function ProfileView() {
                 type="submit"
                 disabled={savingName}
                 aria-busy={savingName}
-                className="h-14 w-full rounded-full text-base font-semibold sm:h-12 sm:w-auto sm:flex-1 sm:text-small"
+                className="h-11 w-full rounded-full text-small font-semibold sm:w-auto sm:flex-1"
               >
                 {savingName && <LoaderCircle className="animate-spin" aria-hidden />} Save
               </Button>
@@ -192,23 +193,23 @@ export function ProfileView() {
         ) : (
           // Wraps only with large text, where the name and number need the card's full width.
           <div className="flex flex-wrap items-center gap-4">
-            <PersonAvatar name={user.name || "?"} size="lg" />
+            <PersonAvatar name={user.name || "?"} tone="outline" size="lg" className="border-0 ring-0" />
             <div className="min-w-0 flex-1 basis-36">
-              <p className="truncate text-lg font-semibold">{user.name || "Add your name"}</p>
+              <p className="truncate text-base font-semibold">{user.name || "Add your name"}</p>
               {user.phone ? (
                 <>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-small text-foreground-2">
-                    <Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <p className="mt-0.5 flex items-center gap-1.5 text-small text-primary-foreground/85">
+                    <Phone className="size-4 shrink-0 text-primary-foreground/60" aria-hidden />
                     <span className="tabular whitespace-nowrap">{formatPhone(user.phone)}</span>
                   </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <CircleCheck className="size-4 shrink-0 text-primary" aria-hidden />
+                  <p className="mt-1 flex items-center gap-1.5 text-sm text-primary-foreground/70">
+                    <CircleCheck className="size-4 shrink-0 text-trace" aria-hidden />
                     Mobile linked for visit updates
                   </p>
                 </>
               ) : (
-                <p className="mt-0.5 flex items-center gap-1.5 text-small text-foreground-2">
-                  <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <p className="mt-0.5 flex items-center gap-1.5 text-small text-primary-foreground/85">
+                  <Mail className="size-4 shrink-0 text-primary-foreground/60" aria-hidden />
                   <span className="truncate">{user.email || "Google account"}</span>
                 </p>
               )}
@@ -221,7 +222,7 @@ export function ProfileView() {
                 setNameError(null);
                 setEditingName(true);
               }}
-              className={iconButton}
+              className={cn(iconButton, "border-transparent bg-white/15 text-primary-foreground hover:bg-white/25 hover:text-primary-foreground")}
             >
               <Pencil aria-hidden />
             </Button>
@@ -325,7 +326,7 @@ export function ProfileView() {
       <Button
         variant="outline"
         onClick={signOut}
-        className="h-12 w-full rounded-full border-border bg-card text-small font-semibold"
+        className="h-11 w-full rounded-full border-border bg-card text-small font-semibold"
       >
         <LogOut aria-hidden /> Sign out
       </Button>
@@ -341,7 +342,7 @@ export function ProfileView() {
           <DialogPrimitive.Popup className={SHEET_POPUP} initialFocus={keepRef}>
             <div className="overflow-y-auto px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pt-6">
               <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border sm:hidden" aria-hidden />
-              <DialogPrimitive.Title className="text-lg leading-snug font-semibold">Remove this address?</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="text-base leading-snug font-semibold">Remove this address?</DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-1.5 text-small text-foreground-2">
                 {toDelete?.label || "Home"}: {toDelete?.line1}. Past bookings keep their address.
               </DialogPrimitive.Description>
@@ -356,7 +357,7 @@ export function ProfileView() {
                   onClick={deleteAddress}
                   disabled={deleting}
                   aria-busy={deleting}
-                  className="h-12 w-full rounded-full text-small font-semibold sm:order-2"
+                  className="h-11 w-full rounded-full text-small font-semibold sm:order-2"
                 >
                   {deleting && <LoaderCircle className="animate-spin" aria-hidden />} Remove
                 </Button>
@@ -365,7 +366,7 @@ export function ProfileView() {
                   variant="outline"
                   onClick={() => setToDelete(null)}
                   disabled={deleting}
-                  className="h-12 w-full rounded-full text-small font-semibold sm:order-1"
+                  className="h-11 w-full rounded-full text-small font-semibold sm:order-1"
                 >
                   Keep address
                 </Button>
@@ -553,7 +554,7 @@ function ConnectedSignInCard({
               <div className="min-w-0">
                 <p className="text-small font-semibold text-foreground">Google account</p>
                 <p className="truncate text-sm text-foreground-2">
-                  {user.email ? user.email : "Sign in seamlessly without waiting for SMS"}
+                  {user.email ? user.email : "Sign in without an OTP"}
                 </p>
               </div>
             </div>
@@ -635,7 +636,7 @@ function ConnectedSignInCard({
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <Mail className="size-3.5" aria-hidden />
-                  {user.email ? `Receipts & alerts sent to ${user.email}` : "Add an email for visit receipts & report alerts"}
+                  {user.email ? `Receipts & alerts sent to ${user.email}` : "Add an email for receipts"}
                 </span>
                 <button
                   type="button"
@@ -700,7 +701,7 @@ function CommsPrivacyPreferencesCard({ user, onSaved }: { user: User; onSaved: (
                 Clinical email reminders
               </label>
               <p className="mt-0.5 text-sm text-foreground-2">
-                Doctor-advised follow-up reminders &amp; preventive check-up cadences. Zero medical values in emails.
+                Follow-up and check-up reminders. No medical values in emails.
               </p>
             </div>
           </div>
@@ -722,7 +723,7 @@ function CommsPrivacyPreferencesCard({ user, onSaved }: { user: User; onSaved: (
                 WhatsApp visit updates
               </label>
               <p className="mt-0.5 text-sm text-foreground-2">
-                Nurse assignment, live arrival ETA, gate pass heads-up, and secure 30-min report links.
+                Nurse arrival, gate pass and report links.
               </p>
             </div>
           </div>
@@ -745,7 +746,7 @@ function CommsPrivacyPreferencesCard({ user, onSaved }: { user: User; onSaved: (
                 <span className="font-normal text-muted-foreground">(Optional)</span>
               </label>
               <p className="mt-0.5 text-sm text-foreground-2">
-                Occasional Bengaluru seasonal health tips and family care guides. Turn off in 1 tap anytime.
+                Occasional health tips and care guides.
               </p>
             </div>
           </div>
@@ -879,7 +880,7 @@ function DetailsCard({ user, onSaved }: { user: User; onSaved: (user: User) => v
                   <label
                     key={g}
                     className={cn(
-                      "flex h-12 cursor-pointer items-center justify-center rounded-full border border-input bg-card text-small font-medium transition-colors",
+                      "flex h-11 cursor-pointer items-center justify-center rounded-full border border-input bg-card text-small font-medium transition-colors",
                       "has-checked:border-primary has-checked:bg-accent has-checked:font-semibold has-checked:text-primary",
                       "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring",
                     )}
@@ -910,7 +911,7 @@ function DetailsCard({ user, onSaved }: { user: User; onSaved: (user: User) => v
                 type="button"
                 variant="outline"
                 onClick={() => setEditing(false)}
-                className="h-12 w-full rounded-full text-small sm:w-auto sm:flex-1"
+                className="h-11 w-full rounded-full text-small sm:w-auto sm:flex-1"
               >
                 Cancel
               </Button>
@@ -918,7 +919,7 @@ function DetailsCard({ user, onSaved }: { user: User; onSaved: (user: User) => v
                 type="submit"
                 disabled={saving}
                 aria-busy={saving}
-                className="h-14 w-full rounded-full text-base font-semibold sm:h-12 sm:w-auto sm:flex-1 sm:text-small"
+                className="h-11 w-full rounded-full text-small font-semibold sm:w-auto sm:flex-1"
               >
                 {saving && <LoaderCircle className="animate-spin" aria-hidden />} Save
               </Button>

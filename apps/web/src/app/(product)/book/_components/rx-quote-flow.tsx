@@ -192,7 +192,7 @@ export function RxQuoteFlow({
     const waHref = SITE.whatsapp ? `https://wa.me/${SITE.whatsapp.number}?text=${encodeURIComponent(waText)}` : null;
 
     return (
-      <div className="mx-auto max-w-2xl animate-fade-up rounded-3xl border border-border bg-card p-6 shadow-soft sm:p-8">
+      <div className="mx-auto max-w-2xl animate-fade-up rounded-3xl border border-border bg-card p-6 sm:p-8">
         <div className="flex items-start gap-4">
           <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-success-bg text-success">
             <CheckCircle2 className="size-6" aria-hidden />
@@ -296,7 +296,7 @@ export function RxQuoteFlow({
         />
 
         {/* Category selector */}
-        <section className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+        <section className="rounded-2xl border border-border bg-card p-4 sm:p-5">
           <h2 className="text-base font-semibold text-foreground">1. What did your doctor prescribe?</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Nursing procedures &amp; lab panels require a valid prescription — we quote the exact upfront fee in ~15 min.
@@ -329,7 +329,7 @@ export function RxQuoteFlow({
         </section>
 
         {/* Native photo / PDF uploader */}
-        <section className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+        <section className="rounded-2xl border border-border bg-card p-4 sm:p-5">
           <h2 className="mb-3 text-base font-semibold text-foreground">2. Upload prescription photo or PDF</h2>
           <RxUploader
             value={rx}
@@ -341,7 +341,7 @@ export function RxQuoteFlow({
         </section>
 
         {/* Contact & Timing — ZERO OTP */}
-        <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+        <section className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5">
           <div>
             <h2 className="text-base font-semibold text-foreground">3. Where should we call with your quote?</h2>
             <p className="mt-0.5 text-sm text-muted-foreground">No account or OTP needed — we call within 15–30 minutes.</p>
@@ -479,7 +479,7 @@ export function RxQuoteFlow({
 
       {/* Right clinical-trust rail */}
       <aside className="space-y-4 lg:sticky lg:top-24">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-soft">
+        <div className="rounded-2xl border border-border bg-card p-5">
           <p className="text-small font-semibold text-foreground">How Prescription Fast-Track works</p>
           <ol className="mt-3 space-y-3 text-sm text-foreground-2">
             <li className="flex gap-2.5">
@@ -508,7 +508,7 @@ export function RxQuoteFlow({
         </div>
 
         {SITE.whatsapp && (
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
+          <div className="rounded-2xl border border-border bg-card p-4">
             <p className="text-sm font-medium text-foreground">Prefer WhatsApp?</p>
             <p className="mt-0.5 text-sm text-muted-foreground">Send your prescription photo directly to our HSR desk.</p>
             <a
