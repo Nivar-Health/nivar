@@ -479,7 +479,7 @@ export function BookingDetail({ id }: { id: string }) {
           <DateLeaf date={booking.scheduledDate} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-3">
-              <span className="tabular font-mono text-sm font-semibold tracking-wider text-muted-foreground">{booking.code}</span>
+              <span className="tabular shrink-0 font-mono text-sm font-semibold tracking-wider whitespace-nowrap text-muted-foreground">{booking.code}</span>
               <span className="flex flex-wrap items-center justify-end gap-2">
                 {lost && LIVE_STATUSES.includes(status) && (
                   <span role="status" className="inline-flex h-7 items-center gap-1.5 rounded-full bg-warning-bg px-2.5 text-sm font-medium text-warning-ink">
@@ -787,9 +787,12 @@ function ConfirmedPanel({ booking }: { booking: Booking }) {
             : "You will see your nurse's and doctor's names here once they are assigned. You do not need to keep this page open."}
         </p>
         {payAtVisit && !paid ? (
-          <span className="relative mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-warning-bg px-3.5 py-1 text-sm font-semibold text-warning-ink ring-1 ring-warning/25 ring-inset">
+          <span className="relative mt-4 inline-flex min-h-8 items-center gap-2 rounded-2xl bg-warning-bg px-3.5 py-1 text-left text-sm font-semibold text-balance text-warning-ink ring-1 ring-warning/25 ring-inset">
             <Banknote className="size-4 shrink-0" aria-hidden />
-            Pay at Visit · <span className="tabular">{formatINR(booking.amount)}</span> due on arrival (UPI QR / Cash)
+            {/* One text run: as separate flex items the three parts each wrapped on their own on a phone. */}
+            <span>
+              Pay at Visit · <span className="tabular">{formatINR(booking.amount)}</span> due on arrival (UPI QR / Cash)
+            </span>
           </span>
         ) : (
           <span className="relative mt-4 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-background px-3 py-1 text-sm font-medium text-foreground ring-1 ring-border ring-inset">
