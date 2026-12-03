@@ -4,8 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { MotionConfig, motion } from "motion/react";
-import { ArrowRight, Banknote, CalendarDays, ChevronRight, FileHeart, RotateCcw, ShieldCheck, Stethoscope, Video } from "lucide-react";
-import { RX_CATEGORIES } from "@/app/(product)/book/_components/rx-quote-flow";
+import { ArrowRight, Banknote, CalendarDays, ChevronRight, FileHeart, ShieldCheck, Stethoscope, Upload, Video } from "lucide-react";
 import { StatusBadge } from "@/components/status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/lib/auth";
@@ -15,7 +14,6 @@ import { useSocketEvent } from "@/lib/socket";
 import { populated, type Booking, type Catalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ShaderBackdrop } from "@/components/shader-backdrop";
-import { saveDraftFromVisit } from "./book-wizard";
 import {
   ErrorState,
   IndiaTimeNote,
@@ -23,7 +21,6 @@ import {
   SectionTitle,
   Surface,
   Unbroken,
-  bookAgainHref,
   bookingTitle,
   packagePhoto,
   scheduleKey,
@@ -90,8 +87,9 @@ export function PatientHome() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-xl leading-tight font-semibold md:text-2xl">
-        {name ? `${greeting()}, ${name}` : "Welcome to Nivar"}
+      <h1 className="font-display text-xl leading-tight font-normal md:text-2xl">
+        {name ? `${greeting()}, ` : ""}
+        <span className="font-semibold">{name || "Welcome to Nivar"}</span>
       </h1>
 
       {loading ? (
@@ -116,26 +114,22 @@ export function PatientHome() {
         </div>
       ) : null}
 
-      <BookCta compact={hasVisit} last={reports[0]} catalog={catalog} />
-
-      <section aria-labelledby="home-rx">
-        <SectionTitle id="home-rx">Have a doctor&apos;s prescription?</SectionTitle>
-        <ul className="grid grid-cols-4 gap-2">
-          {RX_CATEGORIES.slice(0, 4).map((c, i) => (
-            <li key={c.slug}>
-              <Link
-                href={`/book?mode=rx&category=${c.slug}`}
-                className="flex h-full flex-col items-center gap-2 rounded-2xl border border-border/70 bg-card px-0.5 py-3 text-center transition-transform duration-150 outline-none focus-ring active:scale-[0.96] motion-reduce:transform-none"
-              >
-                <span className={cn("grid size-11 place-items-center rounded-full text-primary", TINTS[i])}>
-                  <c.icon className="size-5" aria-hidden />
-                </span>
-                <span className="text-xs leading-tight font-semibold tracking-tight whitespace-nowrap">{c.short}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <div className="space-y-2.5">
+        <BookCta compact={hasVisit} />
+        <Link
+          href="/book?mode=rx"
+          className="flex items-center gap-3.5 rounded-2xl border border-border/70 bg-card px-4 py-3.5 transition-colors outline-none hover:border-primary/40 focus-ring"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-primary">
+            <Upload className="size-4" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-small font-semibold text-foreground">Have a doctor&apos;s prescription?</span>
+            <span className="block text-sm text-muted-foreground">Upload photo for Injections, IV drips, Wound care or Blood tests</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </Link>
+      </div>
 
       {reports[0] && <LastReadings booking={reports[0]} />}
 
@@ -268,8 +262,7 @@ function ActiveHero({ booking, catalog }: { booking: Booking; catalog: Catalog |
   );
 }
 
-function BookCta({ compact, last, catalog }: { compact: boolean; last?: Booking; catalog: Catalog | null }) {
-  const { user } = useAuth();
+function BookCta({ compact }: { compact: boolean }) {
   if (compact) {
     return (
       <Link
@@ -309,26 +302,16 @@ function BookCta({ compact, last, catalog }: { compact: boolean; last?: Booking;
       <h2 className="font-display text-[1.625rem] leading-[1.1] font-semibold">
         <Unbroken>Book a home check-up</Unbroken>
       </h2>
-      <p className="mt-1.5 text-sm text-primary-foreground/85">Report {SITE.report.checkup}.</p>
-      <div className="mt-4 flex gap-2">
-        <Link href="/book" className={cn(TACTILE, "h-11 flex-1 bg-white text-foreground")}>
-          <span>
-            <Unbroken>Book a check-up</Unbroken>
-          </span>
-          <ArrowRight className="size-4 shrink-0" aria-hidden />
-        </Link>
-        {last && (
-          <Link
-            href={bookAgainHref(last, { onDate: !!user })}
-            onClick={user ? () => saveDraftFromVisit(last, user) : undefined}
-            className={cn(TACTILE, "h-11 shrink-0 bg-white/15 px-4 backdrop-blur-md")}
-          >
-            <RotateCcw className="size-4 shrink-0" aria-hidden />
-            Repeat
-            <span className="sr-only"> last check-up: {bookingTitle(last, catalog)}</span>
-          </Link>
-        )}
-      </div>
+      <p className="mt-1.5 text-sm text-primary-foreground/85">
+        A registered Nivar nurse comes to your home, and a Nivar doctor joins on video when needed. Your report
+        follows, {SITE.report.checkup}.
+      </p>
+      <Link href="/book" className={cn(TACTILE, "mt-4 h-11 bg-white text-foreground")}>
+        <span>
+          <Unbroken>Book a check-up</Unbroken>
+        </span>
+        <ArrowRight className="size-4 shrink-0" aria-hidden />
+      </Link>
     </div>
   );
 }
@@ -383,8 +366,6 @@ function LastReadings({ booking }: { booking: Booking }) {
     </section>
   );
 }
-
-const TINTS = ["bg-sky", "bg-blush", "bg-sand", "bg-aqua"];
 
 function PackagePicks({ catalog }: { catalog: Catalog }) {
   // Cards to swipe through on a phone; a row of four on a wide screen.
