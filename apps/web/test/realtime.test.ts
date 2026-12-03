@@ -119,8 +119,6 @@ before(async () => {
   const c = as(rahul.token);
   const created = await bookings.create(c, sampleBooking({ serviceCodes: ["ECG", "CONSULT"] }));
   bookingId = created.id;
-  const paid = await c.post(`/api/bookings/${bookingId}/pay`, { method: "upi" });
-  assert.equal(paid.status, 200, JSON.stringify(paid.body));
   const assigned = await as(admin.token).post(`/api/bookings/${bookingId}/assign`, { nurseId: priya.user.id, doctorId: ananya.user.id });
   assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
 });

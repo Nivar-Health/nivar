@@ -31,20 +31,17 @@ test("customers cannot see or pay for other customers' bookings", async () => {
   assert.equal((await o.get("/api/bookings/not-an-id")).status, 404);
 });
 
-test("status cannot skip payment or assignment", async () => {
+test("status cannot skip assignment", async () => {
   const a = as(admin.token);
   const r = await a.post(`/api/bookings/${bookingId}/status`, { status: "confirmed" });
   assert.equal(r.status, 409);
-  const r2 = await a.post(`/api/bookings/${bookingId}/assign`, { nurseId: priya.user.id, doctorId: ananya.user.id });
-  assert.equal(r2.status, 409, "cannot assign before payment");
+  const r2 = await a.post(`/api/bookings/${bookingId}/status`, { status: "en_route" });
+  assert.equal(r2.status, 409, "cannot start the trip before a care team is assigned");
   assert.equal(r2.body.error.code, "invalid_transition");
 });
 
 test("customer cannot assign; nurse/doctor not assigned get 403; invalid transitions 409", async () => {
   const c = as(rahul.token);
-  const paid = await c.post(`/api/bookings/${bookingId}/pay`, { method: "netbanking" });
-  assert.equal(paid.status, 200, JSON.stringify(paid.body));
-
   const custAssign = await c.post(`/api/bookings/${bookingId}/assign`, { nurseId: priya.user.id, doctorId: ananya.user.id });
   assert.equal(custAssign.status, 403);
 
@@ -101,11 +98,13 @@ test("customer cannot assign; nurse/doctor not assigned get 403; invalid transit
   assert.equal((await n.post(`/api/bookings/${bookingId}/status`, { status: "flying" })).status, 400);
 });
 
-test("owner can cancel before arrival; payment is refunded; other customer cannot", async () => {
+test("owner can cancel before arrival; a collected payment is refunded; other customer cannot", async () => {
   const c = as(rahul.token);
   const { id } = await bookings.create(c, sampleBooking({ serviceCodes: ["SUGAR"], slot: "17:00-18:00" }));
-  const paid = await c.post(`/api/bookings/${id}/pay`, { method: "upi" });
+  // Ops record a payment taken ahead of the visit (a nurse can only collect once arrived).
+  const paid = await as(admin.token).post(`/api/bookings/${id}/collect-payment`, { method: "upi" });
   assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.booking.payment.status, "paid");
 
   assert.equal((await as(other.token).post(`/api/bookings/${id}/cancel`)).status, 403);
   assert.equal((await as(priya.token).post(`/api/bookings/${id}/cancel`)).status, 403);
@@ -124,6 +123,7 @@ test("admin can cancel via /status and act on any booking", async () => {
   const res = await as(admin.token).post(`/api/bookings/${id}/status`, { status: "cancelled", note: "Duplicate booking" });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.booking.status, "cancelled");
+  assert.equal(res.body.booking.payment.status, "pending", "nothing was collected, so nothing is refunded");
   // The reason is kept, prefixed so the patient's timeline shows who cancelled.
   assert.equal(res.body.booking.timeline.at(-1).note, "Booking cancelled by Nivar: Duplicate booking");
 });
