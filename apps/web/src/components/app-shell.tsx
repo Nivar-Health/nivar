@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { MotionConfig, motion } from "motion/react";
 import { CalendarPlus, CircleHelp, ClipboardList, House, UserRound } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { FeedbackTrigger } from "@/components/feedback/feedback-modal";
@@ -104,14 +105,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [tabProbe, compactTabs] = useCompactTabs();
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col bg-neutral-100 print:bg-transparent">
       <a
         href="#main"
-        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-2 focus-visible:left-2 focus-visible:z-50 focus-visible:rounded-full focus-visible:bg-card focus-visible:px-4 focus-visible:py-2.5 focus-visible:text-sm focus-visible:font-semibold focus-visible:shadow-lift focus-ring"
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-2 focus-visible:left-2 focus-visible:z-50 focus-visible:rounded-full focus-visible:bg-card focus-visible:px-4 focus-visible:py-2.5 focus-visible:text-sm focus-visible:font-semibold focus-ring"
       >
         Skip to content
       </a>
-      <header ref={headerRef} className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md supports-backdrop-filter:bg-background/70 print:hidden">
+      <header ref={headerRef} className="sticky top-0 z-30 border-b border-border/70 bg-card/90 backdrop-blur-md supports-backdrop-filter:bg-card/75 print:hidden">
         <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 md:h-16 md:px-6">
           <Link href="/app" aria-label="Nivar, home" className="flex h-11 items-center rounded-md focus-ring">
             <Logo size="sm" />
@@ -164,7 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         tabIndex={-1}
         className={cn(
           "mx-auto w-full max-w-2xl flex-1 px-4 pt-5 outline-none md:px-6 md:pt-8 md:pb-16",
-          booking ? "pb-[calc(1.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(6rem+env(safe-area-inset-bottom))]",
+          booking ? "pb-[calc(1.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(7rem+env(safe-area-inset-bottom))]",
         )}
       >
         {children}
@@ -174,16 +175,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav
           ref={tabBarRef}
           aria-label="Main"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-card/95 pb-safe backdrop-blur-md md:hidden print:hidden"
+          className="fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-md rounded-full border border-border bg-card/90 px-1.5 backdrop-blur-md md:hidden print:hidden"
         >
           <div ref={tabProbe} aria-hidden className="invisible absolute inset-x-0 top-0 mx-auto grid h-0 max-w-md grid-cols-4 overflow-hidden">
             {TABS.map((tab) => (
-              <span key={tab.href} className="mx-1 block overflow-hidden text-sm font-semibold whitespace-nowrap">
+              <span key={tab.href} className="mx-1 block overflow-hidden text-xs font-semibold whitespace-nowrap">
                 {tab.label}
               </span>
             ))}
           </div>
-          <ul className={cn("mx-auto grid max-w-md grid-cols-4", compactTabs ? "h-14" : "h-16")}>
+          <ul className={cn("mx-auto grid max-w-md grid-cols-4", compactTabs ? "h-12" : "h-16")}>
             {TABS.map((tab) => {
               const isActive = active === tab.href;
               return (
@@ -192,17 +193,27 @@ export function AppShell({ children }: { children: ReactNode }) {
                     href={tab.href}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "flex h-full flex-col items-center justify-center gap-0.5 rounded-xl text-sm transition-colors outline-none focus-ring focus-visible:-outline-offset-2",
+                      "flex h-full flex-col items-center justify-center gap-1 rounded-full text-xs transition-colors outline-none focus-ring focus-visible:-outline-offset-2",
                       isActive ? "font-semibold text-primary" : "font-medium text-muted-foreground active:text-foreground",
                     )}
                   >
                     <span
                       className={cn(
-                        "grid h-7 w-14 max-w-full place-items-center rounded-full transition-colors",
-                        isActive && "bg-accent",
+                        "relative grid h-7 w-14 max-w-full place-items-center rounded-full transition-colors",
+                        isActive && "text-primary-foreground",
                       )}
                     >
-                      <tab.icon className="size-5" strokeWidth={isActive ? 2.25 : 2} aria-hidden />
+                      {/* One pill shared by the four tabs, so it slides to the tab you open. */}
+                      {isActive && (
+                        <MotionConfig reducedMotion="user">
+                          <motion.span
+                            layoutId="dock-pill"
+                            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                            className="absolute inset-0 rounded-full bg-primary"
+                          />
+                        </MotionConfig>
+                      )}
+                      <tab.icon className="relative size-5" strokeWidth={isActive ? 2.25 : 2} aria-hidden />
                     </span>
                     <span className={cn(compactTabs && "sr-only")}>{tab.label}</span>
                   </Link>

@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Package, Service, Slot } from "../src/lib/types.ts";
 import { SLOTS, isSlotPast, todayIST } from "../src/server/time.ts";
@@ -11,8 +11,10 @@ before(async () => {
   await serviceClient().from("leads").delete().eq("phone", LEAD_PHONE);
 });
 
+// Per test, not per file: a customer may hold at most 2 unpaid pay-at-visit bookings at a time.
+afterEach(() => bookings.cleanup());
+
 after(async () => {
-  await bookings.cleanup();
   await serviceClient().from("leads").delete().eq("phone", LEAD_PHONE);
 });
 
@@ -92,9 +94,10 @@ test("a slot with 3 bookings becomes unavailable and further bookings are reject
   assert.equal((before.body.slots as Slot[]).find((s) => s.slot === slot)?.available, true);
   assert.equal(before.body.slots.length, SLOTS.length, "no express entry on a future date");
 
-  const { token } = await customerToken(PHONES.spare1);
-  const c = as(token);
-  for (let i = 0; i < 3; i++) {
+  // Three customers, one booking each: one customer cannot hold three unpaid pay-at-visit bookings.
+  let c = anon;
+  for (const phone of Object.values(PHONES)) {
+    c = as((await customerToken(phone)).token);
     await bookings.create(c, sampleBooking({ scheduledDate: date, slot, serviceCodes: ["BP"] }));
   }
   const after = await anon.get(`/api/slots?date=${date}`);

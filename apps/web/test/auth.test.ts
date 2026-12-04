@@ -12,6 +12,8 @@ import {
   customerToken,
   deleteAuthUser,
   findAuthUserByPhone,
+  sampleBooking,
+  serviceClient,
   staffToken,
 } from "./helpers.ts";
 
@@ -146,4 +148,22 @@ test("PATCH /api/me updates profile and addresses with stable ids", async () => 
   // Put the address book back the way the seed left it.
   const restored = await client.patch("/api/me", { name: "Rahul Mehta", addresses: [existing] });
   assert.equal(restored.status, 200);
+});
+
+test("a customer with audit history can be deleted; the audit rows stay, without the actor", async () => {
+  // A pay-at-visit booking writes an audit row with the customer as its actor.
+  const { token, user } = await customerToken(FRESH);
+  const created = await as(token).post("/api/bookings", sampleBooking({ serviceCodes: ["BP"], paymentMode: "pay_at_visit" }));
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const bookingId = created.body.booking.id as string;
+  const sb = serviceClient();
+  const actors = async () => (await sb.from("audit_logs").select("actor_id").eq("resource_id", bookingId)).data;
+  assert.deepEqual(await actors(), [{ actor_id: user.id }]);
+
+  await deleteAuthUser(user.id);
+  assert.deepEqual(await actors(), [{ actor_id: null }]);
+
+  // Append-only for everything else, the service role included.
+  assert.ok((await sb.from("audit_logs").update({ reason: "tampered" }).eq("resource_id", bookingId)).error);
+  assert.ok((await sb.from("audit_logs").delete().eq("resource_id", bookingId)).error);
 });

@@ -1,5 +1,5 @@
 // End-to-end API integration tests for Stage A Platform Upgrade (requires local Supabase + Next.js test server).
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BookingTracker,
@@ -41,8 +41,10 @@ before(async () => {
   dVikram = as(vikram.token);
 });
 
+// Per test, not per file: a customer may hold at most 2 unpaid pay-at-visit bookings at a time.
+afterEach(() => bookings.cleanup());
+
 after(async () => {
-  await bookings.cleanup();
   const sb = serviceClient();
   if (createdLeadIds.length) await sb.from("leads").delete().in("id", createdLeadIds);
   if (createdFileIds.length) await sb.from("file_objects").delete().in("id", createdFileIds);

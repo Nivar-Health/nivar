@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/api";
-import { checksLabel, deviceOnIndiaTime, initials, testName } from "@/lib/format";
+import { checksLabel, deviceOnIndiaTime, formatDateLong, initials, testName } from "@/lib/format";
 import { SITE } from "@/lib/site-facts";
 import { istParts } from "@/server/time";
 import type { Booking, Catalog, Service, ServiceCode } from "@/lib/types";
@@ -226,6 +226,39 @@ const CODE_ICONS: Record<ServiceCode, LucideIcon> = {
   CONSULT: Video,
 };
 
+/**
+ * A date as a calendar leaf: the day large over the month. Filled for a visit still to come, quiet for
+ * one that is over, and "onDark" where it sits on a filled block.
+ */
+export function DateLeaf({ date, tone = "filled" }: { date: string; tone?: "filled" | "quiet" | "onDark" }) {
+  const [day, month] = formatDateLong(date).split(" ");
+  return (
+    <span
+      className={cn(
+        "flex w-14 shrink-0 flex-col items-center rounded-2xl py-2.5",
+        tone === "filled" && "bg-primary text-primary-foreground",
+        tone === "quiet" && "bg-aqua text-primary",
+        tone === "onDark" && "bg-white/15 text-primary-foreground",
+      )}
+    >
+      <span className="tabular font-display text-xl leading-none font-semibold">{day}</span>
+      <span className="mt-1 text-xs leading-none font-medium">{month}</span>
+    </span>
+  );
+}
+
+/** The photograph each check-up is sold with; a package not listed here gets the doctor's call. */
+const PACKAGE_PHOTOS: Record<string, string> = {
+  "essential-vitals": "nurse-bp-home-3x2",
+  "heart-check": "nurse-ecg-home",
+  "complete-home-checkup": "kit-flatlay",
+  "diabetes-care": "nurse-blood-sample",
+};
+
+export function packagePhoto(slug: string): string {
+  return `/img/${PACKAGE_PHOTOS[slug] ?? "nurse-family-call"}.jpg`;
+}
+
 export function serviceIcon(service: Pick<Service, "icon" | "code"> | ServiceCode): LucideIcon {
   if (typeof service === "string") return CODE_ICONS[service] ?? Activity;
   return SERVICE_ICONS[service.icon] ?? CODE_ICONS[service.code] ?? Activity;
@@ -352,7 +385,7 @@ export const sectionLinkClass =
 /** Rounded white surface used across the patient app. */
 export function Surface({ className, children, ...props }: React.ComponentProps<"div">) {
   return (
-    <div className={cn("rounded-2xl border border-border bg-card shadow-soft", className)} {...props}>
+    <div className={cn("rounded-2xl border border-border bg-card", className)} {...props}>
       {children}
     </div>
   );

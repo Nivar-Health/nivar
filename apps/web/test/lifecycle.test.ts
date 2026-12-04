@@ -33,6 +33,10 @@ before(async () => {
 
 after(() => bookings.cleanup());
 
+// Prepaid checkout sits behind NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT, which ships unset: bookings are then
+// pay-at-visit, confirmed on creation, and the API refuses paymentMode "prepaid".
+const ONLINE_PAYMENT = process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT === "true";
+
 test("full booking lifecycle from booking to rating", async () => {
   // Rahul starts with nothing active.
   const active0 = await c.get("/api/bookings?scope=active");
@@ -57,7 +61,8 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.match(b.id, UUID_RE);
   assert.match(b.code, /^NV-\d{4,}$/);
   assert.ok(Number(b.code.slice(3)) > 1001);
-  assert.equal(b.status, "pending_payment");
+  assert.equal(b.status, "confirmed");
+  assert.equal(b.paymentMode, "pay_at_visit");
   assert.equal(b.amount, 1499);
   assert.equal(b.payment.status, "pending");
   assert.equal(typeof b.customer, "object");
@@ -65,22 +70,15 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.equal(cust.name, "Rahul Mehta");
   assert.equal(cust.passwordHash, undefined);
   assert.equal(cust.addresses, undefined, "only public fields are populated");
-  assert.deepEqual(statuses(b), ["pending_payment"]);
+  assert.deepEqual(statuses(b), ["pending_payment", "confirmed"]);
   assert.equal(b.timeline[0].note, "Booking placed");
+  assert.equal(b.timeline[1].note, "Booking confirmed (Pay at visit)");
   const id = b.id;
 
-  // 2. Pay
-  const paid = await c.post(`/api/bookings/${id}/pay`, { method: "upi" });
-  assert.equal(paid.status, 200, JSON.stringify(paid.body));
-  b = paid.body.booking;
-  assert.equal(b.status, "confirmed");
-  assert.equal(b.payment.status, "paid");
-  assert.equal(b.payment.method, "upi");
-  assert.ok(b.payment.txnId);
-  assert.ok(b.payment.paidAt);
-  assert.equal(b.timeline.at(-1)?.note, "Payment received via UPI");
-  const twice = await c.post(`/api/bookings/${id}/pay`, { method: "upi" });
-  assert.equal(twice.status, 409, "cannot pay twice");
+  // 2. Pay at visit: the customer cannot mark it paid online, the nurse collects at the door (step 4)
+  const online = await c.post(`/api/bookings/${id}/pay`, { method: "upi" });
+  assert.equal(online.status, 409, JSON.stringify(online.body));
+  assert.equal(online.body.error.code, "invalid_transition");
 
   // 3. Assign (and re-assign while assigned), staff ids come from the admin staff list.
   const nurses = await a.get("/api/admin/staff?role=nurse");
@@ -116,11 +114,23 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.equal(b.nurseLocation?.lat, 12.9634, "starts at the nurse hub");
   assert.equal(b.timeline.at(-1)?.note, "Nurse is on the way");
 
-  // Vitals cannot be recorded before arrival
+  // Vitals cannot be recorded, nor the payment collected, before arrival
   assert.equal((await n.put(`/api/bookings/${id}/vitals`, { bpSystolic: 120 })).status, 409);
+  assert.equal((await n.post(`/api/bookings/${id}/collect-payment`, { method: "upi" })).status, 409);
 
   res = await n.post(`/api/bookings/${id}/status`, { status: "arrived" });
   assert.equal(res.status, 200, JSON.stringify(res.body));
+  res = await n.post(`/api/bookings/${id}/collect-payment`, { method: "upi" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  b = res.body.booking;
+  assert.equal(b.status, "arrived");
+  assert.equal(b.payment.status, "paid");
+  assert.equal(b.payment.method, "upi");
+  assert.ok(b.payment.txnId);
+  assert.ok(b.payment.paidAt);
+  const twice = await n.post(`/api/bookings/${id}/collect-payment`, { method: "upi" });
+  assert.equal(twice.status, 409, "cannot collect twice");
+  assert.equal(twice.body.error.code, "already_paid");
   res = await n.post(`/api/bookings/${id}/status`, { status: "testing" });
   assert.equal(res.status, 200, JSON.stringify(res.body));
 
@@ -218,11 +228,41 @@ test("full booking lifecycle from booking to rating", async () => {
   assert.equal(listed.ecg.rhythm, "Normal sinus rhythm");
 });
 
+test("prepaid checkout is refused while online payment is off", { skip: ONLINE_PAYMENT }, async () => {
+  const res = await c.post("/api/bookings", sampleBooking({ serviceCodes: ["BP"], paymentMode: "prepaid" }));
+  assert.equal(res.status, 400, JSON.stringify(res.body));
+  assert.equal(res.body.error.code, "online_payment_disabled");
+});
+
+test(
+  "prepaid: a booking waits for payment, cannot be assigned before it, and is paid once",
+  { skip: !ONLINE_PAYMENT && "online payment is off (NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT)" },
+  async () => {
+    let b = await bookings.create(c, sampleBooking({ serviceCodes: ["BP"], slot: "15:00-16:00", paymentMode: "prepaid" }));
+    assert.equal(b.status, "pending_payment");
+    assert.equal(b.payment.status, "pending");
+    assert.deepEqual(statuses(b), ["pending_payment"]);
+    const early = await a.post(`/api/bookings/${b.id}/assign`, { nurseId: nurse.user.id, doctorId: doctor.user.id });
+    assert.equal(early.status, 409, "cannot assign before payment");
+    assert.equal(early.body.error.code, "invalid_transition");
+
+    const paid = await c.post(`/api/bookings/${b.id}/pay`, { method: "upi" });
+    assert.equal(paid.status, 200, JSON.stringify(paid.body));
+    b = paid.body.booking;
+    assert.equal(b.status, "confirmed");
+    assert.equal(b.payment.status, "paid");
+    assert.equal(b.payment.method, "upi");
+    assert.ok(b.payment.txnId);
+    assert.ok(b.payment.paidAt);
+    assert.equal(b.timeline.at(-1)?.note, "Payment received via UPI");
+    const twice = await c.post(`/api/bookings/${b.id}/pay`, { method: "upi" });
+    assert.equal(twice.status, 409, "cannot pay twice");
+  },
+);
+
 test("consult can be published straight to completed; admin cannot complete clinical reports", async () => {
   const mk = async (slot: string) => {
     const { id } = await bookings.create(c, sampleBooking({ serviceCodes: ["BP", "CONSULT"], slot }));
-    const paid = await c.post(`/api/bookings/${id}/pay`, { method: "card" });
-    assert.equal(paid.status, 200, JSON.stringify(paid.body));
     const assigned = await a.post(`/api/bookings/${id}/assign`, { nurseId: nurse.user.id, doctorId: doctor.user.id });
     assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
     for (const status of ["en_route", "arrived", "testing", "consult"]) {

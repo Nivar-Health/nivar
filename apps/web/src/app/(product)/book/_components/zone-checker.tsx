@@ -307,7 +307,7 @@ export function ZoneChecker({
   const approvedLocalities = value.result?.approvedLocalities ?? value.result?.zone?.approvedLocalities ?? [];
 
   return (
-    <section id={id} aria-labelledby={`${uid}-heading`} className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section id={id} aria-labelledby={`${uid}-heading`} className="rounded-2xl border border-border bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id={`${uid}-heading`} className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -315,7 +315,7 @@ export function ZoneChecker({
             Check home visit coverage
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Currently live in HSR Layout (560102) &amp; immediate border pockets within ~4 km.
+            Live in HSR Layout and nearby areas.
           </p>
         </div>
         {value.result?.serviceable && (
@@ -360,7 +360,7 @@ export function ZoneChecker({
       </div>
 
       {/* Quick-pick live pockets */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Popular HSR & border pockets">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 max-sm:hidden" role="group" aria-label="Popular HSR & border pockets">
         <span className="mr-1 text-caption font-medium text-muted-foreground">Quick check:</span>
         {QUICK_POCKETS.map((q) => {
           const active = value.pincode === q.pincode;
@@ -432,7 +432,7 @@ export function ZoneChecker({
                   key={loc}
                   type="button"
                   onClick={() => void runCheck({ pincode: value.pincode, locality: loc, lat: null, lng: null })}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3.5 py-1.5 text-sm font-semibold text-foreground shadow-xs transition-colors outline-none hover:border-primary hover:bg-accent focus-ring"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3.5 py-1.5 text-sm font-semibold text-foreground transition-colors outline-none hover:border-primary hover:bg-accent focus-ring"
                 >
                   <MapPin className="size-3.5 text-primary" aria-hidden />
                   {loc}

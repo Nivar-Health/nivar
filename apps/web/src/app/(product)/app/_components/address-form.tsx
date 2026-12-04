@@ -658,7 +658,7 @@ export function AddressFields({
             id={listboxId}
             role="listbox"
             aria-label="Bengaluru address suggestions"
-            className="absolute z-40 mt-1 w-full overflow-hidden rounded-xl border border-border bg-card shadow-lg"
+            className="absolute z-40 mt-1 w-full overflow-hidden rounded-xl border border-border bg-card"
           >
             {searching && suggestions.length === 0 ? (
               <div className="flex items-center gap-2.5 px-3.5 py-3 text-sm text-muted-foreground">

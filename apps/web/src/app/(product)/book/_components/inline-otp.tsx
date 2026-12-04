@@ -192,7 +192,7 @@ export function InlineOtp({
     : null;
 
   return (
-    <div className="rounded-2xl border border-primary/30 bg-card p-4 shadow-soft sm:p-5">
+    <div className="rounded-2xl border border-primary/30 bg-card p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-base font-semibold text-foreground">
@@ -310,7 +310,7 @@ export function InlineOtp({
             disabled={pending !== null}
             aria-busy={pending === "google"}
             onClick={() => void startGoogleSignIn()}
-            className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-4 text-small font-semibold text-foreground shadow-xs transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60"
+            className="inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-4 text-small font-semibold text-foreground transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60"
           >
             {pending === "google" ? (
               <>
