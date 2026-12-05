@@ -21,10 +21,11 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/api";
+import { demoMode } from "@/lib/features";
 import { checksLabel, deviceOnIndiaTime, formatDateLong, initials, testName } from "@/lib/format";
 import { SITE } from "@/lib/site-facts";
-import { istParts } from "@/server/time";
-import type { Booking, Catalog, Service, ServiceCode } from "@/lib/types";
+import { addDays, istParts } from "@/server/time";
+import type { Booking, Catalog, Gender, Relation, Service, ServiceCode, User } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -121,10 +122,12 @@ export function Unbroken({ children }: { children: string }) {
   );
 }
 
+const BOOK_DRAFT_KEY = "nivar:book-draft:v1";
+
 /**
  * The booking page with a past booking's check-up chosen again: `?package=` (the package id) and
- * `?services=` (every test of the visit, comma-separated). The wizard reads both and drops the tests
- * the package already covers, so the format lives here and in book-wizard.tsx only.
+ * `?services=` (every test of the visit, comma-separated). The booking flow reads both and drops
+ * the tests the package already covers.
  */
 export function bookAgainHref(
   booking: Pick<Booking, "packageId" | "serviceCodes">,
@@ -135,7 +138,58 @@ export function bookAgainHref(
   if (booking.serviceCodes.length) params.set("services", booking.serviceCodes.join(","));
   // With the person and address saved too (saveDraftFromVisit), only the date is left to choose.
   if (onDate) params.set("step", "4");
-  return params.size ? `/app/book?${params}` : "/app/book";
+  return params.size ? `/book?${params}` : "/book";
+}
+
+/** Pre-fills the booking draft in sessionStorage from a finished visit ("Book again"). */
+export function saveDraftFromVisit(booking: Booking, user: User) {
+  const p = booking.patient;
+  const self = p.relation === "self";
+  const now = istParts();
+  const tooLate = !demoMode && now.minutes >= SITE.hours.closesAt - 60;
+  const defaultAddressId = user.addresses?.[0]?.id ?? null;
+  const matchedAddressId = (user.addresses ?? []).some((a) => a.id === booking.address.id)
+    ? booking.address.id
+    : defaultAddressId;
+  const family: {
+    name: string;
+    age: string;
+    gender: Gender | "";
+    relation: Exclude<Relation, "self"> | "";
+  } = self
+    ? { name: "", age: "", gender: "", relation: "" }
+    : {
+        name: p.name,
+        age: String(p.age),
+        gender: p.gender,
+        relation: p.relation as Exclude<Relation, "self">,
+      };
+
+  try {
+    window.sessionStorage.setItem(
+      BOOK_DRAFT_KEY,
+      JSON.stringify({
+        pkgRef: booking.packageId ?? null,
+        extraCodes: [...booking.serviceCodes],
+        mode: self ? "self" : "family",
+        selfName: self ? p.name : null,
+        selfAge: self ? String(p.age) : null,
+        selfGender: self ? p.gender : null,
+        family,
+        notes: "",
+        addressId: matchedAddressId,
+        date: tooLate ? addDays(now.date, 1) : now.date,
+        slot: null,
+        uid: user.id,
+        at: Date.now(),
+        origin: "|",
+        source: "again",
+        placed: null,
+      }),
+    );
+  } catch {
+    // Storage blocked or full: booking page opens cleanly without the prefilled draft.
+  }
 }
 
 /** What a booking is called: its package's name, the plain name of a single test, or the number of tests. */

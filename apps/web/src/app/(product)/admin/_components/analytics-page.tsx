@@ -7,6 +7,7 @@ import {
   Activity,
   Award,
   BarChart3,
+  Building2,
   CheckCircle2,
   Clock,
   Download,
@@ -622,6 +623,34 @@ export function AnalyticsPage() {
           }}
         />
       )}
+
+      {/* Society Health Camp Analytics Spotlight Banner */}
+      <div className="flex flex-col gap-3 rounded-[14px] border border-primary/25 bg-aqua/25 px-4 py-3.5 shadow-soft sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl border border-primary/25 bg-card text-primary">
+            <Building2 className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold tracking-wide text-primary uppercase">
+              Active Pilot · Society Health Camp
+            </div>
+            <p className="text-sm font-semibold text-foreground">
+              Salarpuria Sanctity Camp Intelligence (11 Live Modules)
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Track 100 FCFS Free CBC burn, 7-stage funnel, doctor consult AOV lift, tower penetration, anonymized RWA
+              vitals &amp; home-visit waitlist demand.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/admin/camp?tab=analytics"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+        >
+          Open Camp Analytics
+          <ExternalLink className="size-3.5" />
+        </Link>
+      </div>
 
       {/* Executive KPI Strip (6 cards) */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

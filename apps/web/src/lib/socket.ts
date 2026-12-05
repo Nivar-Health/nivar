@@ -69,6 +69,9 @@ const USER_EVENTS = new Set([
   "notification:created",
   "lead:updated",
   "alert:created",
+  "whatsapp:message",
+  "whatsapp:status",
+  "camp:updated",
 ]);
 
 const topics = {

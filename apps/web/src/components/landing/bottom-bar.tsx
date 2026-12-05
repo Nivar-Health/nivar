@@ -1,10 +1,11 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { CalendarCheck2 } from "lucide-react";
+import { CalendarCheck2, Stethoscope } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from "react";
+import { campPilotMode } from "@/lib/features";
 import { TabGlyph, type GlyphKind } from "./bar-icons";
 
 export type TabId = "home" | "services" | "check-ups";
@@ -41,7 +42,9 @@ export function barMark(section: string | null): TabId | "menu" | null {
 
 /** The visible words of the five slots, for the fit check (useCompact). */
 function slotLabels(): string[] {
-  return BAR_SLOTS.map((slot) => (slot === "menu" ? "Menu" : slot === "key" ? "Book" : TABS[slot].label));
+  return BAR_SLOTS.map((slot) =>
+    slot === "menu" ? "Menu" : slot === "key" ? (campPilotMode ? "Camp" : "Book") : TABS[slot].label,
+  );
 }
 
 /**
@@ -114,12 +117,23 @@ export function BottomBar({
     }
     if (slot === "key") {
       return (
-        <Link href="/book" className="nv-tabbar-cell nv-tabbar-keycell">
+        <Link href={campPilotMode ? "/camp/salarpuria-sanctity" : "/book"} className="nv-tabbar-cell nv-tabbar-keycell">
           <span className="nv-tabbar-key">
-            <CalendarCheck2 aria-hidden strokeWidth={2.1} />
-            <span className="nv-tabbar-label">
-              Book<span className="sr-only"> a nurse visit</span>
-            </span>
+            {campPilotMode ? (
+              <>
+                <Stethoscope aria-hidden strokeWidth={2.1} />
+                <span className="nv-tabbar-label">
+                  Camp<span className="sr-only"> — Salarpuria Sanctity Health Camp</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <CalendarCheck2 aria-hidden strokeWidth={2.1} />
+                <span className="nv-tabbar-label">
+                  Book<span className="sr-only"> a nurse visit</span>
+                </span>
+              </>
+            )}
           </span>
         </Link>
       );

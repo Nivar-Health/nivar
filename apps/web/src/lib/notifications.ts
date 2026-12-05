@@ -8,11 +8,29 @@ export const PRIORITY_RANK: Record<NotificationPriority, number> = {
   info: 2,
 };
 
+/** Extended notification item supporting optional Society Health Camp linkage. */
+export type CampAwareNotification = AppNotification & {
+  campRegistrationId?: string | null;
+};
+
 /** Computes role-aware destination path for a notification when no explicit href is provided. */
 export function inferNotificationHref(
   role: Role | string,
-  opts: { bookingId?: string | null; leadId?: string | null; category?: string },
+  opts: { bookingId?: string | null; leadId?: string | null; campRegistrationId?: string | null; category?: string },
 ): string | null {
+  if (opts.campRegistrationId) {
+    switch (role) {
+      case "customer":
+        return `/app/camp/${opts.campRegistrationId}`;
+      case "nurse":
+      case "doctor":
+        return `/camp-desk?registrationId=${opts.campRegistrationId}`;
+      case "admin":
+        return `/admin/camp?registrationId=${opts.campRegistrationId}`;
+      default:
+        return null;
+    }
+  }
   if (opts.bookingId) {
     switch (role) {
       case "customer":
@@ -26,6 +44,9 @@ export function inferNotificationHref(
       default:
         return null;
     }
+  }
+  if (opts.category === "whatsapp" && role === "admin") {
+    return "/admin/whatsapp";
   }
   if (opts.leadId && role === "admin") {
     return "/admin/callbacks?status=new";
@@ -51,7 +72,8 @@ export function inferNotificationPriority(input: {
     input.category === "cue" ||
     input.category === "lead" ||
     input.category === "feedback" ||
-    /video call|consult|ready|assigned|new booking|callback|rx quote|cue|bedside/.test(t)
+    input.category === "whatsapp" ||
+    /video call|consult|ready|assigned|new booking|callback|rx quote|cue|bedside|whatsapp|blood draw|slot starts/.test(t)
   ) {
     return "action";
   }

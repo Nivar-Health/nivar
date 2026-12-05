@@ -3,6 +3,7 @@
 //
 // Catalogue rows and service zones are upserted, demo users are found by email or phone and reused
 // so their ids never change, and bookings, patients, and leads are cleared and regenerated.
+import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createClient, type SupabaseClient, type User as AuthUser } from "@supabase/supabase-js";
 import { v4 as uuidv4, v5 as uuidv5 } from "uuid";
@@ -396,6 +397,13 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
       } else {
         fail("rpc purge_bookings_for_cleanup", error);
       }
+    }
+  }
+  // Clear camp operational tables if migration 20261205000000 is applied (gracefully ignored otherwise).
+  {
+    const { error } = await sb.rpc("purge_camp_data_for_cleanup", { p_camp_ids: null });
+    if (error && error.code !== "PGRST202" && !/purge_camp_data_for_cleanup/i.test(error.message ?? "")) {
+      fail("rpc purge_camp_data_for_cleanup", error);
     }
   }
   await deleteAll(sb, "leads");
@@ -832,12 +840,858 @@ export async function runSeed({ log = console.log, now = new Date() }: { log?: (
     }),
   );
 
+  // ---------- Salarpuria Sanctity Society Health Camp Demo Seed ----------
+  let campSeedCount = 0;
+  {
+    const { data: campRow, error: campErr } = await sb
+      .from("camps")
+      .select("id, slug, booking_code_prefix, camp_date")
+      .eq("slug", "salarpuria-sanctity")
+      .maybeSingle();
+
+    if (campErr && campErr.code !== "42P01" && campErr.code !== "PGRST205") {
+      fail("select camps(salarpuria-sanctity)", campErr);
+    }
+
+    if (campRow?.id) {
+      const campId = campRow.id as string;
+      const [{ data: slotRows }, { data: catalogRows }] = await Promise.all([
+        sb
+          .from("camp_slots")
+          .select("id, label, slot_date, start_time")
+          .eq("camp_id", campId)
+          .eq("is_active", true)
+          .order("slot_date", { ascending: true })
+          .order("start_time", { ascending: true }),
+        sb
+          .from("camp_catalog_items")
+          .select("id, code, name, camp_price")
+          .eq("camp_id", campId)
+          .eq("is_active", true),
+      ]);
+
+      const slots = (slotRows ?? []) as Array<{ id: string; label: string; slot_date: string; start_time: string }>;
+      const itemByCode = new Map(
+        ((catalogRows ?? []) as Array<{ id: string; code: string; name: string; camp_price: number }>).map((i) => [
+          i.code,
+          i,
+        ]),
+      );
+
+      if (slots.length >= 6 && itemByCode.size > 0) {
+        const makeSamplePdf = (bookingCode: string, patientName: string): Buffer => {
+          const text = `Nivar Health - Diagnostic Report (${bookingCode}) - ${patientName}`;
+          const stream = `BT /F1 12 Tf 48 720 Td (${text.replace(/[()\\]/g, "")}) Tj ET`;
+          const pdf = [
+            "%PDF-1.4",
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+            "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+            "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+            `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj`,
+            "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+            "xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000380 00000 n \n",
+            "trailer << /Size 6 /Root 1 0 R >>\nstartxref\n450\n%%EOF\n",
+          ].join("\n");
+          return Buffer.from(pdf, "utf8");
+        };
+
+        type DemoCampResident = {
+          phone: string;
+          name: string;
+          age: number;
+          gender: Gender;
+          email?: string;
+          tower: string;
+          flat: string;
+          slotIdx: number | null;
+          isWalkIn?: boolean;
+          wantsConsult: boolean;
+          fastingPlan: "fasting" | "after_breakfast" | "not_sure";
+          source: string;
+          utmSource?: string;
+          homeVisitWaitlist?: boolean;
+          homeVisitInterests?: string[];
+          preRegCodes: string[];
+          consultAddonCodes?: string[];
+          targetStatus:
+            | "confirmed"
+            | "checked_in"
+            | "vitals_done"
+            | "doctor_consulted"
+            | "blood_drawn"
+            | "samples_in_lab"
+            | "report_ready"
+            | "completed"
+            | "no_show";
+          earlyOverride?: boolean;
+          arrivalVarianceMin?: number;
+          vitals?: {
+            spo2: number;
+            weightKg: number;
+            heightCm?: number;
+            bpSystolic: number;
+            bpDiastolic: number;
+            heartRateBpm: number;
+            temperatureF: number;
+            sugarMgDl: number;
+            sugarType: SugarType;
+            hasRedFlag?: boolean;
+            redFlagCodes?: string[];
+            nurseNotes?: string;
+          };
+          consultSummary?: string;
+          tubeId?: string;
+          qxlOrderRef?: string;
+          inBatch1?: boolean;
+          uploadReport?: boolean;
+          reportViewed?: boolean;
+          paidMethod?: "upi" | "cash";
+        };
+
+        // Leave Rahul (9876543210) and spare test numbers unregistered so fresh registration & tests work cleanly.
+        const demoResidents: DemoCampResident[] = [
+          {
+            phone: "9845100101",
+            name: "Ananya Krishnan",
+            age: 38,
+            gender: "female",
+            email: "ananya.k@example.com",
+            tower: "Tower A",
+            flat: "A-402",
+            slotIdx: 0,
+            wantsConsult: true,
+            fastingPlan: "fasting",
+            source: "rwa_whatsapp",
+            utmSource: "rwa_whatsapp",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Senior / Parent Care", "Lab Home Pickup"],
+            preRegCodes: ["PKG_COMPLETE_WELLNESS"],
+            targetStatus: "completed",
+            arrivalVarianceMin: -4,
+            vitals: {
+              spo2: 99,
+              weightKg: 61.5,
+              heightCm: 164,
+              bpSystolic: 118,
+              bpDiastolic: 76,
+              heartRateBpm: 72,
+              temperatureF: 98.2,
+              sugarMgDl: 92,
+              sugarType: "fasting",
+              nurseNotes: "Fasting 11 hours, calm seated reading.",
+            },
+            consultSummary: "Fasting wellness check appropriate. Reviewed vitamin D & thyroid history; cleared for full draw.",
+            tubeId: "SS-TUBE-001",
+            qxlOrderRef: "QXL-ORD-8801",
+            inBatch1: true,
+            uploadReport: true,
+            reportViewed: true,
+            paidMethod: "upi",
+          },
+          {
+            phone: "9845100102",
+            name: "Rajeshwar Nair",
+            age: 64,
+            gender: "male",
+            email: "rajeshwar.nair@example.com",
+            tower: "Tower B",
+            flat: "B-904",
+            slotIdx: 0,
+            wantsConsult: true,
+            fastingPlan: "fasting",
+            source: "rwa_whatsapp",
+            utmSource: "rwa_whatsapp",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Smart ECG", "Senior / Parent Care"],
+            preRegCodes: ["PKG_HEART_HEALTH", "FREE_ECG"],
+            consultAddonCodes: ["TEST_VIT_B12"],
+            targetStatus: "report_ready",
+            arrivalVarianceMin: 6,
+            vitals: {
+              spo2: 97,
+              weightKg: 76.0,
+              heightCm: 171,
+              bpSystolic: 146,
+              bpDiastolic: 92,
+              heartRateBpm: 78,
+              temperatureF: 98.4,
+              sugarMgDl: 138,
+              sugarType: "fasting",
+              nurseNotes: "Known hypertension & T2DM; took morning water only.",
+            },
+            consultSummary: "Recommended adding Vitamin B12 given long-term Metformin use. Single draw completed.",
+            tubeId: "SS-TUBE-002",
+            qxlOrderRef: "QXL-ORD-8802",
+            inBatch1: true,
+            uploadReport: true,
+            reportViewed: false,
+            paidMethod: "upi",
+          },
+          {
+            phone: "9845100103",
+            name: "Meenakshi Deshmukh",
+            age: 52,
+            gender: "female",
+            email: "meenakshi.d@example.com",
+            tower: "Tower A",
+            flat: "A-705",
+            slotIdx: 1,
+            wantsConsult: true,
+            fastingPlan: "fasting",
+            source: "lobby_poster_qr",
+            utmSource: "lobby_poster_qr",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Home Nursing", "Lab Home Pickup"],
+            preRegCodes: ["PKG_ENERGY_VITALITY"],
+            targetStatus: "samples_in_lab",
+            arrivalVarianceMin: -8,
+            vitals: {
+              spo2: 98,
+              weightKg: 64.2,
+              heightCm: 160,
+              bpSystolic: 126,
+              bpDiastolic: 80,
+              heartRateBpm: 76,
+              temperatureF: 98.1,
+              sugarMgDl: 108,
+              sugarType: "fasting",
+              nurseNotes: "Borderline fasting glucose noted.",
+            },
+            consultSummary: "Discussed fatigue & mild hair fall; Energy & Vitality panel covers iron, thyroid, D & B12.",
+            tubeId: "SS-TUBE-003",
+            qxlOrderRef: "QXL-ORD-8803",
+            inBatch1: true,
+            paidMethod: "upi",
+          },
+          {
+            phone: "9845100104",
+            name: "Siddharth Kulkarni",
+            age: 41,
+            gender: "male",
+            tower: "Tower C",
+            flat: "C-203",
+            slotIdx: 1,
+            wantsConsult: false,
+            fastingPlan: "after_breakfast",
+            source: "standee_qr",
+            utmSource: "standee_qr",
+            preRegCodes: ["TEST_HBA1C", "TEST_THYROID"],
+            targetStatus: "samples_in_lab",
+            arrivalVarianceMin: 10,
+            vitals: {
+              spo2: 99,
+              weightKg: 79.4,
+              heightCm: 175,
+              bpSystolic: 132,
+              bpDiastolic: 84,
+              heartRateBpm: 74,
+              temperatureF: 98.3,
+              sugarMgDl: 152,
+              sugarType: "random",
+            },
+            tubeId: "SS-TUBE-004",
+            qxlOrderRef: "QXL-ORD-8804",
+            inBatch1: true,
+            paidMethod: "cash",
+          },
+          {
+            phone: "9845100105",
+            name: "Kavitha Subramanian",
+            age: 47,
+            gender: "female",
+            email: "kavitha.sub@example.com",
+            tower: "Tower C",
+            flat: "C-1102",
+            slotIdx: 2,
+            wantsConsult: true,
+            fastingPlan: "fasting",
+            source: "rwa_whatsapp",
+            utmSource: "rwa_whatsapp",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Lab Home Pickup"],
+            preRegCodes: [],
+            consultAddonCodes: ["PKG_DIABETES_CARE"],
+            targetStatus: "blood_drawn",
+            arrivalVarianceMin: -2,
+            vitals: {
+              spo2: 98,
+              weightKg: 68.0,
+              heightCm: 159,
+              bpSystolic: 134,
+              bpDiastolic: 86,
+              heartRateBpm: 80,
+              temperatureF: 98.5,
+              sugarMgDl: 148,
+              sugarType: "fasting",
+              nurseNotes: "Elevated fasting capillary glucose.",
+            },
+            consultSummary: "Elevated fasting sugar (148 mg/dL). Added Diabetes Care panel so HbA1c, FBS & KFT run on same draw.",
+            tubeId: "SS-TUBE-005",
+            paidMethod: "upi",
+          },
+          {
+            phone: "9845100106",
+            name: "Nikhil Verma",
+            age: 33,
+            gender: "male",
+            tower: "Tower D",
+            flat: "D-506",
+            slotIdx: null,
+            isWalkIn: true,
+            wantsConsult: false,
+            fastingPlan: "after_breakfast",
+            source: "canopy_walk_in",
+            utmSource: "canopy_walk_in",
+            preRegCodes: ["TEST_VIT_D"],
+            targetStatus: "blood_drawn",
+            vitals: {
+              spo2: 99,
+              weightKg: 74.5,
+              heightCm: 178,
+              bpSystolic: 116,
+              bpDiastolic: 74,
+              heartRateBpm: 68,
+              temperatureF: 98.0,
+              sugarMgDl: 112,
+              sugarType: "random",
+            },
+            tubeId: "SS-TUBE-006",
+            paidMethod: "upi",
+          },
+          {
+            phone: "9845100107",
+            name: "Deepa Malhotra",
+            age: 58,
+            gender: "female",
+            email: "deepa.m@example.com",
+            tower: "Tower B",
+            flat: "B-301",
+            slotIdx: 2,
+            wantsConsult: true,
+            fastingPlan: "after_breakfast",
+            source: "rwa_whatsapp",
+            utmSource: "rwa_whatsapp",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Senior / Parent Care", "Home Nursing"],
+            preRegCodes: [],
+            consultAddonCodes: ["TEST_HBA1C", "TEST_VIT_D"],
+            targetStatus: "doctor_consulted",
+            arrivalVarianceMin: 4,
+            vitals: {
+              spo2: 96,
+              weightKg: 71.2,
+              heightCm: 161,
+              bpSystolic: 142,
+              bpDiastolic: 88,
+              heartRateBpm: 84,
+              temperatureF: 98.4,
+              sugarMgDl: 178,
+              sugarType: "random",
+            },
+            consultSummary: "Advised non-fasting HbA1c & Vitamin D add-on today along with free CBC; follow-up BP log at home.",
+          },
+          {
+            phone: "9845100108",
+            name: "Prakash Gowda",
+            age: 69,
+            gender: "male",
+            tower: "Tower E",
+            flat: "E-104",
+            slotIdx: 3,
+            wantsConsult: true,
+            fastingPlan: "after_breakfast",
+            source: "neighbor_referral",
+            utmSource: "neighbor_referral",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Smart ECG", "Senior / Parent Care"],
+            preRegCodes: ["PKG_BASIC_HEALTH", "FREE_ECG"],
+            targetStatus: "vitals_done",
+            arrivalVarianceMin: -12,
+            vitals: {
+              spo2: 93,
+              weightKg: 82.0,
+              heightCm: 169,
+              bpSystolic: 184,
+              bpDiastolic: 112,
+              heartRateBpm: 98,
+              temperatureF: 98.6,
+              sugarMgDl: 224,
+              sugarType: "random",
+              hasRedFlag: true,
+              redFlagCodes: ["BP_CRISIS", "SPO2_BORDERLINE"],
+              nurseNotes: "Seated 5 min recheck confirmed 184/112 mmHg — escalated immediately to camp doctor.",
+            },
+          },
+          {
+            phone: "9845100109",
+            name: "Shruti Joshi",
+            age: 35,
+            gender: "female",
+            email: "shruti.joshi@example.com",
+            tower: "Tower A",
+            flat: "A-1008",
+            slotIdx: 5,
+            wantsConsult: false,
+            fastingPlan: "fasting",
+            source: "pre_reg_link",
+            utmSource: "rwa_whatsapp",
+            targetStatus: "checked_in",
+            earlyOverride: true,
+            arrivalVarianceMin: -45,
+            preRegCodes: ["TEST_LIPID"],
+          },
+          {
+            phone: "9845100110",
+            name: "Arjun Menon",
+            age: 39,
+            gender: "male",
+            email: "arjun.menon@example.com",
+            tower: "Tower D",
+            flat: "D-802",
+            slotIdx: 4,
+            wantsConsult: true,
+            fastingPlan: "fasting",
+            source: "nivar_website",
+            utmSource: "nivar_website",
+            homeVisitWaitlist: true,
+            homeVisitInterests: ["Home Nursing"],
+            preRegCodes: ["PKG_COMPLETE_WELLNESS"],
+            targetStatus: "confirmed",
+          },
+          {
+            phone: "9845100111",
+            name: "Neha Agarwal",
+            age: 31,
+            gender: "female",
+            tower: "Tower F",
+            flat: "F-605",
+            slotIdx: 4,
+            wantsConsult: false,
+            fastingPlan: "after_breakfast",
+            source: "lobby_poster_qr",
+            utmSource: "lobby_poster_qr",
+            preRegCodes: ["FREE_ECG"],
+            targetStatus: "confirmed",
+          },
+          {
+            phone: "9845100112",
+            name: "Vivek Sharma",
+            age: 44,
+            gender: "male",
+            tower: "Tower F",
+            flat: "F-201",
+            slotIdx: 3,
+            wantsConsult: false,
+            fastingPlan: "not_sure",
+            source: "rwa_whatsapp",
+            utmSource: "rwa_whatsapp",
+            preRegCodes: ["TEST_URIC_ACID"],
+            targetStatus: "no_show",
+          },
+        ];
+
+        const batch1SampleIds: string[] = [];
+        const createdRegMeta: Array<{
+          id: string;
+          bookingCode: string;
+          resident: DemoCampResident;
+        }> = [];
+
+        for (const res of demoResidents) {
+          const slot = res.slotIdx !== null ? slots[Math.min(res.slotIdx, slots.length - 1)] : null;
+          const preIds = res.preRegCodes
+            .map((code) => itemByCode.get(code)?.id)
+            .filter((id): id is string => Boolean(id));
+
+          const passCode = stableId(`camp-pass:${res.phone}`).replace(/-/g, "").slice(0, 6).toUpperCase();
+          const tokenHash = crypto.createHash("sha256").update(`seed:${res.phone}:${passCode}`).digest("hex");
+
+          const { data: rpcRes, error: rpcErr } = await sb.rpc("create_camp_registration", {
+            p_camp_id: campId,
+            p_slot_id: slot?.id ?? null,
+            p_phone: res.phone,
+            p_patient_name: res.name,
+            p_patient_age: res.age,
+            p_patient_gender: res.gender,
+            p_email: res.email ?? null,
+            p_tower_block: res.tower,
+            p_flat_number: res.flat,
+            p_is_walk_in: Boolean(res.isWalkIn),
+            p_request_free_cbc: true,
+            p_allow_paid_fallback: false,
+            p_wants_pre_test_doctor_consult: res.wantsConsult,
+            p_fasting_plan: res.fastingPlan,
+            p_source: res.source,
+            p_utm_source: res.utmSource ?? null,
+            p_wants_home_visit_launch_notify: Boolean(res.homeVisitWaitlist),
+            p_home_visit_interests: res.homeVisitInterests ?? [],
+            p_catalog_item_ids: preIds,
+            p_pass_code_short: passCode,
+            p_verification_token_hash: tokenHash,
+            p_booked_by_user_id: res.isWalkIn ? admin.id : null,
+          });
+          if (rpcErr) fail(`seed camp reg ${res.name}`, rpcErr);
+          const created = rpcRes as { id: string; bookingCode: string; totalAmount: number };
+          createdRegMeta.push({ id: created.id, bookingCode: created.bookingCode, resident: res });
+          campSeedCount++;
+
+          if (res.targetStatus === "no_show") {
+            const { error: cancelErr } = await sb.rpc("cancel_camp_registration", {
+              p_registration_id: created.id,
+              p_actor_id: admin.id,
+              p_actor_name: admin.name,
+              p_reason: "Did not arrive during camp window",
+              p_target_status: "no_show",
+            });
+            if (cancelErr) fail(`seed no_show ${res.name}`, cancelErr);
+            continue;
+          }
+
+          if (res.targetStatus === "confirmed") continue;
+
+          // Build realistic progressive timestamps & timeline
+          const baseCheckin = new Date(now.getTime() - (160 - campSeedCount * 10) * MIN);
+          const timeline: Array<{ status: string; at: string; by: string; note: string }> = [
+            { status: "confirmed", at: iso(new Date(baseCheckin.getTime() - 18 * HOUR)), by: res.name, note: "Pre-registration confirmed" },
+            {
+              status: "checked_in",
+              at: iso(baseCheckin),
+              by: priya.name,
+              note: res.earlyOverride ? "Checked in early at camp desk (queue clear)" : "Checked in at Nivar camp desk",
+            },
+          ];
+
+          const patch: Record<string, unknown> = {
+            status: "checked_in",
+            actual_checkin_at: iso(baseCheckin),
+            checked_in_by: priya.id,
+            early_arrival_override: Boolean(res.earlyOverride),
+            arrival_variance_min: res.arrivalVarianceMin ?? 0,
+          };
+
+          if (res.vitals) {
+            const vitalsAt = new Date(baseCheckin.getTime() + 6 * MIN);
+            const { error: vErr } = await sb.from("camp_vitals").insert({
+              registration_id: created.id,
+              camp_id: campId,
+              spo2: res.vitals.spo2,
+              weight_kg: res.vitals.weightKg,
+              height_cm: res.vitals.heightCm ?? null,
+              bp_systolic: res.vitals.bpSystolic,
+              bp_diastolic: res.vitals.bpDiastolic,
+              heart_rate_bpm: res.vitals.heartRateBpm,
+              temperature_f: res.vitals.temperatureF,
+              sugar_mg_dl: res.vitals.sugarMgDl,
+              sugar_type: res.vitals.sugarType,
+              has_red_flag: Boolean(res.vitals.hasRedFlag),
+              red_flag_codes: res.vitals.redFlagCodes ?? [],
+              nurse_notes: res.vitals.nurseNotes ?? "",
+              recorded_by: priya.id,
+              recorded_at: iso(vitalsAt),
+            });
+            if (vErr) fail(`seed camp_vitals ${res.name}`, vErr);
+            timeline.push({ status: "vitals_done", at: iso(vitalsAt), by: priya.name, note: "Free vitals recorded" });
+            patch.vitals_recorded_at = iso(vitalsAt);
+            patch.status = "vitals_done";
+          }
+
+          if (res.consultSummary) {
+            const consultAt = new Date(baseCheckin.getTime() + 14 * MIN);
+            const recIds = (res.consultAddonCodes ?? [])
+              .map((code) => itemByCode.get(code)?.id)
+              .filter((id): id is string => Boolean(id));
+            const { error: cErr } = await sb.from("camp_consultations").insert({
+              registration_id: created.id,
+              camp_id: campId,
+              doctor_id: ananya.id,
+              doctor_name_snapshot: ananya.name,
+              consult_timing: "pre_test",
+              chief_complaints: "Preventive screening review",
+              clinical_summary: res.consultSummary,
+              fasting_guidance_note: res.fastingPlan === "fasting" ? "Confirmed 10+ hrs overnight fast." : "Non-fasting biomarkers selected.",
+              recommended_catalog_item_ids: recIds,
+              follow_up_recommended: Boolean(res.vitals && res.vitals.bpSystolic >= 140),
+              consulted_at: iso(consultAt),
+            });
+            if (cErr) fail(`seed camp_consultations ${res.name}`, cErr);
+            if (recIds.length > 0) {
+              const { error: addErr } = await sb.rpc("add_camp_registration_items", {
+                p_registration_id: created.id,
+                p_catalog_item_ids: recIds,
+                p_added_via: "doctor_consult",
+                p_actor_id: ananya.id,
+              });
+              if (addErr) fail(`seed consult addons ${res.name}`, addErr);
+            }
+            timeline.push({ status: "doctor_consulted", at: iso(consultAt), by: ananya.name, note: "Pre-test doctor consultation completed" });
+            patch.consult_completed_at = iso(consultAt);
+            patch.status = "doctor_consulted";
+          }
+
+          // Re-fetch updated total if consult addons were added
+          const { data: latestTotals } = await sb
+            .from("camp_registrations")
+            .select("total_amount")
+            .eq("id", created.id)
+            .single();
+          const finalTotal = (latestTotals as { total_amount: number }).total_amount;
+
+          if (res.paidMethod && finalTotal > 0) {
+            const paidIso = iso(new Date(baseCheckin.getTime() + 18 * MIN));
+            const verifiedInBank = res.targetStatus === "completed" || res.targetStatus === "report_ready";
+            const utr = res.paidMethod === "upi" ? `4340${String(10000000 + campSeedCount * 1379).slice(0, 8)}` : null;
+            patch.paid_amount = finalTotal;
+            patch.payment_status = "paid";
+            patch.payment_method = res.paidMethod;
+            patch.payment_reference = utr;
+            patch.bank_reference_utr = utr;
+            patch.payment_payer_name = res.name;
+            patch.bank_received_verified = verifiedInBank;
+            patch.bank_verified_at = verifiedInBank ? paidIso : null;
+            patch.bank_verified_by = verifiedInBank ? admin.id : null;
+            patch.paid_at = paidIso;
+            patch.payment_collected_by = admin.id;
+          }
+
+          if (res.tubeId) {
+            const drawnAt = new Date(baseCheckin.getTime() + 22 * MIN);
+            const { data: sampleRow, error: sErr } = await sb
+              .from("camp_lab_samples")
+              .insert({
+                registration_id: created.id,
+                camp_id: campId,
+                tube_id: res.tubeId,
+                tube_types: ["EDTA", "SST"],
+                qxl_order_ref: res.qxlOrderRef ?? null,
+                qxl_test_codes: [
+                  "QXL-CBC",
+                  ...res.preRegCodes.filter((c) => c !== "FREE_ECG" && c !== "FREE_VITALS").map((c) => `QXL-${c}`),
+                ],
+                sample_status: "drawn",
+                drawn_at: iso(drawnAt),
+                drawn_by: kavya.id,
+              })
+              .select("id")
+              .single();
+            if (sErr) fail(`seed camp_lab_samples ${res.name}`, sErr);
+            if (res.inBatch1 && sampleRow?.id) batch1SampleIds.push(sampleRow.id as string);
+
+            timeline.push({
+              status: "blood_drawn",
+              at: iso(drawnAt),
+              by: kavya.name,
+              note: "Blood sample collected successfully. Report will be delivered in 12–24 hours.",
+            });
+            patch.blood_drawn_at = iso(drawnAt);
+            patch.status = "blood_drawn";
+            patch.blood_drawn_by = kavya.id;
+          }
+
+          patch.timeline = timeline;
+          const { error: uErr } = await sb.from("camp_registrations").update(patch).eq("id", created.id);
+          if (uErr) fail(`seed update camp_reg ${res.name}`, uErr);
+        }
+
+        // Dispatch Batch 1 (QXL-SS-B01) atomically via RPC
+        if (batch1SampleIds.length > 0) {
+          const { error: bErr } = await sb.rpc("dispatch_camp_lab_batch", {
+            p_camp_id: campId,
+            p_sample_ids: batch1SampleIds,
+            p_pickup_window_label: "09:00 AM Pickup (Batch 1)",
+            p_courier_name: "Manjunath R.",
+            p_courier_phone: "9880112233",
+            p_partner_manifest_ref: "QXL-MAN-2026-001",
+            p_actor_id: admin.id,
+            p_actor_name: admin.name,
+          });
+          if (bErr) fail("seed dispatch_camp_lab_batch", bErr);
+        }
+
+        // Upload valid sanitized PDF reports for `report_ready` & `completed` residents
+        for (const item of createdRegMeta) {
+          if (!item.resident.uploadReport) continue;
+          const pdfBytes = makeSamplePdf(item.bookingCode, item.resident.name);
+          const sha256 = crypto.createHash("sha256").update(pdfBytes).digest("hex");
+          const filename = `Nivar-Health-Report-${item.bookingCode}.pdf`;
+          const uploadedAt = new Date(now.getTime() - 25 * MIN);
+
+          const { data: fo, error: foErr } = await sb
+            .from("file_objects")
+            .insert({
+              bucket: "camp_reports",
+              filename,
+              mime_type: "application/pdf",
+              size_bytes: pdfBytes.length,
+              sha256,
+              content_base64: pdfBytes.toString("base64"),
+              uploaded_by: admin.id,
+              owner_camp_registration_id: item.id,
+              expires_at: null,
+            })
+            .select("id")
+            .single();
+          if (foErr) fail(`seed report file_object ${item.bookingCode}`, foErr);
+
+          const viewedAt = item.resident.reportViewed ? new Date(now.getTime() - 10 * MIN) : null;
+          const { error: repErr } = await sb.from("camp_reports").insert({
+            registration_id: item.id,
+            camp_id: campId,
+            version: 1,
+            is_latest: true,
+            storage_provider: "file_objects",
+            storage_bucket: "camp-reports",
+            file_object_id: (fo as { id: string }).id,
+            display_filename: filename,
+            mime_type: "application/pdf",
+            size_bytes: pdfBytes.length,
+            sha256,
+            doctor_review_status: item.resident.reportViewed ? "reviewed" : "pending",
+            uploaded_by: admin.id,
+            uploaded_at: iso(uploadedAt),
+            first_viewed_at: viewedAt ? iso(viewedAt) : null,
+            last_viewed_at: viewedAt ? iso(viewedAt) : null,
+            view_count: item.resident.reportViewed ? 2 : 0,
+          });
+          if (repErr) fail(`seed camp_reports ${item.bookingCode}`, repErr);
+
+          await sb
+            .from("camp_lab_samples")
+            .update({ sample_status: "report_uploaded", report_uploaded_at: iso(uploadedAt) })
+            .eq("registration_id", item.id);
+
+          const { data: curReg } = await sb.from("camp_registrations").select("timeline").eq("id", item.id).single();
+          const tl = (Array.isArray((curReg as { timeline?: unknown[] })?.timeline)
+            ? (curReg as { timeline: unknown[] }).timeline
+            : []) as Array<Record<string, unknown>>;
+          tl.push({
+            status: "report_ready",
+            at: iso(uploadedAt),
+            by: "Nivar Care Team",
+            note: "Your diagnostic report is ready to view and download securely.",
+          });
+          if (item.resident.targetStatus === "completed") {
+            tl.push({
+              status: "completed",
+              at: iso(viewedAt ?? uploadedAt),
+              by: "Nivar Care Team",
+              note: "Camp visit and report delivery completed.",
+            });
+          }
+
+          await sb
+            .from("camp_registrations")
+            .update({
+              status: item.resident.targetStatus,
+              report_uploaded_at: iso(uploadedAt),
+              report_viewed_at: viewedAt ? iso(viewedAt) : null,
+              timeline: tl,
+            })
+            .eq("id", item.id);
+        }
+
+        // Seed realistic 2-way WhatsApp Business Inbox threads (including unread inbound questions!)
+        const firstReg = createdRegMeta[0];
+        const secondReg = createdRegMeta[1];
+        const ninthReg = createdRegMeta[8];
+        const waSeedRows = [
+          {
+            direction: "outbound",
+            wa_message_id: "mock_camp_seed_01",
+            phone: firstReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: firstReg.id,
+            message_type: "template",
+            template_name: "nivar_camp_report_ready",
+            body_preview: `Your Nivar Health report (${firstReg.bookingCode}) is ready to view securely.`,
+            body_text: `Hi Ananya! Your Salarpuria Sanctity Health Camp report (${firstReg.bookingCode}) is ready. Open securely in your Nivar Health account.`,
+            provider: "console",
+            status: "read",
+            created_at: iso(new Date(now.getTime() - 24 * MIN)),
+          },
+          {
+            direction: "inbound",
+            wa_message_id: "mock_camp_seed_02",
+            phone: firstReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: firstReg.id,
+            message_type: "text",
+            body_preview: "Thank you! Got the report right away. Very smooth setup at the clubhouse!",
+            body_text: "Thank you! Got the report right away. Very smooth setup at the clubhouse!",
+            provider: "console",
+            status: "received",
+            read_by_admin_at: iso(new Date(now.getTime() - 18 * MIN)),
+            created_at: iso(new Date(now.getTime() - 20 * MIN)),
+          },
+          {
+            direction: "outbound",
+            wa_message_id: "mock_camp_seed_03",
+            phone: secondReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: secondReg.id,
+            message_type: "template",
+            template_name: "nivar_camp_report_ready",
+            body_preview: `Your Nivar Health report (${secondReg.bookingCode}) is ready.`,
+            body_text: `Hi Rajeshwar! Your diagnostic report for ${secondReg.bookingCode} is ready. Open your secure link in Nivar Health.`,
+            provider: "console",
+            status: "delivered",
+            created_at: iso(new Date(now.getTime() - 22 * MIN)),
+          },
+          {
+            direction: "inbound",
+            wa_message_id: "mock_camp_seed_04",
+            phone: secondReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: secondReg.id,
+            message_type: "text",
+            body_preview: "Hi, can Dr. Ananya review my HbA1c reading this evening?",
+            body_text: "Hi, can Dr. Ananya review my HbA1c reading this evening? My son also wants to book a home check-up next week.",
+            provider: "console",
+            status: "received",
+            read_by_admin_at: null,
+            created_at: iso(new Date(now.getTime() - 9 * MIN)),
+          },
+          {
+            direction: "outbound",
+            wa_message_id: "mock_camp_seed_05",
+            phone: ninthReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: ninthReg.id,
+            message_type: "template",
+            template_name: "nivar_camp_registered",
+            body_preview: `Slot confirmed for Salarpuria Sanctity Health Camp (${ninthReg.bookingCode}).`,
+            body_text: `Hi Shruti! Your Salarpuria Sanctity Health Camp pass (${ninthReg.bookingCode}) is confirmed. Show your QR pass at the Clubhouse Courtyard desk.`,
+            provider: "console",
+            status: "read",
+            created_at: iso(new Date(now.getTime() - 3 * HOUR)),
+          },
+          {
+            direction: "inbound",
+            wa_message_id: "mock_camp_seed_06",
+            phone: ninthReg.resident.phone,
+            camp_id: campId,
+            camp_registration_id: ninthReg.id,
+            message_type: "text",
+            body_preview: "I am fasting since 9pm — can I come 30 mins before my slot?",
+            body_text: "I am fasting since 9pm — can I come 30 mins before my slot?",
+            provider: "console",
+            status: "received",
+            read_by_admin_at: null,
+            created_at: iso(new Date(now.getTime() - 4 * MIN)),
+          },
+        ];
+
+        const { error: waErr } = await sb.from("whatsapp_messages").upsert(waSeedRows, { onConflict: "wa_message_id" });
+        if (waErr) fail("seed camp whatsapp_messages", waErr);
+      }
+    }
+  }
+
   // ---------- summary ----------
   const byStatus: Partial<Record<BookingStatus, number>> = {};
   for (const b of bookings) byStatus[b.status] = (byStatus[b.status] ?? 0) + 1;
   log("");
   log(`Seeded ${url}`);
-  log(`  ${FALLBACK_SERVICE_ZONES.length} zones, ${SERVICES.length} services, ${packages.length} packages, ${bookings.length} bookings (${Object.entries(byStatus).map(([s, n]) => `${s}: ${n}`).join(", ")}), ${LEADS.length} leads`);
+  log(`  ${FALLBACK_SERVICE_ZONES.length} zones, ${SERVICES.length} services, ${packages.length} packages, ${bookings.length} bookings (${Object.entries(byStatus).map(([s, n]) => `${s}: ${n}`).join(", ")}), ${LEADS.length} leads${campSeedCount ? `, ${campSeedCount} Salarpuria Sanctity camp registrations` : ""}`);
   log("");
   log("Demo credentials");
   log(`  Customer  Rahul Mehta   phone ${RAHUL.phone}   OTP ${DEMO_OTP}   (no active booking)`);

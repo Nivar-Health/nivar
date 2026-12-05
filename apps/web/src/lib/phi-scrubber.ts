@@ -22,6 +22,12 @@ const PHI_KEYS = new Set([
   "addresssummary",
   "line1",
   "landmark",
+  "flat",
+  "flatnumber",
+  "flat_number",
+  "tower",
+  "tower_block",
+  "towerblock",
   "dob",
   "birthyear",
   "patientbirthyear",
@@ -97,8 +103,9 @@ const AADHAAR_RE = /\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g;
 // Indian mobile numbers (+91 / 91 / bare 10-digit starting 6-9)
 const INDIAN_PHONE_RE = /(?:\+91[\s-]?|\b91[\s-])?[6-9]\d{4}[\s-]?\d{5}\b/g;
 const SHARE_TOKEN_URL_RE = /(\/reports\/shared\/)[^/?#\s]+/gi;
+const CAMP_REPORT_TOKEN_URL_RE = /(\/camp\/report\/)[^/?#\s]+/gi;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const BOOKING_CODE_RE = /\bNV-\d{3,8}\b/gi;
+const BOOKING_CODE_RE = /\bNV-(?:[A-Z]{1,4}-)?\d{3,8}\b/gi;
 
 /** Scrub sensitive tokens, UUIDs, booking codes, phones, emails, ABHA, and Aadhaar numbers from free text. */
 export function scrubPhiString(input: string): string {
@@ -107,6 +114,7 @@ export function scrubPhiString(input: string): string {
     .replace(JWT_RE, "[REDACTED_JWT]")
     .replace(BEARER_RE, "Bearer [REDACTED_TOKEN]")
     .replace(SHARE_TOKEN_URL_RE, "$1:token")
+    .replace(CAMP_REPORT_TOKEN_URL_RE, "$1:token")
     .replace(UUID_RE, "[REDACTED_UUID]")
     .replace(BOOKING_CODE_RE, "[REDACTED_CODE]")
     .replace(EMAIL_RE, "[REDACTED_EMAIL]")
@@ -135,6 +143,7 @@ export function sanitizeRoutePath(rawPath: string | null | undefined): string {
   }
   return path
     .replace(SHARE_TOKEN_URL_RE, "$1:token")
+    .replace(CAMP_REPORT_TOKEN_URL_RE, "$1:token")
     .replace(UUID_RE, ":id")
     .slice(0, 160);
 }
@@ -142,7 +151,9 @@ export function sanitizeRoutePath(rawPath: string | null | undefined): string {
 /** Clinical & admin portal routes where session replay and DOM text capture must stay strictly disabled. */
 export function isClinicalPhiRoute(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  return /^\/(doctor|nurse|admin|reports\/shared)(\/|$)/i.test(pathname);
+  return /^\/(doctor|nurse|admin|camp-desk|reports\/shared|camp\/report)(\/|$)|^\/app\/camp\/[^/]+\/report(\/|$)/i.test(
+    pathname,
+  );
 }
 
 function isPhiKey(key: string): boolean {

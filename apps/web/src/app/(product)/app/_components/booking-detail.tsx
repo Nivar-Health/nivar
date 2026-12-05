@@ -90,7 +90,6 @@ import {
   getActiveReadingCount,
 } from "@/lib/vitals-avg";
 import { addDays } from "@/server/time";
-import { saveDraftFromVisit } from "./book-wizard";
 import { SHEET_BACKDROP, SHEET_POPUP, CheckoutDialog, chooseWithArrowKeys, useBackToClose } from "./checkout-dialog";
 import {
   ErrorState,
@@ -105,6 +104,7 @@ import {
   Unbroken,
   bookAgainHref,
   bookingTitle,
+  saveDraftFromVisit,
   serviceIcon,
   useCatalog,
 } from "./shared";

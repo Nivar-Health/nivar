@@ -24,7 +24,11 @@ export type LifecycleEmailTemplateKey =
   | "booking_cancelled"
   | "post_visit_feedback"
   | "inactive_wellness_checkin"
-  | "waitlist_zone_launched";
+  | "waitlist_zone_launched"
+  | "camp_registered"
+  | "camp_slot_reminder"
+  | "camp_blood_drawn"
+  | "camp_report_ready";
 
 export interface EmailRenderResult {
   from: string;
@@ -39,6 +43,8 @@ export interface SendLifecycleEmailInput {
   recipientUserId?: string | null;
   bookingId?: string | null;
   leadId?: string | null;
+  campId?: string | null;
+  campRegistrationId?: string | null;
   idempotencyKey?: string;
   vars: Record<string, string | number | boolean | null | undefined>;
 }
@@ -341,6 +347,134 @@ export function renderLifecycleEmail(
         text: `Hi ${firstName},\n\nNivar Health is now live in ${zoneName}! Book your first at-home visit (Rs. 0 travel fee): ${origin}/book`,
       };
     }
+
+    case "camp_registered": {
+      const societyName = strVar(vars, "societyName", "Salarpuria Sanctity");
+      const campTitle = strVar(vars, "campTitle", `${societyName} Health Camp`);
+      const venue = strVar(vars, "venue", `${societyName} Clubhouse`);
+      const slotLabel = strVar(vars, "slotLabel", "your chosen slot");
+      const customerCode = strVar(vars, "customerCode", "");
+      const wantsDoctorConsult = Boolean(vars.wantsDoctorConsult);
+      const requiresFasting = Boolean(vars.requiresFasting);
+      const campRegistrationId = strVar(vars, "campRegistrationId", "");
+      const passUrl =
+        strVar(vars, "passUrl", "") ||
+        (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/camp/salarpuria-sanctity`);
+      const subject = `Camp slot confirmed (${bookingCode}) — ${campTitle}`;
+      const fastingLine = requiresFasting
+        ? "Your selected tests need 10–12 hours of overnight fasting (plain water is fine; avoid tea, coffee, or food before blood draw)."
+        : "No fasting is required for Free Vitals or your Free CBC test — feel free to have breakfast.";
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your spot for the <strong>${escapeHtml(campTitle)}</strong> is confirmed!</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#F4F9FA;border:1px solid #D8E6E9;border-radius:12px;">
+          <tr><td style="padding:14px 18px;font-size:14px;line-height:1.7;">
+            <div><strong>Booking ID:</strong> ${escapeHtml(bookingCode)}</div>
+            ${customerCode ? `<div><strong>Customer ID:</strong> ${escapeHtml(customerCode)}</div>` : ""}
+            <div><strong>Slot:</strong> ${escapeHtml(slotLabel)} IST</div>
+            <div><strong>Venue:</strong> ${escapeHtml(venue)}</div>
+            <div><strong>Pre-Test Doctor Consult:</strong> ${wantsDoctorConsult ? "Opted in (free live consult before blood draw)" : "Direct to vitals &amp; blood draw (you can still ask for a doctor at the canopy)"}</div>
+          </td></tr>
+        </table>
+        <p><strong>Prep note:</strong> ${escapeHtml(fastingLine)}</p>
+        <p style="font-size:13px;color:#46626C;">Slots help us keep wait times under 10 minutes — if you arrive early and the desk is free, we'll happily take you right away. Show your Booking ID or QR code at the Nivar canopy.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Booking ID ${bookingCode} confirmed for ${slotLabel} IST at ${venue}.`,
+          bodyHtml,
+          ctaLabel: "Open Digital Camp Pass & QR →",
+          ctaUrl: passUrl,
+          footerNote: "All blood diagnostics are processed by NABL-accredited partner labs. Digital reports arrive within 12–24 hours.",
+        }),
+        text: `Hi ${firstName},\n\nYour ${campTitle} slot is confirmed!\nBooking ID: ${bookingCode}${customerCode ? `\nCustomer ID: ${customerCode}` : ""}\nSlot: ${slotLabel} IST\nVenue: ${venue}\n\n${fastingLine}\n\nShow your Booking ID or QR code at the Nivar canopy: ${passUrl}`,
+      };
+    }
+
+    case "camp_slot_reminder": {
+      const societyName = strVar(vars, "societyName", "Salarpuria Sanctity");
+      const campTitle = strVar(vars, "campTitle", `${societyName} Health Camp`);
+      const venue = strVar(vars, "venue", `${societyName} Clubhouse`);
+      const slotLabel = strVar(vars, "slotLabel", "your slot");
+      const requiresFasting = Boolean(vars.requiresFasting);
+      const campRegistrationId = strVar(vars, "campRegistrationId", "");
+      const passUrl =
+        strVar(vars, "passUrl", "") ||
+        (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/camp/salarpuria-sanctity`);
+      const subject = `Starting soon: ${campTitle} (${bookingCode}) — ${slotLabel}`;
+      const prepLine = requiresFasting
+        ? "Remember to stay fasting (plain water is completely fine) until your blood draw."
+        : "No fasting is required for Free Vitals or Free CBC — drink a glass of water before stepping down.";
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>A quick reminder that your <strong>${escapeHtml(campTitle)}</strong> slot (<strong>${escapeHtml(slotLabel)} IST</strong>) at <strong>${escapeHtml(venue)}</strong> is coming up soon.</p>
+        <p><strong>Booking ID:</strong> ${escapeHtml(bookingCode)}</p>
+        <p>${escapeHtml(prepLine)}</p>
+        <p><strong>Arriving early?</strong> Walk right up to the Nivar canopy — if the desk is free, we'll check you in immediately.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Your camp slot (${slotLabel} IST) starts soon. Show Booking ID ${bookingCode} at the canopy.`,
+          bodyHtml,
+          ctaLabel: "Open Camp Pass & QR →",
+          ctaUrl: passUrl,
+        }),
+        text: `Hi ${firstName},\n\nReminder: Your ${campTitle} slot (${slotLabel} IST) at ${venue} starts soon.\nBooking ID: ${bookingCode}\n${prepLine}\nArriving early? Walk right in — we'll take you if the desk is free.\nCamp Pass: ${passUrl}`,
+      };
+    }
+
+    case "camp_blood_drawn": {
+      const societyName = strVar(vars, "societyName", "Salarpuria Sanctity");
+      const campRegistrationId = strVar(vars, "campRegistrationId", "");
+      const passUrl =
+        strVar(vars, "passUrl", "") ||
+        (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/app`);
+      const subject = `Blood sample collected (${bookingCode}) — report ready in 12–24 hrs`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Thank you for visiting the <strong>${escapeHtml(societyName)} Health Camp</strong>! Your blood sample for <strong>${escapeHtml(bookingCode)}</strong> has been collected safely by our registered nurse.</p>
+        <p><strong>What happens next?</strong> Your samples are sent to our NABL-accredited partner lab for processing. Your digital report will be delivered via <strong>WhatsApp</strong> and will appear securely in your <strong>Nivar Health account within 12–24 hours</strong>.</p>
+        <p>If you were fasting this morning, please have water and a light meal now.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: "Blood draw complete. Your digital report will arrive on WhatsApp & your Nivar account in 12–24 hrs.",
+          bodyHtml,
+          ctaLabel: "Track Your Report Status →",
+          ctaUrl: passUrl,
+        }),
+        text: `Hi ${firstName},\n\nYour blood sample for ${bookingCode} at the ${societyName} Health Camp has been collected successfully. Your digital report will arrive via WhatsApp and your Nivar Health account within 12-24 hours.\n\nTrack live status: ${passUrl}`,
+      };
+    }
+
+    case "camp_report_ready": {
+      const societyName = strVar(vars, "societyName", "Salarpuria Sanctity");
+      const campRegistrationId = strVar(vars, "campRegistrationId", "");
+      const campReportUrl =
+        strVar(vars, "reportUrl", "") ||
+        (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}/report` : `${origin}/app`);
+      const subject = `Your Nivar Health Camp report is ready (${bookingCode})`;
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your lab report for the <strong>${escapeHtml(societyName)} Health Camp</strong> (<strong>${escapeHtml(bookingCode)}</strong>) is ready to view and download.</p>
+        <p><strong>Why isn't the PDF attached?</strong> To safeguard your medical privacy under India's <strong>DPDP Act 2023</strong>, Nivar Health never sends lab values or clinical PDFs as plain email attachments.</p>
+        <p>Use the secure link below to view your report and download your official PDF directly from your Nivar Health account.</p>`;
+      return {
+        from: REPORTS_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Your ${societyName} Health Camp report (${bookingCode}) is ready — open securely via link.`,
+          bodyHtml,
+          ctaLabel: "View & Download Secure Report →",
+          ctaUrl: campReportUrl,
+          footerNote: "This email intentionally contains a secure access link only (no PDF attachment or clinical values).",
+        }),
+        text: `Hi ${firstName},\n\nYour ${societyName} Health Camp lab report (${bookingCode}) is ready.\nFor your privacy under the DPDP Act 2023, no PDF is attached to this email. View and download securely here:\n${campReportUrl}`,
+      };
+    }
   }
 }
 
@@ -490,19 +624,37 @@ export async function sendLifecycleEmail(input: SendLifecycleEmailInput): Promis
   }
 
   try {
-    await supabaseAdmin().from("notification_logs").insert({
+    const { error } = await supabaseAdmin().from("notification_logs").insert({
       channel: "email",
       template_key: input.templateKey,
       recipient_user_id: input.recipientUserId ?? null,
       recipient_contact_hash: contactHash,
       booking_id: input.bookingId ?? null,
       lead_id: input.leadId ?? null,
+      camp_id: input.campId ?? null,
+      camp_registration_id: input.campRegistrationId ?? null,
       provider,
       provider_message_id: providerMessageId,
       status,
       error_message: errorMessage,
       idempotency_key: input.idempotencyKey ?? null,
     });
+    if (error && (input.campId || input.campRegistrationId)) {
+      // Graceful fallback if camp columns are not yet present in a minimal local DB
+      await supabaseAdmin().from("notification_logs").insert({
+        channel: "email",
+        template_key: input.templateKey,
+        recipient_user_id: input.recipientUserId ?? null,
+        recipient_contact_hash: contactHash,
+        booking_id: input.bookingId ?? null,
+        lead_id: input.leadId ?? null,
+        provider,
+        provider_message_id: providerMessageId,
+        status,
+        error_message: errorMessage,
+        idempotency_key: input.idempotencyKey ?? null,
+      });
+    }
   } catch {
     // Non-blocking audit log insert
   }
@@ -513,4 +665,151 @@ export async function sendLifecycleEmail(input: SendLifecycleEmailInput): Promis
 /** Fire-and-forget wrapper so lifecycle emails NEVER block or fail API latency. */
 export function fireLifecycleEmail(input: SendLifecycleEmailInput): void {
   void sendLifecycleEmail(input).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Society Health Camp Zero-PHI Doorbell Email Helpers (NEVER attach PDFs)
+// ---------------------------------------------------------------------------
+
+export interface CampRegisteredEmailInput {
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  campId?: string | null;
+  campRegistrationId: string;
+  firstName: string;
+  bookingCode: string;
+  customerCode?: string | null;
+  campTitle?: string;
+  societyName?: string;
+  venue?: string;
+  slotLabel: string;
+  wantsDoctorConsult?: boolean;
+  requiresFasting?: boolean;
+  passUrl?: string;
+  idempotencyKey?: string;
+}
+
+export async function sendCampRegisteredEmail(input: CampRegisteredEmailInput): Promise<EmailDispatchResult> {
+  return sendLifecycleEmail({
+    templateKey: "camp_registered",
+    toEmail: input.toEmail,
+    recipientUserId: input.recipientUserId,
+    campId: input.campId,
+    campRegistrationId: input.campRegistrationId,
+    idempotencyKey: input.idempotencyKey ?? `email:camp_reg:${input.campRegistrationId}`,
+    vars: {
+      firstName: input.firstName,
+      bookingCode: input.bookingCode,
+      customerCode: input.customerCode ?? "",
+      campTitle: input.campTitle ?? `${input.societyName || "Salarpuria Sanctity"} Health Camp`,
+      societyName: input.societyName ?? "Salarpuria Sanctity",
+      venue: input.venue ?? `${input.societyName || "Salarpuria Sanctity"} Clubhouse`,
+      slotLabel: input.slotLabel,
+      wantsDoctorConsult: Boolean(input.wantsDoctorConsult),
+      requiresFasting: Boolean(input.requiresFasting),
+      campRegistrationId: input.campRegistrationId,
+      passUrl: input.passUrl ?? "",
+    },
+  });
+}
+
+export interface CampSlotReminderEmailInput {
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  campId?: string | null;
+  campRegistrationId: string;
+  firstName: string;
+  bookingCode: string;
+  campTitle?: string;
+  societyName?: string;
+  venue?: string;
+  slotLabel: string;
+  requiresFasting?: boolean;
+  passUrl?: string;
+  idempotencyKey?: string;
+}
+
+export async function sendCampSlotReminderEmail(input: CampSlotReminderEmailInput): Promise<EmailDispatchResult> {
+  return sendLifecycleEmail({
+    templateKey: "camp_slot_reminder",
+    toEmail: input.toEmail,
+    recipientUserId: input.recipientUserId,
+    campId: input.campId,
+    campRegistrationId: input.campRegistrationId,
+    idempotencyKey: input.idempotencyKey ?? `email:camp_rem:${input.campRegistrationId}`,
+    vars: {
+      firstName: input.firstName,
+      bookingCode: input.bookingCode,
+      campTitle: input.campTitle ?? `${input.societyName || "Salarpuria Sanctity"} Health Camp`,
+      societyName: input.societyName ?? "Salarpuria Sanctity",
+      venue: input.venue ?? `${input.societyName || "Salarpuria Sanctity"} Clubhouse`,
+      slotLabel: input.slotLabel,
+      requiresFasting: Boolean(input.requiresFasting),
+      campRegistrationId: input.campRegistrationId,
+      passUrl: input.passUrl ?? "",
+    },
+  });
+}
+
+export interface CampBloodDrawnEmailInput {
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  campId?: string | null;
+  campRegistrationId: string;
+  firstName: string;
+  bookingCode: string;
+  societyName?: string;
+  passUrl?: string;
+  idempotencyKey?: string;
+}
+
+export async function sendCampBloodDrawnEmail(input: CampBloodDrawnEmailInput): Promise<EmailDispatchResult> {
+  return sendLifecycleEmail({
+    templateKey: "camp_blood_drawn",
+    toEmail: input.toEmail,
+    recipientUserId: input.recipientUserId,
+    campId: input.campId,
+    campRegistrationId: input.campRegistrationId,
+    idempotencyKey: input.idempotencyKey ?? `email:camp_draw:${input.campRegistrationId}`,
+    vars: {
+      firstName: input.firstName,
+      bookingCode: input.bookingCode,
+      societyName: input.societyName ?? "Salarpuria Sanctity",
+      campRegistrationId: input.campRegistrationId,
+      passUrl: input.passUrl ?? "",
+    },
+  });
+}
+
+export interface CampReportReadyEmailInput {
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  campId?: string | null;
+  campRegistrationId: string;
+  firstName: string;
+  bookingCode: string;
+  societyName?: string;
+  /** Strictly secure portal or token URL ONLY — never attach a PDF to email. */
+  reportUrl: string;
+  version?: number;
+  idempotencyKey?: string;
+}
+
+export async function sendCampReportReadyEmail(input: CampReportReadyEmailInput): Promise<EmailDispatchResult> {
+  const ver = input.version ?? 1;
+  return sendLifecycleEmail({
+    templateKey: "camp_report_ready",
+    toEmail: input.toEmail,
+    recipientUserId: input.recipientUserId,
+    campId: input.campId,
+    campRegistrationId: input.campRegistrationId,
+    idempotencyKey: input.idempotencyKey ?? `email:camp_rep:${input.campRegistrationId}:v${ver}`,
+    vars: {
+      firstName: input.firstName,
+      bookingCode: input.bookingCode,
+      societyName: input.societyName ?? "Salarpuria Sanctity",
+      campRegistrationId: input.campRegistrationId,
+      reportUrl: input.reportUrl,
+    },
+  });
 }
