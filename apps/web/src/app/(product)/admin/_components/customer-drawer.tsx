@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { CalendarDays, ExternalLink, Home, Mail, MapPin, Phone, Users } from "lucide-react";
+import { CalendarDays, Check, ExternalLink, Home, Loader2, Mail, MapPin, Pencil, Phone, Users, X } from "lucide-react";
+import { toast } from "sonner";
 import {
   FollowUpBadge,
   PaymentBadge,
@@ -9,6 +11,9 @@ import {
   ReportStatusBadge,
 } from "@/components/ops/ops-badges";
 import { StatusBadge } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Sheet,
   SheetContent,
@@ -18,7 +23,9 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UserAvatar } from "@/components/user-menu";
+import { api, errorMessage } from "@/lib/api";
 import { dayLabel, formatDate, formatINR, formatPhone, slotLabel } from "@/lib/format";
+import { checkPhone, phoneDigits } from "@/lib/phone";
 import type { Booking, User } from "@/lib/types";
 import { BookingCode, ErrorState } from "./admin-ui";
 import { useAdminResource } from "./use-admin-data";
@@ -43,26 +50,74 @@ interface CustomerDetailResponse {
 }
 
 /**
- * Customer Detail Drawer (`GET /api/admin/customers/[id]`).
- * Displays account info, saved family patients, addresses, and Tier-1 PHI-masked booking history.
+ * Customer Detail Drawer (`GET /api/admin/customers/[id]`, `PATCH /api/admin/customers/[id]`).
+ * Displays account info (with admin mobile number editor), saved family patients, addresses, and booking history.
  */
 export function CustomerDrawer({
   customerId,
   open,
   onOpenChange,
+  onUpdated,
 }: {
   customerId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onUpdated?: () => void;
 }) {
   const { data, error, loading, reload } = useAdminResource<CustomerDetailResponse>(
     open && customerId ? `/admin/customers/${customerId}` : null,
   );
 
+  const [editingPhone, setEditingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState("");
+  const [reasonInput, setReasonInput] = useState("");
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
   const c = data?.customer;
 
+  const startEditPhone = () => {
+    setPhoneInput(c?.phone ? phoneDigits(c.phone) : "");
+    setReasonInput("");
+    setPhoneError(null);
+    setEditingPhone(true);
+  };
+
+  const savePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerId || savingPhone) return;
+    const digits = phoneDigits(phoneInput);
+    const check = checkPhone(digits);
+    if (!check.ok) {
+      setPhoneError(check.message);
+      return;
+    }
+    setSavingPhone(true);
+    setPhoneError(null);
+    try {
+      await api.patch(`/admin/customers/${customerId}`, {
+        phone: check.phone,
+        reason: reasonInput.trim() || "Admin updated customer mobile number",
+      });
+      toast.success("Customer mobile number updated");
+      setEditingPhone(false);
+      reload();
+      onUpdated?.();
+    } catch (err) {
+      setPhoneError(errorMessage(err, "Couldn't update mobile number."));
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setEditingPhone(false);
+        onOpenChange(next);
+      }}
+    >
       <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-xl">
         <SheetHeader className="border-b border-border px-5 py-4">
           <SheetTitle className="flex items-center gap-3 text-lg">
@@ -101,18 +156,103 @@ export function CustomerDrawer({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-xs">
-                {c.phone && (
-                  <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary tabular-nums">
-                    <Phone className="size-3.5 text-primary" />
-                    {formatPhone(c.phone)}
-                  </a>
-                )}
-                {c.email && (
-                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <Mail className="size-3.5" />
-                    {c.email}
-                  </span>
+              <div className="space-y-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {c.phone ? (
+                      <a href={`tel:${c.phone}`} className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary tabular-nums">
+                        <Phone className="size-3.5 text-primary" />
+                        {formatPhone(c.phone)}
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-amber-700 font-medium">
+                        <Phone className="size-3.5" />
+                        No mobile number saved
+                      </span>
+                    )}
+                    {c.email && (
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                        <Mail className="size-3.5" />
+                        {c.email}
+                      </span>
+                    )}
+                  </div>
+                  {!editingPhone && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={startEditPhone}
+                      className="h-7 gap-1 px-2.5 text-[11px]"
+                    >
+                      <Pencil className="size-3" />
+                      {c.phone ? "Edit Mobile" : "Add Mobile"}
+                    </Button>
+                  )}
+                </div>
+
+                {editingPhone && (
+                  <form onSubmit={(e) => void savePhone(e)} className="space-y-2.5 border-t border-border/70 pt-3">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div>
+                        <Label htmlFor="admin-cust-phone" className="text-[11px]">
+                          10-Digit Mobile Number
+                        </Label>
+                        <Input
+                          id="admin-cust-phone"
+                          type="tel"
+                          inputMode="numeric"
+                          value={phoneInput}
+                          onChange={(e) => {
+                            setPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10));
+                            setPhoneError(null);
+                          }}
+                          placeholder="9876543210"
+                          className="mt-1 h-8 bg-card font-mono text-xs"
+                          autoFocus
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="admin-cust-phone-reason" className="text-[11px]">
+                          Audit Reason (optional)
+                        </Label>
+                        <Input
+                          id="admin-cust-phone-reason"
+                          value={reasonInput}
+                          onChange={(e) => setReasonInput(e.target.value)}
+                          placeholder="e.g. Resident updated WhatsApp no."
+                          className="mt-1 h-8 bg-card text-xs"
+                        />
+                      </div>
+                    </div>
+                    {phoneError && (
+                      <p role="alert" className="text-[11px] font-medium text-destructive">
+                        {phoneError}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={savingPhone}
+                        onClick={() => setEditingPhone(false)}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        <X className="mr-1 size-3" />
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={savingPhone}
+                        className="h-7 bg-[#014C5E] px-3 text-[11px] text-white hover:bg-[#013A48]"
+                      >
+                        {savingPhone ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Check className="mr-1 size-3" />}
+                        Save Mobile
+                      </Button>
+                    </div>
+                  </form>
                 )}
               </div>
 

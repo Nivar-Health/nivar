@@ -7,7 +7,7 @@
  * may EVER contain partner lab names, batch codes, or internal portal references.
  */
 
-import type { Gender, ISODate, Relation, SugarType } from "./types";
+import type { Gender, ISODate, PrescriptionItem, Relation, SugarType } from "./types";
 
 // ---------------------------------------------------------------------------
 // Canonical Camp Registration Status State Machine (Locked Contract #8)
@@ -139,6 +139,14 @@ export type DynamicQrTargetType = "whatsapp" | "camp_registration" | "url";
 export type CampLabBatchStatus = "open" | "dispatched" | "received_at_lab" | "reports_complete";
 export type CampLabSampleStatus = "drawn" | "batched" | "dispatched" | "received_at_lab" | "report_uploaded" | "rejected_redraw";
 export type CampDoctorReviewStatus = "pending" | "reviewed" | "follow_up_needed";
+export type CampPrescriptionStage = "initial" | "post_test" | "follow_up" | "addendum";
+
+export const CAMP_PRESCRIPTION_STAGE_LABELS: Record<CampPrescriptionStage, string> = {
+  initial: "Initial Consultation Rx",
+  post_test: "Post-Test Review Rx",
+  follow_up: "Follow-Up Rx",
+  addendum: "Clinical Addendum",
+};
 
 export interface CampTrustPillar {
   title: string;
@@ -189,6 +197,8 @@ export interface CampPublicDto {
   pricingBannerNote: string;
   status: CampStatus;
   isFeaturedPilot: boolean;
+  defaultMeetUrl?: string | null;
+  defaultDoctorId?: string | null;
   publicMetadata: CampPublicMetadata;
   society: CampSocietyPublicDto;
   totalSlots?: number;
@@ -437,6 +447,54 @@ export interface CampReportPublicDto {
   downloadUrl: string;
 }
 
+/** Patient-safe separately uploaded ECG strip/report metadata (PDF or image). */
+export interface CampEcgUploadDto {
+  id: string;
+  registrationId: string;
+  version: number;
+  displayFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  heartRateBpm: number | null;
+  rhythmNote: string;
+  adminNotes: string;
+  uploadedAt: ISODate;
+  downloadUrl: string;
+}
+
+/** Signed or draft digital prescription issued during or after a health camp Google Meet consult. */
+export interface CampPrescriptionDto {
+  id: string;
+  registrationId: string;
+  campId: string;
+  version: number;
+  rxStage: CampPrescriptionStage;
+  parentPrescriptionId: string | null;
+  status: "draft" | "signed";
+  meetUrl: string | null;
+  chiefComplaints: string;
+  clinicalFindings: string;
+  diagnosisText: string;
+  icd10Codes: string[];
+  medications: PrescriptionItem[];
+  recommendedTests: string[];
+  recommendedCatalogItemIds: string[];
+  advice: string[];
+  followUpText: string | null;
+  followUpNeeded: boolean;
+  emergencyReferral: boolean;
+  notesForPatient: string;
+  doctorId: string | null;
+  doctorName: string;
+  doctorRegNo: string | null;
+  doctorQualification: string | null;
+  doctorCouncil: string | null;
+  contentSha256: string | null;
+  pdfDownloadUrl: string | null;
+  signedAt: ISODate | null;
+  createdAt: ISODate;
+}
+
 /**
  * Strictly allowlisted patient-facing Camp Registration / Digital Pass DTO.
  * NEVER includes QXL codes, lab batch IDs, courier info, or staff-only metadata.
@@ -505,6 +563,11 @@ export interface PatientCampRegistrationDto {
   vitals: CampVitalsDto | null;
   consultation: CampConsultationDto | null;
   latestReport: CampReportPublicDto | null;
+  latestEcg?: CampEcgUploadDto | null;
+  prescriptions?: CampPrescriptionDto[];
+  assignedDoctorId?: string | null;
+  assignedDoctorName?: string | null;
+  consultMeetUrl?: string | null;
   createdAt: ISODate;
 }
 

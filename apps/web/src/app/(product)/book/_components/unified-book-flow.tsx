@@ -50,7 +50,7 @@ import { ANALYTICS_EVENTS, trackEvent, trackHomeVisitWaitlistJoined } from "@/li
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
-import { campPilotMode, demoMode, onlinePaymentEnabled } from "@/lib/features";
+import { campPilotMode, demoMode, mobileOtpEnabled, onlinePaymentEnabled } from "@/lib/features";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import {
   EARLIEST_VISIT,
@@ -1165,7 +1165,11 @@ function GeneralUnifiedBookFlow() {
 
   const confirmBooking = async (overrideMode?: PaymentMode) => {
     if (!user || user.role !== "customer") {
-      setPlaceError("Please verify your mobile number above to confirm your visit.");
+      setPlaceError(
+        mobileOtpEnabled
+          ? "Please verify your mobile number above to confirm your visit."
+          : "Please sign in with Google above to lock your slot and confirm your visit.",
+      );
       return;
     }
     if (!slot) {
@@ -2300,7 +2304,8 @@ function GeneralUnifiedBookFlow() {
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success/25 bg-success-bg/50 px-4 py-3 text-sm">
                         <span className="flex items-center gap-2 font-medium text-foreground">
                           <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden />
-                          Booking as <strong>{user?.name || "Patient"}</strong> ({formatPhone(user?.phone)})
+                          Booking as <strong>{user?.name || "Patient"}</strong>{" "}
+                          {user?.phone ? `(${formatPhone(user.phone)})` : user?.email ? `(${user.email})` : ""}
                         </span>
                         <button
                           type="button"
@@ -2316,7 +2321,7 @@ function GeneralUnifiedBookFlow() {
                       <div role="alert" className="rounded-2xl border border-warning/35 bg-warning-bg p-4 text-small">
                         <p className="font-semibold text-foreground">Signed in with a Nivar staff account ({user?.role})</p>
                         <p className="mt-1 text-foreground-2">
-                          Patient bookings require a customer mobile account. Sign out here to verify a patient mobile number.
+                          Patient bookings require a customer account. Sign out here to sign in with Google as a patient.
                         </p>
                         <Button
                           type="button"

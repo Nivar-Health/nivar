@@ -14,7 +14,9 @@ import {
   Copy,
   Download,
   Droplet,
+  ExternalLink,
   FileHeart,
+  FileText,
   FlaskConical,
   Gauge,
   HeartPulse,
@@ -27,10 +29,12 @@ import {
   Stethoscope,
   Tag,
   TestTubeDiagonal,
+  Video,
   Wind,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PrescriptionTimetable, VerifiedRecordPill } from "@/components/doctor/prescription-blocks";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { trackCampPassViewed, trackCampReportViewed } from "@/lib/analytics";
@@ -38,12 +42,15 @@ import { API_BASE, ApiError, api, errorMessage, tokenStore } from "@/lib/api";
 import {
   CAMP_BMI_LABELS,
   CAMP_PAYMENT_METHOD_LABELS,
+  CAMP_PRESCRIPTION_STAGE_LABELS,
   CAMP_STATUS_LABELS,
   campStatusRank,
   computeBmiAndCategory,
   findOverlappingCatalogTestCodes,
   formatCampQrPayload,
   type CampCatalogItemDto,
+  type CampEcgUploadDto,
+  type CampPrescriptionDto,
   type CampRegistrationStatus,
   type CampSlotDto,
   type CampVitalsDto,
@@ -55,6 +62,7 @@ import {
   formatINR,
   formatTime,
 } from "@/lib/format";
+import { formatSealId } from "@/lib/pdf-report";
 import { generateQrDataUri } from "@/lib/qr";
 import { useSocketEvent } from "@/lib/socket";
 import { getSupabase } from "@/lib/supabase";
@@ -124,7 +132,7 @@ function downloadCampIcs(reg: PatientCampRegistrationDto) {
   window.setTimeout(() => URL.revokeObjectURL(url), 5_000);
 }
 
-async function downloadAuthenticatedCampPdf(registrationId: string, filename: string) {
+async function downloadAuthenticatedCampFile(apiPath: string, filename: string, openInline = false) {
   let token = tokenStore.get();
   try {
     const { data } = await getSupabase().auth.getSession();
@@ -132,12 +140,18 @@ async function downloadAuthenticatedCampPdf(registrationId: string, filename: st
   } catch {
     // Fallback to cached token
   }
-  const res = await fetch(`${API_BASE}/camp/registrations/${encodeURIComponent(registrationId)}/report?download=1`, {
+  const res = await fetch(`${API_BASE}${apiPath}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    cache: "no-store",
   });
-  if (!res.ok) throw new Error("Couldn't download your diagnostic report right now.");
+  if (!res.ok) throw new Error("Couldn't load your document right now.");
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
+  if (openInline) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -145,6 +159,14 @@ async function downloadAuthenticatedCampPdf(registrationId: string, filename: st
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function downloadAuthenticatedCampPdf(registrationId: string, filename: string) {
+  await downloadAuthenticatedCampFile(
+    `/camp/registrations/${encodeURIComponent(registrationId)}/report?download=1`,
+    filename,
+    false,
+  );
 }
 
 function riskBadgeStyle(bucket: string | null | undefined): { label: string; className: string } | null {
@@ -326,6 +348,236 @@ export function CampVitalsGrid({ vitals }: { vitals: CampVitalsDto }) {
           <strong className="font-semibold text-foreground">Nurse note:</strong> {vitals.nurseNotes}
         </p>
       )}
+    </section>
+  );
+}
+
+export function CampPrescriptionsSection({
+  registrationId,
+  bookingCode,
+  prescriptions,
+}: {
+  registrationId: string;
+  bookingCode: string;
+  prescriptions: CampPrescriptionDto[];
+}) {
+  const [busyRxId, setBusyRxId] = useState<string | null>(null);
+
+  if (!prescriptions.length) return null;
+
+  const handleDownloadRx = async (rx: CampPrescriptionDto) => {
+    setBusyRxId(rx.id);
+    try {
+      await downloadAuthenticatedCampFile(
+        `/camp/registrations/${encodeURIComponent(registrationId)}/prescriptions/${encodeURIComponent(rx.id)}/pdf?download=1`,
+        `Nivar-Prescription-${bookingCode}-Rx${rx.version}.pdf`,
+        false,
+      );
+    } catch (err) {
+      toast.error("Couldn't download prescription PDF", { description: errorMessage(err) });
+    } finally {
+      setBusyRxId(null);
+    }
+  };
+
+  return (
+    <section aria-label="Doctor digital prescriptions" className="space-y-3">
+      <SectionTitle
+        action={
+          <span className="text-xs font-medium text-muted-foreground">
+            {prescriptions.length} {prescriptions.length === 1 ? "prescription" : "prescriptions"}
+          </span>
+        }
+      >
+        Doctor Prescriptions
+      </SectionTitle>
+
+      <div className="space-y-3">
+        {prescriptions.map((rx) => (
+          <Surface key={rx.id} className="space-y-3.5 p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border/70 pb-3">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-[#014C5E] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                    Rx #{rx.version}
+                  </span>
+                  <span className="rounded-full bg-aqua px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                    {CAMP_PRESCRIPTION_STAGE_LABELS[rx.rxStage]}
+                  </span>
+                  <VerifiedRecordPill version={rx.version} doctorName={rx.doctorName} />
+                </div>
+                <p className="text-sm font-semibold text-foreground">
+                  {rx.diagnosisText}
+                </p>
+                {rx.doctorQualification && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {rx.doctorName} · {rx.doctorQualification}
+                    {rx.doctorRegNo ? ` · Reg: ${rx.doctorRegNo}` : ""}
+                  </p>
+                )}
+              </div>
+
+              {rx.pdfDownloadUrl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busyRxId === rx.id}
+                  onClick={() => void handleDownloadRx(rx)}
+                  className="h-9 rounded-full px-3.5 text-xs font-semibold"
+                >
+                  {busyRxId === rx.id ? (
+                    <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="mr-1.5 size-3.5" aria-hidden />
+                  )}
+                  Download Rx PDF
+                </Button>
+              )}
+            </div>
+
+            {rx.medications.length > 0 && (
+              <div>
+                <p className="mb-2 text-xs font-semibold text-foreground">Prescribed Medicines</p>
+                <PrescriptionTimetable items={rx.medications} compact />
+              </div>
+            )}
+
+            {rx.recommendedTests.length > 0 && (
+              <div className="rounded-xl border border-primary/20 bg-aqua/35 p-3">
+                <p className="text-xs font-semibold text-ink">Recommended Diagnostic Tests</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {rx.recommendedTests.map((t) => (
+                    <span
+                      key={t}
+                      className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-ink ring-1 ring-primary/20"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {rx.advice.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold text-foreground">Doctor&apos;s Advice</p>
+                <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-relaxed text-foreground-2">
+                  {rx.advice.map((tip, i) => (
+                    <li key={i}>{tip}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {rx.notesForPatient && (
+              <p className="rounded-xl bg-muted/45 px-3 py-2 text-xs leading-relaxed text-foreground-2">
+                {rx.notesForPatient}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-[11px] text-muted-foreground">
+              <span>
+                {rx.followUpText
+                  ? `Follow-up: ${rx.followUpText}`
+                  : rx.signedAt
+                    ? `Signed ${formatDateTime(rx.signedAt)}`
+                    : "Verified Nivar Prescription"}
+              </span>
+              <span className="font-mono">Seal {formatSealId(rx.contentSha256)}</span>
+            </div>
+          </Surface>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function CampEcgSection({
+  registrationId,
+  ecg,
+}: {
+  registrationId: string;
+  ecg: CampEcgUploadDto;
+}) {
+  const [busyMode, setBusyMode] = useState<"view" | "download" | null>(null);
+
+  const handleOpen = async (mode: "view" | "download") => {
+    setBusyMode(mode);
+    try {
+      await downloadAuthenticatedCampFile(
+        `/camp/registrations/${encodeURIComponent(registrationId)}/ecg${mode === "download" ? "?download=1" : ""}`,
+        ecg.displayFilename,
+        mode === "view",
+      );
+    } catch (err) {
+      toast.error("Couldn't open ECG report", { description: errorMessage(err) });
+    } finally {
+      setBusyMode(null);
+    }
+  };
+
+  return (
+    <section aria-label="12-Lead Smart ECG Report">
+      <SectionTitle
+        action={
+          <span className="rounded-full bg-success-bg px-2.5 py-0.5 text-[11px] font-semibold text-success">
+            v{ecg.version} Ready
+          </span>
+        }
+      >
+        Your 12-Lead Smart ECG
+      </SectionTitle>
+      <Surface className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200/80">
+            <HeartPulse className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-small font-semibold text-foreground">{ecg.displayFilename}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {ecg.heartRateBpm ? `Heart Rate ${ecg.heartRateBpm} bpm · ` : ""}
+              {ecg.rhythmNote || "Uploaded by Nivar Care Team"}
+              {" · "}
+              {formatDateTime(ecg.uploadedAt)}
+            </p>
+            {ecg.adminNotes && (
+              <p className="mt-1 text-xs text-foreground-2">{ecg.adminNotes}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busyMode !== null}
+            onClick={() => void handleOpen("view")}
+            className="h-9 rounded-full px-3.5 text-xs font-semibold"
+          >
+            {busyMode === "view" ? (
+              <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <ExternalLink className="mr-1.5 size-3.5" aria-hidden />
+            )}
+            View ECG
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busyMode !== null}
+            onClick={() => void handleOpen("download")}
+            className="h-9 rounded-full px-3.5 text-xs font-semibold"
+          >
+            {busyMode === "download" ? (
+              <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Download className="mr-1.5 size-3.5" aria-hidden />
+            )}
+            Download ECG
+          </Button>
+        </div>
+      </Surface>
     </section>
   );
 }
@@ -879,12 +1131,32 @@ export function CampPassView({ id }: { id: string }) {
               {registration.items.some((i) => i.code === "FREE_ECG") && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-semibold text-mint-glow">
                   <Activity className="size-3 text-trace" aria-hidden />
-                  Free ECG (Worth ₹399)
+                  Free ECG · Afternoon (3–6 PM)
+                </span>
+              )}
+              {registration.items.some((i) => i.code === "CAMP_IV_THERAPY") && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-semibold text-mint-glow">
+                  <Droplet className="size-3 text-trace" aria-hidden />
+                  IV Care · Afternoon (3–6 PM)
+                </span>
+              )}
+              {registration.items.some((i) => i.code === "CAMP_WOUND_CARE") && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-semibold text-mint-glow">
+                  <FileText className="size-3 text-trace" aria-hidden />
+                  Wound Care · Afternoon (3–6 PM)
                 </span>
               )}
             </div>
           </div>
         </div>
+
+        {registration.items.some((i) =>
+          ["FREE_ECG", "CAMP_IV_THERAPY", "CAMP_WOUND_CARE"].includes(i.code),
+        ) && (
+          <p className="mt-3 rounded-xl bg-amber-400/15 px-3.5 py-2 text-xs leading-relaxed text-amber-100 ring-1 ring-amber-300/30">
+            <strong>Afternoon schedule note:</strong> Free ECG, IV Care, and Wound Care take place in the later half of the camp (<strong>3:00 – 6:00 PM</strong>). Morning slots cover vitals &amp; fasting blood tests.
+          </p>
+        )}
 
         <p className="mt-4 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs leading-relaxed text-on-pine">
           {registration.statusDescription}
@@ -924,6 +1196,54 @@ export function CampPassView({ id }: { id: string }) {
           </a>
         </div>
       </section>
+
+      {/* LIVE DOCTOR CONSULTATION (GOOGLE MEET) */}
+      {!isCancelled && registration.consultMeetUrl && (
+        <section aria-label="Live doctor video consultation">
+          <Surface className="flex flex-col gap-3 border-emerald-200 bg-emerald-50/55 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#1E9563] text-white">
+                <Video className="size-5" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-small font-semibold text-foreground">
+                  Live Doctor Consultation on Google Meet
+                </p>
+                <p className="mt-0.5 text-xs text-foreground-2">
+                  {registration.assignedDoctorName
+                    ? `Consulting doctor: ${registration.assignedDoctorName} · `
+                    : ""}
+                  Join your doctor video consult to review vitals, ECG, or lab reports and receive your digital prescription.
+                </p>
+              </div>
+            </div>
+            <a
+              href={registration.consultMeetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-[#1E9563] px-4 text-xs font-semibold text-white hover:bg-[#17784f] focus-ring"
+            >
+              <Video className="size-3.5" aria-hidden />
+              Join Google Meet
+              <ExternalLink className="size-3.5" aria-hidden />
+            </a>
+          </Surface>
+        </section>
+      )}
+
+      {/* DIGITAL PRESCRIPTIONS (Rx #1, Rx #2+) */}
+      {registration.prescriptions && registration.prescriptions.length > 0 && (
+        <CampPrescriptionsSection
+          registrationId={registration.id}
+          bookingCode={registration.bookingCode}
+          prescriptions={registration.prescriptions}
+        />
+      )}
+
+      {/* SEPARATELY UPLOADED 12-LEAD SMART ECG */}
+      {registration.latestEcg && (
+        <CampEcgSection registrationId={registration.id} ecg={registration.latestEcg} />
+      )}
 
       {/* RECORDED FREE VITALS CARD */}
       {registration.vitals && <CampVitalsGrid vitals={registration.vitals} />}

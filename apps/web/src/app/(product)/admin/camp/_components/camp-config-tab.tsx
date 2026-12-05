@@ -94,6 +94,9 @@ export function CampConfigTab({
   const [totalUnits, setTotalUnits] = useState("");
   const [rwaContactName, setRwaContactName] = useState("");
   const [rwaContactPhone, setRwaContactPhone] = useState("");
+  const [defaultMeetUrl, setDefaultMeetUrl] = useState("");
+  const [defaultDoctorId, setDefaultDoctorId] = useState("");
+  const [doctors, setDoctors] = useState<Array<{ id: string; name: string; specialization?: string | null; isActive?: boolean }>>([]);
 
   // Catalog & Slots state
   const [catalogDrafts, setCatalogDrafts] = useState<CatalogDraft[]>([]);
@@ -120,6 +123,8 @@ export function CampConfigTab({
     setTotalUnits(res.societyMeta.totalUnits != null ? String(res.societyMeta.totalUnits) : "");
     setRwaContactName(res.societyMeta.rwaContactName ?? "");
     setRwaContactPhone(res.societyMeta.rwaContactPhone ?? "");
+    setDefaultMeetUrl(res.camp.defaultMeetUrl ?? "");
+    setDefaultDoctorId(res.camp.defaultDoctorId ?? "");
 
     setCatalogDrafts(
       res.catalog.map((c) => ({
@@ -167,6 +172,15 @@ export function CampConfigTab({
     return () => window.clearTimeout(t);
   }, [load]);
 
+  useEffect(() => {
+    api
+      .get<{ staff: Array<{ id: string; name: string; specialization?: string | null; isActive?: boolean }> }>(
+        "/admin/staff?role=doctor",
+      )
+      .then((res) => setDoctors((res.staff ?? []).filter((d) => d.isActive !== false)))
+      .catch(() => {});
+  }, []);
+
   const handleSaveCampMeta = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingCamp(true);
@@ -185,6 +199,8 @@ export function CampConfigTab({
           pricingStatus,
           pricingBannerNote,
           status,
+          defaultMeetUrl: defaultMeetUrl.trim() || null,
+          defaultDoctorId: defaultDoctorId || null,
         },
         society: {
           towers: towersCsv
@@ -502,6 +518,42 @@ export function CampConfigTab({
                 <Label className="text-xs">RWA Phone</Label>
                 <Input value={rwaContactPhone} onChange={(e) => setRwaContactPhone(e.target.value)} placeholder="Phone" className="mt-1 h-9 text-xs" />
               </div>
+            </div>
+          </div>
+
+          {/* Live Google Meet Consultation & Default Doctor Assignment */}
+          <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-4 sm:grid-cols-2">
+            <div>
+              <Label className="text-xs">Default Live Consult Google Meet URL</Label>
+              <Input
+                type="url"
+                value={defaultMeetUrl}
+                onChange={(e) => setDefaultMeetUrl(e.target.value)}
+                placeholder="https://meet.google.com/abc-defg-hij"
+                className="mt-1 h-9 text-xs"
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Shown to assigned doctors and camp residents for live consultation unless overridden per patient.
+              </p>
+            </div>
+            <div>
+              <Label className="text-xs">Default Assigned Camp Doctor (Auto-Assign)</Label>
+              <select
+                value={defaultDoctorId}
+                onChange={(e) => setDefaultDoctorId(e.target.value)}
+                className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="">None (Assign manually in Camp Desk)</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.specialization ? ` · ${d.specialization}` : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                New camp registrations automatically assign to this doctor for e-Rx &amp; vitals review.
+              </p>
             </div>
           </div>
 

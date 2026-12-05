@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { mobileOtpEnabled } from "@/lib/features";
 import { formatDateLong, formatPhone } from "@/lib/format";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import type { Address, Gender, User } from "@/lib/types";
@@ -467,12 +468,14 @@ function ConnectedSignInCard({
                 <Phone className="size-4" aria-hidden />
               </span>
               <div className="min-w-0">
-                <p className="text-small font-semibold text-foreground">Mobile OTP</p>
+                <p className="text-small font-semibold text-foreground">
+                  {mobileOtpEnabled ? "Mobile OTP" : "Mobile number"}
+                </p>
                 <p className="text-sm text-foreground-2">
                   {user.phone ? (
                     <span className="tabular">{formatPhone(user.phone)}</span>
                   ) : (
-                    "Add a 10-digit Indian mobile for nurse arrival calls"
+                    "Add a 10-digit Indian mobile for camp passes, nurse arrival & reports"
                   )}
                 </p>
               </div>

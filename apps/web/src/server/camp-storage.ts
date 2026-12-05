@@ -444,3 +444,336 @@ export async function recordCampReportTokenAccess(row: CampReportTokenRow): Prom
     })
     .eq("id", row.id);
 }
+
+// ---------------------------------------------------------------------------
+// Separate Admin ECG Upload Storage (PDF / PNG / JPEG / WebP)
+// ---------------------------------------------------------------------------
+
+export type AllowedEcgMimeType = "application/pdf" | "image/png" | "image/jpeg" | "image/webp";
+
+export interface ValidatedCampEcgFile {
+  bytes: Buffer;
+  sizeBytes: number;
+  mimeType: AllowedEcgMimeType;
+  ext: "pdf" | "png" | "jpg" | "webp";
+  sha256: string;
+}
+
+export interface StoredCampEcgRecord {
+  id: string;
+  registrationId: string;
+  campId: string;
+  version: number;
+  storageProvider: CampStorageProvider;
+  storageBucket: string;
+  storagePath: string | null;
+  fileObjectId: string | null;
+  displayFilename: string;
+  mimeType: AllowedEcgMimeType;
+  sizeBytes: number;
+  sha256: string;
+  heartRateBpm: number | null;
+  rhythmNote: string;
+  adminNotes: string;
+  uploadedBy: string | null;
+  uploadedAt: string;
+}
+
+interface CampEcgDbRow {
+  id: string;
+  registration_id: string;
+  camp_id: string;
+  version: number;
+  is_latest: boolean;
+  storage_provider: CampStorageProvider;
+  storage_bucket: string;
+  storage_path: string | null;
+  file_object_id: string | null;
+  display_filename: string;
+  mime_type: AllowedEcgMimeType;
+  size_bytes: number;
+  sha256: string;
+  heart_rate_bpm: number | null;
+  rhythm_note: string;
+  admin_notes: string;
+  uploaded_by: string | null;
+  uploaded_at: string;
+}
+
+function rowToStoredEcg(r: CampEcgDbRow): StoredCampEcgRecord {
+  return {
+    id: r.id,
+    registrationId: r.registration_id,
+    campId: r.camp_id,
+    version: r.version,
+    storageProvider: r.storage_provider,
+    storageBucket: r.storage_bucket,
+    storagePath: r.storage_path,
+    fileObjectId: r.file_object_id,
+    displayFilename: r.display_filename,
+    mimeType: r.mime_type,
+    sizeBytes: r.size_bytes,
+    sha256: r.sha256,
+    heartRateBpm: r.heart_rate_bpm,
+    rhythmNote: r.rhythm_note ?? "",
+    adminNotes: r.admin_notes ?? "",
+    uploadedBy: r.uploaded_by,
+    uploadedAt: r.uploaded_at,
+  };
+}
+
+/** Detect and verify magic bytes for PDF, PNG, JPEG, or WebP ECG uploads (max 15 MB). */
+export function validateCampEcgFile(bytes: Buffer): ValidatedCampEcgFile {
+  if (!bytes || bytes.length < 8) {
+    throw badRequest("Uploaded ECG file is empty or unreadable.", "empty_file");
+  }
+  if (bytes.length > MAX_CAMP_REPORT_PDF_BYTES) {
+    throw badRequest("ECG file must be 15 MB or smaller.", "file_too_large");
+  }
+
+  let detected: { mimeType: AllowedEcgMimeType; ext: "pdf" | "png" | "jpg" | "webp" } | null = null;
+  if (bytes.subarray(0, 5).toString("ascii") === "%PDF-") {
+    detected = { mimeType: "application/pdf", ext: "pdf" };
+  } else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    detected = { mimeType: "image/png", ext: "png" };
+  } else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    detected = { mimeType: "image/jpeg", ext: "jpg" };
+  } else if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    detected = { mimeType: "image/webp", ext: "webp" };
+  }
+
+  if (!detected) {
+    throw badRequest(
+      "Upload a valid PDF, PNG, JPG, or WebP ECG strip/report.",
+      "unsupported_ecg_file_type",
+    );
+  }
+
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+  return {
+    bytes,
+    sizeBytes: bytes.length,
+    mimeType: detected.mimeType,
+    ext: detected.ext,
+    sha256,
+  };
+}
+
+export function buildSanitizedEcgFilename(bookingCode: string, ext: "pdf" | "png" | "jpg" | "webp"): string {
+  const safeCode = (bookingCode || "CAMP")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return `Nivar-ECG-${safeCode || "CAMP"}.${ext}`;
+}
+
+export async function uploadCampEcgFile(input: {
+  campId: string;
+  registrationId: string;
+  bookingCode: string;
+  bytes: Buffer;
+  uploadedBy: string;
+  heartRateBpm?: number | null;
+  rhythmNote?: string;
+  adminNotes?: string;
+}): Promise<StoredCampEcgRecord> {
+  const validated = validateCampEcgFile(input.bytes);
+  const displayFilename = buildSanitizedEcgFilename(input.bookingCode, validated.ext);
+  const sb = supabaseAdmin();
+
+  const { data: latestRow, error: verErr } = await sb
+    .from("camp_ecg_uploads")
+    .select("version")
+    .eq("registration_id", input.registrationId)
+    .order("version", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (verErr) throw verErr;
+  const nextVersion = ((latestRow as { version?: number } | null)?.version ?? 0) + 1;
+
+  let storageProvider: CampStorageProvider = "file_objects";
+  let storagePath: string | null = null;
+  let fileObjectId: string | null = null;
+
+  if (preferSupabaseStorage()) {
+    const candidatePath = `camps/${input.campId}/${input.registrationId}/nivar-ecg-${input.bookingCode
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")}-v${nextVersion}.${validated.ext}`;
+    const { error: uploadErr } = await sb.storage
+      .from(CAMP_REPORT_BUCKET)
+      .upload(candidatePath, validated.bytes, {
+        contentType: validated.mimeType,
+        upsert: true,
+      });
+    if (!uploadErr) {
+      storageProvider = "supabase_storage";
+      storagePath = candidatePath;
+    }
+  }
+
+  if (storageProvider === "file_objects") {
+    const { data: fo, error: foErr } = await sb
+      .from("file_objects")
+      .insert({
+        bucket: "camp_ecgs",
+        filename: displayFilename,
+        mime_type: validated.mimeType,
+        size_bytes: validated.sizeBytes,
+        sha256: validated.sha256,
+        content_base64: validated.bytes.toString("base64"),
+        uploaded_by: input.uploadedBy,
+        owner_camp_registration_id: input.registrationId,
+        expires_at: null,
+      })
+      .select("id")
+      .single();
+    if (foErr) throw foErr;
+    fileObjectId = (fo as { id: string }).id;
+  }
+
+  if (nextVersion > 1) {
+    const { error: demoteErr } = await sb
+      .from("camp_ecg_uploads")
+      .update({ is_latest: false })
+      .eq("registration_id", input.registrationId)
+      .eq("is_latest", true);
+    if (demoteErr) throw demoteErr;
+  }
+
+  const { data: inserted, error: insErr } = await sb
+    .from("camp_ecg_uploads")
+    .insert({
+      registration_id: input.registrationId,
+      camp_id: input.campId,
+      version: nextVersion,
+      is_latest: true,
+      storage_provider: storageProvider,
+      storage_bucket: CAMP_REPORT_BUCKET,
+      storage_path: storagePath,
+      file_object_id: fileObjectId,
+      display_filename: displayFilename,
+      mime_type: validated.mimeType,
+      size_bytes: validated.sizeBytes,
+      sha256: validated.sha256,
+      heart_rate_bpm: input.heartRateBpm ?? null,
+      rhythm_note: (input.rhythmNote ?? "").trim(),
+      admin_notes: (input.adminNotes ?? "").trim(),
+      uploaded_by: input.uploadedBy,
+    })
+    .select("*")
+    .single();
+  if (insErr) throw insErr;
+
+  return rowToStoredEcg(inserted as unknown as CampEcgDbRow);
+}
+
+export async function getLatestCampEcgForRegistration(
+  registrationId: string,
+): Promise<StoredCampEcgRecord | null> {
+  if (!UUID_RE.test(registrationId)) return null;
+  const { data, error } = await supabaseAdmin()
+    .from("camp_ecg_uploads")
+    .select("*")
+    .eq("registration_id", registrationId)
+    .eq("is_latest", true)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? rowToStoredEcg(data as unknown as CampEcgDbRow) : null;
+}
+
+export async function downloadCampEcgFile(
+  ecgId: string,
+): Promise<{ ecg: StoredCampEcgRecord; bytes: Buffer }> {
+  if (!UUID_RE.test(ecgId)) throw notFound("ECG file not found");
+  const sb = supabaseAdmin();
+  const { data, error } = await sb.from("camp_ecg_uploads").select("*").eq("id", ecgId).maybeSingle();
+  if (error) throw error;
+  if (!data) throw notFound("ECG file not found");
+
+  const ecg = rowToStoredEcg(data as unknown as CampEcgDbRow);
+  if (ecg.storageProvider === "supabase_storage" && ecg.storagePath) {
+    const { data: blob, error: dlErr } = await sb.storage.from(ecg.storageBucket).download(ecg.storagePath);
+    if (dlErr || !blob) throw notFound("Stored ECG file could not be retrieved");
+    return { ecg, bytes: Buffer.from(await blob.arrayBuffer()) };
+  }
+  if (ecg.fileObjectId) {
+    const { data: fo, error: foErr } = await sb
+      .from("file_objects")
+      .select("content_base64")
+      .eq("id", ecg.fileObjectId)
+      .maybeSingle();
+    if (foErr) throw foErr;
+    if (!fo || !(fo as { content_base64?: string }).content_base64) {
+      throw notFound("Stored ECG file not found");
+    }
+    return { ecg, bytes: Buffer.from((fo as { content_base64: string }).content_base64, "base64") };
+  }
+  throw notFound("ECG storage pointer is missing");
+}
+
+// ---------------------------------------------------------------------------
+// Camp Prescription PDF Storage (Private file_objects bucket = 'camp_prescriptions')
+// ---------------------------------------------------------------------------
+
+export function buildSanitizedPrescriptionFilename(bookingCode: string, version: number): string {
+  const safeCode = (bookingCode || "CAMP")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return `Nivar-Prescription-${safeCode || "CAMP"}-Rx${version}.pdf`;
+}
+
+export async function storeCampPrescriptionPdf(input: {
+  registrationId: string;
+  bookingCode: string;
+  version: number;
+  bytes: Buffer;
+  uploadedBy: string;
+}): Promise<{ fileObjectId: string; displayFilename: string }> {
+  const displayFilename = buildSanitizedPrescriptionFilename(input.bookingCode, input.version);
+  const sha256 = crypto.createHash("sha256").update(input.bytes).digest("hex");
+  const { data: fo, error } = await supabaseAdmin()
+    .from("file_objects")
+    .insert({
+      bucket: "camp_prescriptions",
+      filename: displayFilename,
+      mime_type: "application/pdf",
+      size_bytes: input.bytes.length,
+      sha256,
+      content_base64: input.bytes.toString("base64"),
+      uploaded_by: input.uploadedBy,
+      owner_camp_registration_id: input.registrationId,
+      expires_at: null,
+    })
+    .select("id")
+    .single();
+  if (error) throw error;
+  return { fileObjectId: (fo as { id: string }).id, displayFilename };
+}
+
+export async function downloadCampPrescriptionPdf(
+  fileObjectId: string,
+): Promise<{ bytes: Buffer; filename: string }> {
+  if (!UUID_RE.test(fileObjectId)) throw notFound("Prescription PDF not found");
+  const { data: fo, error } = await supabaseAdmin()
+    .from("file_objects")
+    .select("filename, content_base64")
+    .eq("id", fileObjectId)
+    .maybeSingle();
+  if (error) throw error;
+  const row = fo as { filename?: string; content_base64?: string } | null;
+  if (!row?.content_base64) throw notFound("Prescription PDF not found");
+  return {
+    bytes: Buffer.from(row.content_base64, "base64"),
+    filename: row.filename || "Nivar-Prescription.pdf",
+  };
+}

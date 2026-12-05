@@ -9,6 +9,9 @@ import {
   CheckCircle2,
   Clock,
   Droplets,
+  ExternalLink,
+  FileText,
+  HeartPulse,
   IndianRupee,
   Loader2,
   Pencil,
@@ -22,8 +25,10 @@ import {
   Stethoscope,
   Tag,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
+  Video,
   X,
   XCircle,
 } from "lucide-react";
@@ -48,7 +53,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { api, errorMessage, qs } from "@/lib/api";
+import { API_BASE, ApiError, api, errorMessage, qs, tokenStore } from "@/lib/api";
+import { getSupabase } from "@/lib/supabase";
 import {
   CAMP_BMI_LABELS,
   CAMP_PAYMENT_METHOD_LABELS,
@@ -75,12 +81,19 @@ interface CampDeskTabProps {
   onStatsMutated?: () => void;
 }
 
+interface CampDoctorOption {
+  id: string;
+  name: string;
+  specialization: string | null;
+}
+
 interface RegistrationsResponse {
   registrations: AdminCampRegistrationDto[];
   total: number;
   camp?: CampPublicDto;
   slots?: CampSlotDto[];
   catalog?: CampCatalogItemDto[];
+  doctors?: CampDoctorOption[];
 }
 
 interface LookupResponse {
@@ -129,6 +142,7 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
   const [camp, setCamp] = useState<CampPublicDto | null>(null);
   const [slots, setSlots] = useState<CampSlotDto[]>([]);
   const [catalog, setCatalog] = useState<CampCatalogItemDto[]>([]);
+  const [doctors, setDoctors] = useState<CampDoctorOption[]>([]);
   const [registrations, setRegistrations] = useState<AdminCampRegistrationDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +161,7 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
   // Modals
   const [qrOpen, setQrOpen] = useState(false);
   const [walkInOpen, setWalkInOpen] = useState(false);
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
 
   const loadDesk = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -165,6 +180,7 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
       if (res.camp) setCamp(res.camp);
       if (res.slots) setSlots(res.slots);
       if (res.catalog) setCatalog(res.catalog);
+      if (res.doctors) setDoctors(res.doctors);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -359,6 +375,19 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
               <QrCode className="size-4 text-[#014C5E]" />
               Scan / Verify QR
             </Button>
+
+            {role === "admin" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-10 gap-1.5 border-indigo-200 text-indigo-900 hover:bg-indigo-50"
+                onClick={() => setBulkAssignOpen(true)}
+              >
+                <Stethoscope className="size-4 text-indigo-700" />
+                Assign Doctor
+              </Button>
+            )}
 
             {(role === "admin" || role === "nurse") && (
               <Button
@@ -567,7 +596,34 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
                         </span>
                         {reg.items.some((i) => i.code === "FREE_ECG") && (
                           <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
-                            Free On-Site ECG
+                            Free ECG (3–6 PM)
+                          </span>
+                        )}
+                        {reg.items.some((i) => i.code === "CAMP_IV_THERAPY") && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                            IV Care (3–6 PM)
+                          </span>
+                        )}
+                        {reg.items.some((i) => i.code === "CAMP_WOUND_CARE") && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                            Wound Care (3–6 PM)
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {reg.assignedDoctorName && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-900 ring-1 ring-indigo-200">
+                            {reg.assignedDoctorName}
+                          </span>
+                        )}
+                        {(reg.prescriptions?.length ?? 0) > 0 && (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                            Rx #{reg.prescriptions!.length}
+                          </span>
+                        )}
+                        {reg.latestEcg && (
+                          <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 ring-1 ring-rose-200">
+                            ECG ✓
                           </span>
                         )}
                       </div>
@@ -655,12 +711,27 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
         />
       )}
 
+      {/* Bulk Doctor Assignment Modal (Admin Only) */}
+      {role === "admin" && (
+        <BulkAssignDoctorDialog
+          key={bulkAssignOpen ? `bulk-open-${doctors.length}` : "bulk-closed"}
+          open={bulkAssignOpen}
+          onOpenChange={setBulkAssignOpen}
+          campId={campId}
+          camp={camp}
+          doctors={doctors}
+          unassignedCount={registrations.filter((r) => r.status !== "cancelled" && !r.assignedDoctorId).length}
+          onAssigned={() => void refreshAfterMutation()}
+        />
+      )}
+
       {/* 4-Step Patient Canopy Station Drawer */}
       <PatientStationSheet
         key={selectedReg ? `${selectedReg.id}:${selectedReg.version}` : "empty"}
         campId={campId}
         camp={camp}
         role={role}
+        doctors={doctors}
         registration={selectedReg}
         qrVerified={Boolean(selectedReg && qrVerifiedId === selectedReg.id)}
         catalog={catalog}
@@ -871,11 +942,16 @@ function WalkInModal({
     () => catalog.filter((c) => !c.isFree && c.isActive),
     [catalog],
   );
-  const freeEcgItem = useMemo(
-    () => catalog.find((c) => c.code === "FREE_ECG" && c.isActive) ?? null,
+  const afternoonServiceItems = useMemo(
+    () =>
+      catalog.filter(
+        (c) =>
+          c.isActive &&
+          (c.code === "FREE_ECG" || c.code === "CAMP_IV_THERAPY" || c.code === "CAMP_WOUND_CARE"),
+      ),
     [catalog],
   );
-  const [includeFreeEcg, setIncludeFreeEcg] = useState(false);
+  const [selectedAfternoonIds, setSelectedAfternoonIds] = useState<string[]>([]);
 
   const overlappingByCode = useMemo(
     () => findOverlappingCatalogTestCodes(selectedIds, paidCatalog),
@@ -935,7 +1011,7 @@ function WalkInModal({
           allowPaidFallback,
           wantsPreTestDoctorConsult: wantsConsult,
           fastingPlan,
-          catalogItemIds: includeFreeEcg && freeEcgItem ? [...selectedIds, freeEcgItem.id] : selectedIds,
+          catalogItemIds: [...new Set([...selectedIds, ...selectedAfternoonIds])],
           checkInImmediately: true,
         },
       );
@@ -1148,16 +1224,23 @@ function WalkInModal({
                 <input type="checkbox" checked={wantsConsult} onChange={(e) => setWantsConsult(e.target.checked)} />
                 Pre-Test Free Doctor Consult
               </label>
-              {freeEcgItem && (
-                <label className="flex items-center gap-2 font-medium text-[#014C5E]">
-                  <input
-                    type="checkbox"
-                    checked={includeFreeEcg}
-                    onChange={(e) => setIncludeFreeEcg(e.target.checked)}
-                  />
-                  Include Free On-Site ECG (Worth ₹399 · No blood draw)
-                </label>
-              )}
+              {afternoonServiceItems.map((svc) => {
+                const checked = selectedAfternoonIds.includes(svc.id);
+                return (
+                  <label key={svc.id} className="flex items-center gap-2 font-medium text-[#014C5E]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setSelectedAfternoonIds((prev) =>
+                          e.target.checked ? [...prev, svc.id] : prev.filter((id) => id !== svc.id),
+                        )
+                      }
+                    />
+                    {svc.name} (Afternoon · 3–6 PM)
+                  </label>
+                );
+              })}
               {visitMode === "cbc" && (
                 <label className="flex items-center gap-2 text-muted-foreground">
                   <input type="checkbox" checked={allowPaidFallback} onChange={(e) => setAllowPaidFallback(e.target.checked)} />
@@ -1244,12 +1327,125 @@ function WalkInModal({
 }
 
 // ---------------------------------------------------------------------------
+// Bulk Assign Doctor Modal (Admin Only)
+// ---------------------------------------------------------------------------
+function BulkAssignDoctorDialog({
+  open,
+  onOpenChange,
+  campId,
+  camp,
+  doctors,
+  unassignedCount,
+  onAssigned,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  campId: string;
+  camp: CampPublicDto | null;
+  doctors: CampDoctorOption[];
+  unassignedCount: number;
+  onAssigned: () => void;
+}) {
+  const [doctorId, setDoctorId] = useState(() => camp?.defaultDoctorId ?? doctors[0]?.id ?? "");
+  const [meetUrl, setMeetUrl] = useState(() => camp?.defaultMeetUrl ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const handleBulkAssign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!doctorId) {
+      toast.error("Select a doctor to assign");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.post<{ updatedCount: number; doctorName: string }>(
+        `/admin/camps/${campId}/registrations/assign-doctor`,
+        {
+          doctorId,
+          assignUnassigned: true,
+          ...(meetUrl.trim() ? { consultMeetUrl: meetUrl.trim() } : {}),
+        },
+      );
+      toast.success(
+        res.updatedCount > 0
+          ? `Assigned ${res.updatedCount} unassigned resident(s) to ${res.doctorName}`
+          : "All active camp residents already have an assigned doctor",
+      );
+      onOpenChange(false);
+      onAssigned();
+    } catch (err) {
+      toast.error("Could not bulk-assign doctor", { description: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Stethoscope className="size-4 text-indigo-700" />
+            Assign Camp Doctor to Unassigned Residents
+          </DialogTitle>
+          <DialogDescription>
+            {unassignedCount} visible active resident{unassignedCount === 1 ? "" : "s"} currently have no doctor assigned. You can also assign or override per patient inside any station drawer.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={(e) => void handleBulkAssign(e)} className="space-y-4">
+          <div>
+            <Label className="text-xs">Doctor *</Label>
+            <select
+              required
+              value={doctorId}
+              onChange={(e) => setDoctorId(e.target.value)}
+              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
+            >
+              <option value="">Select a doctor...</option>
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {d.specialization ? ` · ${d.specialization}` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <Label className="text-xs">Google Meet Live Consult URL (optional)</Label>
+            <Input
+              type="url"
+              value={meetUrl}
+              onChange={(e) => setMeetUrl(e.target.value)}
+              placeholder="https://meet.google.com/abc-defg-hij"
+              className="mt-1 h-9 text-xs"
+            />
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy || !doctorId} className="bg-[#014C5E] text-white hover:bg-[#013A48]">
+              {busy && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+              Assign All Unassigned
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 4-Step Patient Station Sheet (Check-In -> 5-Param Vitals -> Consult -> Draw)
 // ---------------------------------------------------------------------------
 function PatientStationSheet({
   campId,
   camp,
   role,
+  doctors,
   registration,
   qrVerified,
   catalog,
@@ -1259,6 +1455,7 @@ function PatientStationSheet({
   campId: string;
   camp: CampPublicDto | null;
   role: "admin" | "nurse" | "doctor";
+  doctors: CampDoctorOption[];
   registration: AdminCampRegistrationDto | null;
   qrVerified: boolean;
   catalog: CampCatalogItemDto[];
@@ -1341,6 +1538,15 @@ function PatientStationSheet({
   const [tubeTypes, setTubeTypes] = useState<string[]>(
     () => (registration?.labSample?.tubeTypes?.length ? registration.labSample.tubeTypes : ["EDTA"]),
   );
+
+  // Admin: Doctor Assignment & Google Meet + Separate 12-Lead ECG Upload
+  const [assignedDocId, setAssignedDocId] = useState(() => registration?.assignedDoctorId ?? "");
+  const [customMeetUrl, setCustomMeetUrl] = useState(() => registration?.consultMeetUrl ?? "");
+  const [ecgFile, setEcgFile] = useState<File | null>(null);
+  const [ecgHr, setEcgHr] = useState(() =>
+    registration?.latestEcg?.heartRateBpm != null ? String(registration.latestEcg.heartRateBpm) : "",
+  );
+  const [ecgRhythm, setEcgRhythm] = useState(() => registration?.latestEcg?.rhythmNote ?? "");
 
   const existingCatalogIds = useMemo(
     () => new Set((registration?.items ?? []).map((i) => i.catalogItemId)),
@@ -2703,6 +2909,216 @@ function PatientStationSheet({
                   }
                 >
                   Complete Vitals-Only Visit
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {/* ADMIN: Doctor Assignment & Google Meet Link */}
+          {role === "admin" && registration.status !== "cancelled" && (
+            <section className="rounded-xl border border-indigo-200 bg-indigo-50/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-indigo-950">
+                  <Video className="size-4 text-indigo-700" />
+                  Doctor Assignment &amp; Google Meet
+                </h3>
+                {(registration.prescriptions?.length ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                    <FileText className="size-3" />
+                    {registration.prescriptions!.length} Rx Signed
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <Label className="text-[11px]">Assigned Consulting Doctor</Label>
+                  <select
+                    value={assignedDocId}
+                    onChange={(e) => setAssignedDocId(e.target.value)}
+                    className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs"
+                  >
+                    <option value="">Unassigned</option>
+                    {doctors.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                        {d.specialization ? ` · ${d.specialization}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <Label className="text-[11px]">Google Meet URL (overrides camp default)</Label>
+                  <Input
+                    type="url"
+                    value={customMeetUrl}
+                    onChange={(e) => setCustomMeetUrl(e.target.value)}
+                    placeholder={camp?.defaultMeetUrl || "https://meet.google.com/abc-defg-hij"}
+                    className="mt-1 h-8 bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyStep !== null}
+                  className="h-8 bg-indigo-700 text-xs text-white hover:bg-indigo-800"
+                  onClick={() =>
+                    void runAction("assign-doctor", async () => {
+                      await api.patch(`/admin/camps/${campId}/registrations/${registration.id}/assign-doctor`, {
+                        doctorId: assignedDocId || null,
+                        consultMeetUrl: customMeetUrl.trim() || null,
+                      });
+                      toast.success("Doctor assignment & Meet link updated");
+                    })
+                  }
+                >
+                  {busyStep === "assign-doctor" && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                  Save Doctor Assignment
+                </Button>
+                {registration.consultMeetUrl && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1 bg-white text-xs"
+                    onClick={() => window.open(registration.consultMeetUrl!, "_blank", "noopener,noreferrer")}
+                  >
+                    <ExternalLink className="size-3" />
+                    Open Meet
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* ADMIN: Separate 12-Lead ECG Upload (for ALL camp users) */}
+          {role === "admin" && registration.status !== "cancelled" && (
+            <section className="rounded-xl border border-rose-200 bg-rose-50/35 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-rose-950">
+                  <HeartPulse className="size-4 text-rose-600" />
+                  12-Lead Smart ECG Upload (Separate from Lab PDF)
+                </h3>
+                {registration.latestEcg && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                    v{registration.latestEcg.version} Uploaded
+                  </span>
+                )}
+              </div>
+
+              {registration.latestEcg && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200/70 bg-white px-3 py-2 text-xs">
+                  <div>
+                    <div className="font-semibold text-foreground">{registration.latestEcg.displayFilename}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {registration.latestEcg.heartRateBpm ? `HR ${registration.latestEcg.heartRateBpm} bpm · ` : ""}
+                      {registration.latestEcg.rhythmNote || `${(registration.latestEcg.sizeBytes / 1024).toFixed(0)} KB`}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyStep !== null}
+                    className="h-7 text-xs text-danger hover:bg-danger-bg hover:text-danger"
+                    onClick={() =>
+                      void runAction("delete-ecg", async () => {
+                        await api.del(`/admin/camps/${campId}/registrations/${registration.id}/ecg`);
+                        toast.success("ECG upload removed");
+                      })
+                    }
+                  >
+                    <Trash2 className="mr-1 size-3" />
+                    Remove
+                  </Button>
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="sm:col-span-3">
+                  <Label className="text-[11px]">ECG File (PDF, PNG, JPG, or WebP)</Label>
+                  <Input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => setEcgFile(e.target.files?.[0] ?? null)}
+                    className="mt-1 h-9 bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Heart Rate (bpm)</Label>
+                  <Input
+                    type="number"
+                    min={25}
+                    max={260}
+                    value={ecgHr}
+                    onChange={(e) => setEcgHr(e.target.value)}
+                    placeholder="74"
+                    className="mt-1 h-8 bg-white text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label className="text-[11px]">Rhythm Note (optional)</Label>
+                  <Input
+                    value={ecgRhythm}
+                    onChange={(e) => setEcgRhythm(e.target.value)}
+                    placeholder="e.g. Normal Sinus Rhythm"
+                    className="mt-1 h-8 bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyStep !== null || !ecgFile}
+                  className="h-8 gap-1.5 bg-[#014C5E] text-xs text-white hover:bg-[#013A48]"
+                  onClick={() =>
+                    void runAction("upload-ecg", async () => {
+                      if (!ecgFile) return;
+                      const form = new FormData();
+                      form.append("file", ecgFile);
+                      if (ecgHr.trim()) form.append("heartRateBpm", ecgHr.trim());
+                      if (ecgRhythm.trim()) form.append("rhythmNote", ecgRhythm.trim());
+                      let token: string | null = tokenStore.get();
+                      try {
+                        const { data } = await getSupabase().auth.getSession();
+                        token = data.session?.access_token ?? token;
+                      } catch {
+                        // fallback to tokenStore
+                      }
+                      const res = await fetch(
+                        `${API_BASE}/admin/camps/${campId}/registrations/${registration.id}/ecg`,
+                        {
+                          method: "POST",
+                          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                          body: form,
+                        },
+                      );
+                      const payload = (await res.json().catch(() => ({}))) as {
+                        error?: { message?: string; code?: string };
+                      };
+                      if (!res.ok) {
+                        throw new ApiError(
+                          res.status,
+                          payload?.error?.message || `ECG upload failed (${res.status})`,
+                          payload?.error?.code,
+                        );
+                      }
+                      setEcgFile(null);
+                      toast.success("12-Lead ECG uploaded & shared with Doctor & Resident");
+                    })
+                  }
+                >
+                  {busyStep === "upload-ecg" ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="size-3.5" />
+                  )}
+                  {registration.latestEcg ? "Upload Revised ECG" : "Upload ECG File"}
                 </Button>
               </div>
             </section>

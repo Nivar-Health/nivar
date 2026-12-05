@@ -1127,6 +1127,9 @@ test("11. Phase 5 Admin RBAC Static Security Guard: zero unprotected admin route
     "src/app/api/admin/camps/[campId]/lab-batches/route.ts",
     "src/app/api/admin/camps/[campId]/lab-samples/[sampleId]/route.ts",
     "src/app/api/admin/camps/[campId]/registrations/[id]/report/route.ts",
+    "src/app/api/admin/camps/[campId]/registrations/[id]/ecg/route.ts",
+    "src/app/api/admin/camps/[campId]/registrations/[id]/assign-doctor/route.ts",
+    "src/app/api/admin/camps/[campId]/registrations/assign-doctor/route.ts",
     "src/app/api/admin/camps/[campId]/analytics/route.ts",
     "src/app/api/admin/camps/[campId]/waitlist-sync/route.ts",
     "src/app/api/admin/whatsapp/threads/route.ts",
@@ -1237,4 +1240,73 @@ test("12. Phase 5 Migration & Launch Readiness Guard: 2026-12-06 date, Dynamic Q
       `Official catalog item ${code} must be seeded at ₹${price}`,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 13. Phase 6: Camp Rx Funnel, Separate ECG Upload, Meet URLs & Afternoon Care
+// ---------------------------------------------------------------------------
+test("13. Phase 6 Camp Rx, ECG Magic-Byte Validation, Safe Meet URLs & Migration Guard", async () => {
+  const { validateSafeMeetUrl } = await import("../src/server/camp-service.ts");
+  const {
+    buildSanitizedEcgFilename,
+    buildSanitizedPrescriptionFilename,
+    validateCampEcgFile,
+  } = await import("../src/server/camp-storage.ts");
+
+  // 13a. Safe Meet URL validator
+  assert.equal(validateSafeMeetUrl(""), null);
+  assert.equal(validateSafeMeetUrl(null), null);
+  assert.equal(
+    validateSafeMeetUrl("meet.google.com/abc-defg-hij"),
+    "https://meet.google.com/abc-defg-hij",
+  );
+  assert.equal(
+    validateSafeMeetUrl("https://meet.google.com/xyz-1234-abc"),
+    "https://meet.google.com/xyz-1234-abc",
+  );
+  assert.throws(() => validateSafeMeetUrl("http://meet.google.com/abc"), /https:\/\//i);
+  assert.throws(() => validateSafeMeetUrl("javascript:alert(1)"), /https:\/\//i);
+  assert.throws(() => validateSafeMeetUrl("https://user:pass@meet.google.com/abc"), /https:\/\//i);
+  assert.throws(() => validateSafeMeetUrl("https://meet.google.com/abc\r\nX-Injected: 1"), /invalid characters/i);
+
+  // 13b. ECG & Prescription filename sanitizers (strictly Zero-QXL)
+  assert.equal(buildSanitizedEcgFilename("NV-SS-0042", "pdf"), "Nivar-ECG-NV-SS-0042.pdf");
+  assert.equal(buildSanitizedEcgFilename("nv-ss-0042!@#", "png"), "Nivar-ECG-NV-SS-0042.png");
+  assert.equal(buildSanitizedPrescriptionFilename("NV-SS-0042", 2), "Nivar-Prescription-NV-SS-0042-Rx2.pdf");
+
+  // 13c. ECG magic-byte validator accepts PDF, PNG, JPEG, WebP and rejects HTML/empty
+  const pdfBuf = Buffer.from("%PDF-1.4\n%%EOF\n", "utf8");
+  assert.equal(validateCampEcgFile(pdfBuf).mimeType, "application/pdf");
+
+  const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  assert.equal(validateCampEcgFile(pngBuf).mimeType, "image/png");
+
+  const jpgBuf = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  assert.equal(validateCampEcgFile(jpgBuf).mimeType, "image/jpeg");
+
+  const webpBuf = Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ", "binary");
+  assert.equal(validateCampEcgFile(webpBuf).mimeType, "image/webp");
+
+  assert.throws(() => validateCampEcgFile(Buffer.alloc(0)), /empty/i);
+  assert.throws(() => validateCampEcgFile(Buffer.from("<html>fake</html>", "utf8")), /valid PDF, PNG, JPG, or WebP/i);
+
+  // 13d. Register route strictly requires authenticated customer (no anonymous bookings)
+  const registerRoute = stripComments(
+    fs.readFileSync(path.join(WEB_ROOT, "src/app/api/camp/[slug]/register/route.ts"), "utf8"),
+  );
+  assert.match(registerRoute, /export\s+const\s+POST\s*=\s*withAuth/, "Camp registration MUST require withAuth");
+  assert.ok(!/withOptionalAuth/.test(registerRoute), "Camp registration must NOT allow anonymous withOptionalAuth");
+
+  // 13e. Phase 6 migration structural & security invariants
+  const p6Path = path.join(REPO_ROOT, "supabase/migrations/20261205030000_camp_rx_ecg_and_later_half_services.sql");
+  assert.ok(fs.existsSync(p6Path), "Phase 6 migration must exist");
+  const p6Sql = fs.readFileSync(p6Path, "utf8");
+  assert.match(p6Sql, /create table if not exists public\.camp_prescriptions/i);
+  assert.match(p6Sql, /create table if not exists public\.camp_ecg_uploads/i);
+  assert.match(p6Sql, /camp_prescriptions_immutable_signed/i);
+  assert.match(p6Sql, /revoke\s+all\s+on\s+public\.camp_prescriptions\s+from\s+anon/i);
+  assert.match(p6Sql, /revoke\s+all\s+on\s+public\.camp_ecg_uploads\s+from\s+anon/i);
+  assert.match(p6Sql, /'CAMP_IV_THERAPY'/);
+  assert.match(p6Sql, /'CAMP_WOUND_CARE'/);
+  assert.match(p6Sql, /'FREE_ECG'/);
 });

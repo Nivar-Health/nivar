@@ -28,3 +28,10 @@ export const onlinePaymentEnabled = process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMEN
  * NEXT_PUBLIC_CAMP_PILOT_MODE=false. Inlined at build time, so a change needs a rebuild.
  */
 export const campPilotMode = process.env.NEXT_PUBLIC_CAMP_PILOT_MODE !== "false";
+
+/**
+ * Customer Mobile SMS OTP sign-in. Disabled by default while the SMS verification account is
+ * being configured; customers sign in with Google and enter their mobile number right after
+ * login. Set NEXT_PUBLIC_MOBILE_OTP_ENABLED=true to re-enable Mobile OTP login.
+ */
+export const mobileOtpEnabled = process.env.NEXT_PUBLIC_MOBILE_OTP_ENABLED === "true";

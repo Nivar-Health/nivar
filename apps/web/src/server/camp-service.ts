@@ -16,6 +16,7 @@ import {
   type CampCatalogItemType,
   type CampConsultationDto,
   type CampDoctorReviewStatus,
+  type CampEcgUploadDto,
   type CampFastingPlan,
   type CampFreeCbcMode,
   type CampItemAddedVia,
@@ -23,6 +24,8 @@ import {
   type CampLabSampleStatus,
   type CampPaymentMethod,
   type CampPaymentStatus,
+  type CampPrescriptionDto,
+  type CampPrescriptionStage,
   type CampPricingStatus,
   type CampPublicDto,
   type CampPublicMetadata,
@@ -38,7 +41,7 @@ import {
   type PatientCampRegistrationDto,
 } from "@/lib/camp-types";
 import { evaluateClinicalAlerts } from "@/lib/clinical-alerts";
-import type { Gender, Relation, SugarType, Vitals } from "@/lib/types";
+import type { Gender, PrescriptionItem, Relation, SugarType, Vitals } from "@/lib/types";
 import { badRequest, conflict, notFound, type HttpError } from "./errors";
 import { supabaseAdmin } from "./supabase";
 import { normalizePhone } from "./validate";
@@ -73,6 +76,26 @@ export function hashToken(raw: string): string {
 function sanitizePatientText(text: string | null | undefined): string {
   if (!text) return "";
   return text.replace(/\bqxl\b/gi, "NABL partner lab");
+}
+
+/** Validate a Google Meet / live consultation HTTPS URL (rejects non-HTTPS, credentials, or control chars). */
+export function validateSafeMeetUrl(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  if (/[\r\n\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw badRequest("Google Meet link contains invalid characters.", "invalid_meet_url");
+  }
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw badRequest("Enter a valid Google Meet link (e.g. https://meet.google.com/abc-defg-hij).", "invalid_meet_url");
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw badRequest("Consultation link must be a valid https:// URL.", "invalid_meet_url");
+  }
+  return parsed.toString();
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +139,8 @@ export interface CampRow {
   pricing_banner_note: string;
   status: CampStatus;
   is_featured_pilot: boolean;
+  default_meet_url?: string | null;
+  default_doctor_id?: string | null;
   public_metadata: CampPublicMetadata | null;
 }
 
@@ -226,6 +251,10 @@ export interface CampRegistrationRow {
   lab_dispatched_at: string | null;
   report_uploaded_at: string | null;
   report_viewed_at: string | null;
+  assigned_doctor_id?: string | null;
+  assigned_doctor_at?: string | null;
+  assigned_doctor_by?: string | null;
+  consult_meet_url?: string | null;
   timeline: CampTimelineEntry[] | null;
   version: number;
   created_at: string;
@@ -295,6 +324,52 @@ export interface CampReportRow {
   view_count: number;
 }
 
+export interface CampEcgUploadRow {
+  id: string;
+  registration_id: string;
+  camp_id: string;
+  version: number;
+  display_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  heart_rate_bpm: number | null;
+  rhythm_note: string;
+  admin_notes: string;
+  uploaded_at: string;
+}
+
+export interface CampPrescriptionRow {
+  id: string;
+  registration_id: string;
+  camp_id: string;
+  version: number;
+  rx_stage: CampPrescriptionStage;
+  parent_prescription_id: string | null;
+  status: "draft" | "signed";
+  meet_url: string | null;
+  chief_complaints: string;
+  clinical_findings: string;
+  diagnosis_text: string;
+  icd10_codes: string[] | null;
+  medications: PrescriptionItem[] | null;
+  recommended_tests: string[] | null;
+  recommended_catalog_item_ids: string[] | null;
+  advice: string[] | null;
+  follow_up_text: string | null;
+  follow_up_needed: boolean;
+  emergency_referral: boolean;
+  notes_for_patient: string;
+  doctor_id: string | null;
+  doctor_name_snapshot: string;
+  doctor_reg_no_snapshot: string | null;
+  doctor_qualification_snapshot: string | null;
+  doctor_council_snapshot: string | null;
+  content_sha256: string | null;
+  pdf_file_id: string | null;
+  signed_at: string | null;
+  created_at: string;
+}
+
 export interface CampLabBatchRow {
   id: string;
   camp_id: string;
@@ -332,13 +407,18 @@ export interface CampLabSampleRow {
 }
 
 export interface RegistrationMapperContext {
-  camp: Pick<CampRow, "id" | "slug" | "title" | "venue" | "camp_date" | "date_tbd">;
+  camp: Pick<CampRow, "id" | "slug" | "title" | "venue" | "camp_date" | "date_tbd"> & {
+    default_meet_url?: string | null;
+  };
   societyName: string;
   slot?: CampSlotRow | null;
   items?: CampRegistrationItemRow[];
   vitals?: CampVitalsRow | null;
   consultation?: CampConsultationRow | null;
   latestReport?: CampReportRow | null;
+  latestEcg?: CampEcgUploadRow | null;
+  prescriptions?: CampPrescriptionRow[];
+  assignedDoctorName?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -376,6 +456,8 @@ export function toCampPublicDto(
     pricingBannerNote: camp.pricing_banner_note,
     status: camp.status,
     isFeaturedPilot: camp.is_featured_pilot,
+    defaultMeetUrl: camp.default_meet_url ?? null,
+    defaultDoctorId: camp.default_doctor_id ?? null,
     publicMetadata: camp.public_metadata ?? {},
     society: {
       id: society.id,
@@ -516,6 +598,62 @@ export function toCampReportPublicDto(r: CampReportRow): CampReportPublicDto {
     firstViewedAt: r.first_viewed_at,
     viewCount: r.view_count,
     downloadUrl: `/api/camp/registrations/${r.registration_id}/report`,
+  };
+}
+
+export function toCampEcgUploadDto(e: CampEcgUploadRow): CampEcgUploadDto {
+  return {
+    id: e.id,
+    registrationId: e.registration_id,
+    version: e.version,
+    displayFilename: sanitizePatientText(e.display_filename),
+    mimeType: e.mime_type,
+    sizeBytes: e.size_bytes,
+    heartRateBpm: e.heart_rate_bpm,
+    rhythmNote: sanitizePatientText(e.rhythm_note),
+    adminNotes: sanitizePatientText(e.admin_notes),
+    uploadedAt: e.uploaded_at,
+    downloadUrl: `/api/camp/registrations/${e.registration_id}/ecg`,
+  };
+}
+
+export function toCampPrescriptionDto(rx: CampPrescriptionRow): CampPrescriptionDto {
+  return {
+    id: rx.id,
+    registrationId: rx.registration_id,
+    campId: rx.camp_id,
+    version: rx.version,
+    rxStage: rx.rx_stage,
+    parentPrescriptionId: rx.parent_prescription_id,
+    status: rx.status,
+    meetUrl: rx.meet_url ?? null,
+    chiefComplaints: sanitizePatientText(rx.chief_complaints),
+    clinicalFindings: sanitizePatientText(rx.clinical_findings),
+    diagnosisText: sanitizePatientText(rx.diagnosis_text),
+    icd10Codes: Array.isArray(rx.icd10_codes) ? rx.icd10_codes : [],
+    medications: Array.isArray(rx.medications) ? rx.medications : [],
+    recommendedTests: Array.isArray(rx.recommended_tests)
+      ? rx.recommended_tests.map((t) => sanitizePatientText(t))
+      : [],
+    recommendedCatalogItemIds: Array.isArray(rx.recommended_catalog_item_ids)
+      ? rx.recommended_catalog_item_ids
+      : [],
+    advice: Array.isArray(rx.advice) ? rx.advice.map((a) => sanitizePatientText(a)) : [],
+    followUpText: rx.follow_up_text ? sanitizePatientText(rx.follow_up_text) : null,
+    followUpNeeded: Boolean(rx.follow_up_needed),
+    emergencyReferral: Boolean(rx.emergency_referral),
+    notesForPatient: sanitizePatientText(rx.notes_for_patient),
+    doctorId: rx.doctor_id,
+    doctorName: rx.doctor_name_snapshot || "Nivar Consulting Doctor",
+    doctorRegNo: rx.doctor_reg_no_snapshot,
+    doctorQualification: rx.doctor_qualification_snapshot,
+    doctorCouncil: rx.doctor_council_snapshot,
+    contentSha256: rx.content_sha256,
+    pdfDownloadUrl: rx.pdf_file_id
+      ? `/api/camp/registrations/${rx.registration_id}/prescriptions/${rx.id}/pdf`
+      : null,
+    signedAt: rx.signed_at,
+    createdAt: rx.created_at,
   };
 }
 
@@ -675,6 +813,11 @@ export function toPatientRegistrationDto(
     vitals: ctx.vitals ? toCampVitalsDto(ctx.vitals) : null,
     consultation: ctx.consultation ? toCampConsultationDto(ctx.consultation) : null,
     latestReport: ctx.latestReport ? toCampReportPublicDto(ctx.latestReport) : null,
+    latestEcg: ctx.latestEcg ? toCampEcgUploadDto(ctx.latestEcg) : null,
+    prescriptions: (ctx.prescriptions ?? []).map(toCampPrescriptionDto),
+    assignedDoctorId: row.assigned_doctor_id ?? null,
+    assignedDoctorName: ctx.assignedDoctorName ?? null,
+    consultMeetUrl: row.consult_meet_url ?? ctx.camp.default_meet_url ?? null,
     createdAt: row.created_at,
   };
 }

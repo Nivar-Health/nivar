@@ -249,6 +249,7 @@ export function CustomersPage() {
         onOpenChange={(o) => {
           if (!o) setSelectedId(null);
         }}
+        onUpdated={reload}
       />
     </>
   );

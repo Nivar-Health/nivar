@@ -19,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { demoMode } from "@/lib/features";
+import { demoMode, mobileOtpEnabled } from "@/lib/features";
 import { formatPhone } from "@/lib/format";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import { SITE } from "@/lib/site-facts";
@@ -74,11 +74,13 @@ export function InlineOtp({
   defaultName = "",
   onVerified,
   onSwitchToNri,
+  onBeforeGoogleSignIn,
   serviceSummary,
 }: {
   defaultName?: string;
   onVerified: (user: User) => void;
   onSwitchToNri?: () => void;
+  onBeforeGoogleSignIn?: () => void;
   serviceSummary?: string;
 }) {
   const { requestOtp, loginWithOtp, loginWithGoogle, acceptConsent } = useAuth();
@@ -139,12 +141,13 @@ export function InlineOtp({
     setPending("google");
     trackEvent(ANALYTICS_EVENTS.AUTH_METHOD_SELECTED, { method: "google", surface: "book_inline" });
     try {
+      onBeforeGoogleSignIn?.();
       const nextUrl =
         typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/book";
       await loginWithGoogle(nextUrl);
     } catch (err) {
       setPending(null);
-      setError(err instanceof ApiError ? err.message : "Couldn't start Google sign-in right now. Try Mobile OTP.");
+      setError(err instanceof ApiError ? err.message : "Couldn't start Google sign-in right now. Please try again.");
     }
   };
 
@@ -196,15 +199,21 @@ export function InlineOtp({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-base font-semibold text-foreground">
-            {step === "phone" ? "Sign in to confirm your booking" : "Enter the 6-digit OTP"}
+            {!mobileOtpEnabled
+              ? "Sign in with Google to lock your slot"
+              : step === "phone"
+                ? "Sign in to confirm your booking"
+                : "Enter the 6-digit OTP"}
           </p>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {step === "phone"
-              ? "Quick mobile OTP or Google sign-in — your visit details stay right here."
-              : `Sent to ${formatPhone(phone)} for live nurse tracking & report delivery.`}
+            {!mobileOtpEnabled
+              ? "One tap saves your chosen slot, auto-fills your details, and keeps your signed reports secure."
+              : step === "phone"
+                ? "Quick mobile OTP or Google sign-in — your visit details stay right here."
+                : `Sent to ${formatPhone(phone)} for live nurse tracking & report delivery.`}
           </p>
         </div>
-        {step === "otp" && (
+        {mobileOtpEnabled && step === "otp" && (
           <button
             type="button"
             onClick={() => {
@@ -219,7 +228,35 @@ export function InlineOtp({
         )}
       </div>
 
-      {step === "phone" ? (
+      {!mobileOtpEnabled ? (
+        <div className="mt-4 space-y-3">
+          <button
+            type="button"
+            disabled={pending !== null}
+            aria-busy={pending === "google"}
+            onClick={() => void startGoogleSignIn()}
+            className="inline-flex h-12 w-full items-center justify-center gap-3 rounded-full bg-primary px-5 text-small font-semibold text-primary-foreground shadow-sm transition-colors outline-none hover:bg-primary/92 focus-ring disabled:opacity-60"
+          >
+            {pending === "google" ? (
+              <>
+                <LoaderCircle className="size-4 animate-spin" aria-hidden /> Connecting to Google…
+              </>
+            ) : (
+              <>
+                <span className="grid size-6 place-items-center rounded-full bg-white">
+                  <GoogleMark className="size-3.5" />
+                </span>
+                <span>Continue with Google</span>
+              </>
+            )}
+          </button>
+          {error && (
+            <p role="alert" className="text-small font-medium text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      ) : step === "phone" ? (
         <form
           className="mt-4 space-y-3"
           noValidate

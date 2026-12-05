@@ -68,7 +68,7 @@ export const PATCH = withAuth(async (req, { user }) => {
         throw forbidden("This mobile number belongs to a Nivar staff account.", "staff_account");
       }
       throw conflict(
-        "An existing Nivar account already uses this mobile number. Sign in with Mobile OTP to keep your records together.",
+        "An existing Nivar account already uses this mobile number. Try a different number or contact our care desk to update your account.",
         "account_exists",
       );
     }

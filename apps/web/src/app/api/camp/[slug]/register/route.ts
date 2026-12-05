@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { findOverlappingCatalogTestCodes } from "@/lib/camp-types";
-import { withOptionalAuth } from "@/server/auth";
+import { withAuth } from "@/server/auth";
 import { notifyCampRegistered } from "@/server/camp-notifications";
 import {
   generatePassCodeShort,
@@ -59,10 +59,10 @@ interface CreateCampRegistrationRpcResult {
 
 /**
  * POST /api/camp/[slug]/register
- * Atomic pre-registration for a society health camp (guest or signed-in customer).
+ * Atomic pre-registration for a society health camp (authenticated customer required — nobody can book slots without signing in).
  * Enforces 30-min slot cap (5), 100 FCFS Free CBC quota, and 1 Free CBC per mobile number.
  */
-export const POST = withOptionalAuth<{ slug: string }>(async (req, { user, params }) => {
+export const POST = withAuth<{ slug: string }>(async (req, { user, params }) => {
   const ip = clientIpFromRequest(req);
   const rl = checkSlidingRateLimit(`camp-reg:${ip}`, { limit: 15, windowMs: 15 * 60 * 1000 });
   if (!rl.allowed) {
@@ -81,9 +81,8 @@ export const POST = withOptionalAuth<{ slug: string }>(async (req, { user, param
     throw badRequest("Enter a valid 10-digit Indian mobile number.", "validation_error");
   }
 
-  const isCustomer = user?.role === "customer";
-  const accountUserId = isCustomer ? user.id : null;
-  const bookedByUserId = user?.id ?? null;
+  const accountUserId = user.id;
+  const bookedByUserId = user.id;
 
   // Defense-in-depth overlap guard: strip individual tests already covered by a selected package
   const uniqueCatalogIds = [...new Set(body.catalogItemIds)];
@@ -185,6 +184,19 @@ export const POST = withOptionalAuth<{ slug: string }>(async (req, { user, param
   }
 
   const rpcResult = rpcData as unknown as CreateCampRegistrationRpcResult;
+
+  // If the camp has a default doctor configured by admin, auto-assign this registration right away
+  if (campRow.default_doctor_id) {
+    await sb
+      .from("camp_registrations")
+      .update({
+        assigned_doctor_id: campRow.default_doctor_id,
+        assigned_doctor_at: new Date().toISOString(),
+      })
+      .eq("id", rpcResult.id)
+      .is("assigned_doctor_id", null);
+  }
+
   const { dto } = await loadSinglePatientRegistration(rpcResult.id);
 
   const selectedIds = new Set(dedupedCatalogItemIds);
@@ -230,6 +242,32 @@ export const POST = withOptionalAuth<{ slug: string }>(async (req, { user, param
     console.error("[api/camp/register] notifyCampRegistered failed:", err);
   });
 
+  // Best-effort sync of missing profile phone/gender after Google sign-in so future bookings auto-fill
+  if (!user.phone) {
+    void (async () => {
+      try {
+        const { data: existingPhone } = await sb
+          .from("profiles")
+          .select("id")
+          .eq("phone", phone10)
+          .neq("id", user.id)
+          .maybeSingle();
+        if (!existingPhone) {
+          await sb
+            .from("profiles")
+            .update({
+              phone: phone10,
+              ...(!user.gender ? { gender: body.patientGender } : {}),
+            })
+            .eq("id", user.id)
+            .is("phone", null);
+        }
+      } catch {
+        // non-fatal profile enrichment
+      }
+    })();
+  }
+
   return json(
     {
       registration: dto,
@@ -238,4 +276,4 @@ export const POST = withOptionalAuth<{ slug: string }>(async (req, { user, param
     },
     201,
   );
-});
+}, { roles: ["customer"] });

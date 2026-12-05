@@ -8,11 +8,13 @@ import {
   Eye,
   FileText,
   FileUp,
+  HeartPulse,
   Loader2,
   Mail,
   MessageCircle,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { API_BASE, ApiError, api, errorMessage, qs, tokenStore } from "@/lib/api";
@@ -43,7 +46,15 @@ async function freshAccessToken(): Promise<string | null> {
   }
 }
 
-type ReportFilter = "awaiting" | "ready" | "unviewed" | "all";
+type ReportFilter = "awaiting" | "ready" | "unviewed" | "all" | "all_active";
+
+interface PreviewItem {
+  key: string;
+  title: string;
+  filename: string;
+  apiPath: string;
+  mimeType: string;
+}
 
 export function CampReportsTab({
   campId,
@@ -52,13 +63,13 @@ export function CampReportsTab({
   campId: string;
   onStatsMutated?: () => void;
 }) {
-  const [filter, setFilter] = useState<ReportFilter>("awaiting");
+  const [filter, setFilter] = useState<ReportFilter>("all_active");
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState<AdminCampRegistrationDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Upload dialog state
+  // Lab PDF Upload dialog state
   const [uploadTarget, setUploadTarget] = useState<AdminCampRegistrationDto | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -66,13 +77,23 @@ export function CampReportsTab({
   const [reviewNote, setReviewNote] = useState("");
   const [uploading, setUploading] = useState(false);
 
-  // Authenticated PDF Preview modal (keyed state avoids synchronous setState in effect)
-  const [previewTarget, setPreviewTarget] = useState<AdminCampRegistrationDto | null>(null);
+  // Separate ECG Upload dialog state (available for ALL camp users)
+  const [ecgTarget, setEcgTarget] = useState<AdminCampRegistrationDto | null>(null);
+  const [ecgFile, setEcgFile] = useState<File | null>(null);
+  const [ecgDragOver, setEcgDragOver] = useState(false);
+  const [ecgHr, setEcgHr] = useState("");
+  const [ecgRhythm, setEcgRhythm] = useState("");
+  const [ecgNotes, setEcgNotes] = useState("");
+  const [uploadingEcg, setUploadingEcg] = useState(false);
+  const [deletingEcg, setDeletingEcg] = useState(false);
+
+  // Authenticated Document Preview modal (Lab PDF or ECG PDF/Image)
+  const [previewItem, setPreviewItem] = useState<PreviewItem | null>(null);
   const [previewState, setPreviewState] = useState<{
-    targetId: string | null;
+    key: string | null;
     url: string | null;
     error: string | null;
-  }>({ targetId: null, url: null, error: null });
+  }>({ key: null, url: null, error: null });
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -83,7 +104,7 @@ export function CampReportsTab({
         status: filter === "all" ? "blood_drawn,samples_in_lab,report_ready,completed" : undefined,
         search: search.trim() || undefined,
         includeMeta: "false",
-        limit: 150,
+        limit: 200,
       });
       const res = await api.get<{ registrations: AdminCampRegistrationDto[] }>(
         `/admin/camps/${campId}/registrations${query}`,
@@ -103,33 +124,33 @@ export function CampReportsTab({
 
   useSocketEvent("camp:updated", () => void load(true));
 
-  // Load authenticated PDF stream into object URL when preview opens
+  // Load authenticated PDF/Image stream into object URL when preview opens
   useEffect(() => {
-    if (!previewTarget?.latestReport) return;
-    const targetId = previewTarget.id;
+    if (!previewItem) return;
+    const key = previewItem.key;
     const controller = new AbortController();
     let createdUrl: string | null = null;
 
     void freshAccessToken()
       .then((token) =>
-        fetch(`${API_BASE}/camp/registrations/${targetId}/report`, {
+        fetch(`${API_BASE}${previewItem.apiPath}`, {
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           signal: controller.signal,
           cache: "no-store",
         }),
       )
       .then(async (res) => {
-        if (!res.ok) throw new Error(`Could not load report PDF (${res.status})`);
+        if (!res.ok) throw new Error(`Could not load document (${res.status})`);
         const blob = await res.blob();
         createdUrl = URL.createObjectURL(blob);
-        setPreviewState({ targetId, url: createdUrl, error: null });
+        setPreviewState({ key, url: createdUrl, error: null });
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
           setPreviewState({
-            targetId,
+            key,
             url: null,
-            error: err instanceof Error ? err.message : "Failed to load PDF preview",
+            error: err instanceof Error ? err.message : "Failed to load preview",
           });
         }
       });
@@ -138,12 +159,69 @@ export function CampReportsTab({
       controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [previewTarget]);
+  }, [previewItem]);
 
-  const activePreview = previewTarget && previewState.targetId === previewTarget.id ? previewState : null;
-  const previewLoading = Boolean(previewTarget && !activePreview);
+  const activePreview = previewItem && previewState.key === previewItem.key ? previewState : null;
+  const previewLoading = Boolean(previewItem && !activePreview);
   const previewUrl = activePreview?.url ?? null;
   const previewError = activePreview?.error ?? null;
+
+  const handleUploadEcg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ecgTarget || !ecgFile) return;
+    setUploadingEcg(true);
+    try {
+      const form = new FormData();
+      form.append("file", ecgFile);
+      if (ecgHr.trim()) form.append("heartRateBpm", ecgHr.trim());
+      if (ecgRhythm.trim()) form.append("rhythmNote", ecgRhythm.trim());
+      if (ecgNotes.trim()) form.append("adminNotes", ecgNotes.trim());
+
+      const token = await freshAccessToken();
+      const res = await fetch(`${API_BASE}/admin/camps/${campId}/registrations/${ecgTarget.id}/ecg`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: form,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string; code?: string };
+        ecg?: { displayFilename: string; version: number };
+      };
+      if (!res.ok) {
+        throw new ApiError(res.status, json?.error?.message || `ECG upload failed (${res.status})`, json?.error?.code);
+      }
+
+      toast.success(`ECG uploaded · ${json.ecg?.displayFilename ?? ecgTarget.bookingCode}`, {
+        description: "Visible immediately to the resident and assigned doctor.",
+      });
+      setEcgTarget(null);
+      setEcgFile(null);
+      setEcgHr("");
+      setEcgRhythm("");
+      setEcgNotes("");
+      await load(true);
+      onStatsMutated?.();
+    } catch (err) {
+      toast.error("ECG upload failed", { description: errorMessage(err) });
+    } finally {
+      setUploadingEcg(false);
+    }
+  };
+
+  const handleDeleteEcg = async (reg: AdminCampRegistrationDto) => {
+    setDeletingEcg(true);
+    try {
+      await api.del(`/admin/camps/${campId}/registrations/${reg.id}/ecg`);
+      toast.success(`Removed ECG upload for ${reg.bookingCode}`);
+      setEcgTarget(null);
+      await load(true);
+      onStatsMutated?.();
+    } catch (err) {
+      toast.error("Could not remove ECG", { description: errorMessage(err) });
+    } finally {
+      setDeletingEcg(false);
+    }
+  };
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,8 +283,9 @@ export function CampReportsTab({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { key: "awaiting", label: "Awaiting Report" },
-                { key: "ready", label: "Report Ready" },
+                { key: "all_active", label: "All Users (ECG & Reports)" },
+                { key: "awaiting", label: "Awaiting Lab Report" },
+                { key: "ready", label: "Lab Report Ready" },
                 { key: "unviewed", label: "Not Yet Viewed" },
                 { key: "all", label: "All Lab Samples" },
               ] as const
@@ -244,17 +323,17 @@ export function CampReportsTab({
       {error && <ErrorState message={error} onRetry={() => void load(false)} />}
 
       <Panel
-        title={`Camp Lab Reports (${rows.length})`}
-        description="Upload partner PDF reports against each patient's camp pass to trigger instant digital delivery."
+        title={`Camp Lab Reports & Separate ECG Uploads (${rows.length})`}
+        description="Upload partner Lab PDFs and separate 12-Lead ECG strips/PDFs for any camp resident (including vitals-only users)."
         icon={<FileText />}
       >
         {loading ? (
-          <TableSkeleton rows={6} cols={5} />
+          <TableSkeleton rows={6} cols={6} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<FileUp />}
-            title="No registrations in this report queue"
-            body="Switch filter tabs above to view residents awaiting PDF upload or already delivered reports."
+            title="No registrations in this queue"
+            body="Switch filter tabs above to view all camp users, residents awaiting lab PDFs, or delivered reports."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -264,13 +343,15 @@ export function CampReportsTab({
                   <th className="px-4 py-2.5">Resident & Booking ID</th>
                   <th className="px-3 py-2.5">Internal Tube / QXL Ref</th>
                   <th className="px-3 py-2.5">Stage</th>
-                  <th className="px-3 py-2.5">Report & Patient Views</th>
+                  <th className="px-3 py-2.5">12-Lead ECG (All Users)</th>
+                  <th className="px-3 py-2.5">Lab Report & Views</th>
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
                 {rows.map((reg) => {
                   const rep = reg.latestReport;
+                  const ecg = reg.latestEcg;
                   return (
                     <tr key={reg.id} className="hover:bg-muted/25">
                       <td className="px-4 py-3 align-top">
@@ -295,7 +376,7 @@ export function CampReportsTab({
                             </div>
                           </>
                         ) : (
-                          <span className="text-muted-foreground">No sample record</span>
+                          <span className="text-muted-foreground">No blood sample</span>
                         )}
                       </td>
 
@@ -303,6 +384,23 @@ export function CampReportsTab({
                         <span className="inline-flex rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium">
                           {CAMP_STATUS_LABELS[reg.status]}
                         </span>
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        {ecg ? (
+                          <div>
+                            <div className="flex items-center gap-1 font-medium text-emerald-700">
+                              <HeartPulse className="size-3.5 text-rose-600" />
+                              v{ecg.version} · {ecg.displayFilename}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">
+                              {ecg.heartRateBpm ? `HR ${ecg.heartRateBpm} bpm · ` : ""}
+                              {ecg.rhythmNote || `${(ecg.sizeBytes / 1024).toFixed(0)} KB`}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">Not uploaded</span>
+                        )}
                       </td>
 
                       <td className="px-3 py-3 align-top">
@@ -327,17 +425,62 @@ export function CampReportsTab({
                       </td>
 
                       <td className="px-4 py-3 text-right align-top">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {ecg && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 text-xs"
+                              onClick={() =>
+                                setPreviewItem({
+                                  key: `ecg:${reg.id}:${ecg.version}`,
+                                  title: `12-Lead ECG · ${reg.patientName}`,
+                                  filename: ecg.displayFilename,
+                                  apiPath: `/camp/registrations/${reg.id}/ecg`,
+                                  mimeType: ecg.mimeType,
+                                })
+                              }
+                            >
+                              <Eye className="mr-1 size-3.5 text-rose-600" />
+                              ECG
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 border-rose-200 text-xs text-rose-900 hover:bg-rose-50"
+                            onClick={() => {
+                              setEcgTarget(reg);
+                              setEcgFile(null);
+                              setEcgHr(ecg?.heartRateBpm != null ? String(ecg.heartRateBpm) : "");
+                              setEcgRhythm(ecg?.rhythmNote ?? "");
+                              setEcgNotes(ecg?.adminNotes ?? "");
+                            }}
+                          >
+                            <HeartPulse className="mr-1 size-3.5 text-rose-600" />
+                            {ecg ? `ECG v${ecg.version + 1}` : "Upload ECG"}
+                          </Button>
+
                           {rep && (
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
                               className="h-8 text-xs"
-                              onClick={() => setPreviewTarget(reg)}
+                              onClick={() =>
+                                setPreviewItem({
+                                  key: `report:${reg.id}:${rep.version}`,
+                                  title: `${rep.displayFilename} (${reg.patientName})`,
+                                  filename: rep.displayFilename,
+                                  apiPath: `/camp/registrations/${reg.id}/report`,
+                                  mimeType: "application/pdf",
+                                })
+                              }
                             >
                               <Eye className="mr-1 size-3.5" />
-                              Preview
+                              PDF
                             </Button>
                           )}
                           <Button
@@ -356,7 +499,7 @@ export function CampReportsTab({
                             }}
                           >
                             <Upload className="mr-1 size-3.5" />
-                            {rep ? `Upload v${rep.version + 1}` : "Upload PDF"}
+                            {rep ? `Lab v${rep.version + 1}` : "Upload Lab PDF"}
                           </Button>
                         </div>
                       </td>
@@ -498,13 +641,145 @@ export function CampReportsTab({
         </DialogContent>
       </Dialog>
 
-      {/* Inline PDF Preview Modal */}
-      <Dialog open={Boolean(previewTarget)} onOpenChange={(o) => !o && setPreviewTarget(null)}>
+      {/* Separate 12-Lead ECG Upload Dialog (PDF / PNG / JPG / WebP for ALL Camp Users) */}
+      <Dialog
+        open={Boolean(ecgTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEcgTarget(null);
+            setEcgFile(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <HeartPulse className="size-4 text-rose-600" />
+              Upload 12-Lead ECG · {ecgTarget?.bookingCode}
+            </DialogTitle>
+            <DialogDescription>
+              {ecgTarget?.patientName} · +91 {ecgTarget?.phone} — Stored separately from blood lab reports and visible immediately to Doctor &amp; Resident.
+            </DialogDescription>
+          </DialogHeader>
+
+          {ecgTarget && (
+            <form onSubmit={(e) => void handleUploadEcg(e)} className="space-y-4">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setEcgDragOver(true);
+                }}
+                onDragLeave={() => setEcgDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setEcgDragOver(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) setEcgFile(f);
+                }}
+                className={cn(
+                  "flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors",
+                  ecgDragOver ? "border-rose-500 bg-rose-50/50" : "border-border bg-muted/20",
+                )}
+              >
+                <HeartPulse className="mb-2 size-8 text-rose-600" />
+                {ecgFile ? (
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{ecgFile.name}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {(ecgFile.size / 1024).toFixed(1)} KB · Ready to upload
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Drag &amp; drop ECG PDF or image, or browse</p>
+                    <p className="mt-1 text-xs text-muted-foreground">PDF, PNG, JPG, or WebP · Max 15 MB</p>
+                  </div>
+                )}
+                <label className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted">
+                  <Upload className="size-3.5" />
+                  Choose ECG File
+                  <input
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
+                    className="sr-only"
+                    onChange={(e) => setEcgFile(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Label className="text-xs">Heart Rate (bpm, optional)</Label>
+                  <Input
+                    type="number"
+                    min={25}
+                    max={260}
+                    value={ecgHr}
+                    onChange={(e) => setEcgHr(e.target.value)}
+                    placeholder="e.g. 74"
+                    className="mt-1 h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Rhythm Note (optional)</Label>
+                  <Input
+                    value={ecgRhythm}
+                    onChange={(e) => setEcgRhythm(e.target.value)}
+                    placeholder="e.g. Normal Sinus Rhythm"
+                    className="mt-1 h-9 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs">Patient-Safe Notes (optional)</Label>
+                <Textarea
+                  rows={2}
+                  value={ecgNotes}
+                  onChange={(e) => setEcgNotes(e.target.value)}
+                  placeholder="e.g. 12-lead ECG captured during afternoon session."
+                  className="mt-1 text-xs"
+                />
+              </div>
+
+              <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
+                {ecgTarget.latestEcg && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={deletingEcg}
+                    className="mr-auto text-xs text-danger hover:bg-danger-bg hover:text-danger"
+                    onClick={() => void handleDeleteEcg(ecgTarget)}
+                  >
+                    {deletingEcg ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Trash2 className="mr-1 size-3.5" />}
+                    Remove Current ECG
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={() => setEcgTarget(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!ecgFile || uploadingEcg}
+                  className="bg-[#014C5E] text-white hover:bg-[#013A48]"
+                >
+                  {uploadingEcg && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+                  Upload ECG
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Inline Document Preview Modal (Lab PDF or ECG PDF/Image) */}
+      <Dialog open={Boolean(previewItem)} onOpenChange={(o) => !o && setPreviewItem(null)}>
         <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <FileText className="size-4 text-[#014C5E]" />
-              {previewTarget?.latestReport?.displayFilename} ({previewTarget?.patientName})
+              {previewItem?.title}
             </DialogTitle>
             <DialogDescription>
               Private storage stream · DPDP audited · Zero internal partner branding.
@@ -515,17 +790,22 @@ export function CampReportsTab({
             {previewLoading ? (
               <div className="flex flex-col items-center gap-2 py-12 text-xs text-muted-foreground">
                 <Loader2 className="size-5 animate-spin text-[#014C5E]" />
-                Loading secure PDF...
+                Loading secure file...
               </div>
             ) : previewError ? (
               <div className="p-6 text-sm text-destructive">{previewError}</div>
+            ) : previewUrl && previewItem?.mimeType.startsWith("image/") ? (
+              <div className="max-h-[65dvh] overflow-auto p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={previewUrl} alt={previewItem.title} className="max-h-[62dvh] w-auto rounded-lg object-contain" />
+              </div>
             ) : previewUrl ? (
-              <iframe src={previewUrl} title="Camp Report PDF" className="h-[65dvh] w-full bg-white" />
+              <iframe src={previewUrl} title={previewItem?.title ?? "Camp Document"} className="h-[65dvh] w-full bg-white" />
             ) : null}
           </div>
 
           <DialogFooter>
-            {previewUrl && previewTarget?.latestReport && (
+            {previewUrl && previewItem && (
               <>
                 <a
                   href={previewUrl}
@@ -538,15 +818,15 @@ export function CampReportsTab({
                 </a>
                 <a
                   href={previewUrl}
-                  download={previewTarget.latestReport.displayFilename}
+                  download={previewItem.filename}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#014C5E] px-3 text-xs font-medium text-white hover:bg-[#013A48]"
                 >
                   <Download className="size-3.5" />
-                  Download PDF
+                  Download
                 </a>
               </>
             )}
-            <Button type="button" variant="outline" onClick={() => setPreviewTarget(null)}>
+            <Button type="button" variant="outline" onClick={() => setPreviewItem(null)}>
               Close
             </Button>
           </DialogFooter>

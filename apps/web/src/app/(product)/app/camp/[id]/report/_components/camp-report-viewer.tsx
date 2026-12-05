@@ -23,7 +23,11 @@ import { formatDateLong } from "@/lib/format";
 import { getSupabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { ErrorState, Surface } from "@/app/(product)/app/_components/shared";
-import { CampVitalsGrid } from "../../_components/camp-pass-view";
+import {
+  CampEcgSection,
+  CampPrescriptionsSection,
+  CampVitalsGrid,
+} from "../../_components/camp-pass-view";
 
 async function freshAccessToken(): Promise<string | null> {
   let token = tokenStore.get();
@@ -242,6 +246,20 @@ export function CampReportViewer({ id }: { id: string }) {
           </p>
         )}
       </Surface>
+
+      {/* Signed Digital Prescriptions (Rx #1, Rx #2+) */}
+      {registration.prescriptions && registration.prescriptions.length > 0 && (
+        <CampPrescriptionsSection
+          registrationId={registration.id}
+          bookingCode={registration.bookingCode}
+          prescriptions={registration.prescriptions}
+        />
+      )}
+
+      {/* Separately Uploaded 12-Lead Smart ECG */}
+      {registration.latestEcg && (
+        <CampEcgSection registrationId={registration.id} ecg={registration.latestEcg} />
+      )}
 
       {/* Recorded Camp Vitals paired right above the Lab Report */}
       {registration.vitals && <CampVitalsGrid vitals={registration.vitals} />}

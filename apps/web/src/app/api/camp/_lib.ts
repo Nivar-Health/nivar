@@ -14,6 +14,8 @@ import {
   toPatientRegistrationDto,
   type CampCatalogItemRow,
   type CampConsultationRow,
+  type CampEcgUploadRow,
+  type CampPrescriptionRow,
   type CampRegistrationItemRow,
   type CampRegistrationRow,
   type CampReportRow,
@@ -126,31 +128,52 @@ export async function hydratePatientCampRegistrations(
   const campIds = [...new Set(rows.map((r) => r.camp_id))];
   const slotIds = [...new Set(rows.map((r) => r.booked_slot_id).filter((id): id is string => Boolean(id)))];
 
-  const [campsRes, slotsRes, itemsRes, vitalsRes, consultsRes, reportsRes] = await Promise.all([
-    sb
-      .from("camps")
-      .select("id, society_id, slug, title, venue, camp_date, date_tbd")
-      .in("id", campIds),
-    slotIds.length > 0
-      ? sb.from("camp_slots").select("*").in("id", slotIds)
-      : Promise.resolve({ data: [], error: null }),
-    sb
-      .from("camp_registration_items")
-      .select(
-        "id, registration_id, catalog_item_id, item_code_snapshot, item_name_snapshot, item_type_snapshot, unit_price_snapshot, custom_unit_price, mrp_snapshot, added_via, created_at",
-      )
-      .in("registration_id", regIds)
-      .order("created_at", { ascending: true }),
-    sb.from("camp_vitals").select("*").in("registration_id", regIds),
-    sb.from("camp_consultations").select("*").in("registration_id", regIds),
-    sb
-      .from("camp_reports")
-      .select(
-        "id, registration_id, version, display_filename, mime_type, size_bytes, doctor_review_status, doctor_review_note, uploaded_at, first_viewed_at, view_count",
-      )
-      .in("registration_id", regIds)
-      .eq("is_latest", true),
-  ]);
+  const doctorIds = [
+    ...new Set(rows.map((r) => r.assigned_doctor_id).filter((id): id is string => Boolean(id))),
+  ];
+
+  const [campsRes, slotsRes, itemsRes, vitalsRes, consultsRes, reportsRes, ecgsRes, rxRes, doctorsRes] =
+    await Promise.all([
+      sb
+        .from("camps")
+        .select("id, society_id, slug, title, venue, camp_date, date_tbd, default_meet_url")
+        .in("id", campIds),
+      slotIds.length > 0
+        ? sb.from("camp_slots").select("*").in("id", slotIds)
+        : Promise.resolve({ data: [], error: null }),
+      sb
+        .from("camp_registration_items")
+        .select(
+          "id, registration_id, catalog_item_id, item_code_snapshot, item_name_snapshot, item_type_snapshot, unit_price_snapshot, custom_unit_price, mrp_snapshot, added_via, created_at",
+        )
+        .in("registration_id", regIds)
+        .order("created_at", { ascending: true }),
+      sb.from("camp_vitals").select("*").in("registration_id", regIds),
+      sb.from("camp_consultations").select("*").in("registration_id", regIds),
+      sb
+        .from("camp_reports")
+        .select(
+          "id, registration_id, version, display_filename, mime_type, size_bytes, doctor_review_status, doctor_review_note, uploaded_at, first_viewed_at, view_count",
+        )
+        .in("registration_id", regIds)
+        .eq("is_latest", true),
+      sb
+        .from("camp_ecg_uploads")
+        .select(
+          "id, registration_id, camp_id, version, display_filename, mime_type, size_bytes, heart_rate_bpm, rhythm_note, admin_notes, uploaded_at",
+        )
+        .in("registration_id", regIds)
+        .eq("is_latest", true),
+      sb
+        .from("camp_prescriptions")
+        .select("*")
+        .in("registration_id", regIds)
+        .eq("status", "signed")
+        .order("version", { ascending: true }),
+      doctorIds.length > 0
+        ? sb.from("profiles").select("id, name").in("id", doctorIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
 
   if (campsRes.error) throw campsRes.error;
   if (slotsRes.error) throw slotsRes.error;
@@ -158,9 +181,12 @@ export async function hydratePatientCampRegistrations(
   if (vitalsRes.error) throw vitalsRes.error;
   if (consultsRes.error) throw consultsRes.error;
   if (reportsRes.error) throw reportsRes.error;
+  if (ecgsRes.error) throw ecgsRes.error;
+  if (rxRes.error) throw rxRes.error;
+  if (doctorsRes.error) throw doctorsRes.error;
 
   const campRows = (campsRes.data ?? []) as unknown as Array<
-    Pick<CampRow, "id" | "society_id" | "slug" | "title" | "venue" | "camp_date" | "date_tbd">
+    Pick<CampRow, "id" | "society_id" | "slug" | "title" | "venue" | "camp_date" | "date_tbd" | "default_meet_url">
   >;
   const societyIds = [...new Set(campRows.map((c) => c.society_id))];
   const societiesRes =
@@ -191,6 +217,18 @@ export async function hydratePatientCampRegistrations(
   const reportByReg = new Map(
     ((reportsRes.data ?? []) as unknown as CampReportRow[]).map((r) => [r.registration_id, r]),
   );
+  const ecgByReg = new Map(
+    ((ecgsRes.data ?? []) as unknown as CampEcgUploadRow[]).map((e) => [e.registration_id, e]),
+  );
+  const rxByReg = new Map<string, CampPrescriptionRow[]>();
+  for (const rx of (rxRes.data ?? []) as unknown as CampPrescriptionRow[]) {
+    const list = rxByReg.get(rx.registration_id) ?? [];
+    list.push(rx);
+    rxByReg.set(rx.registration_id, list);
+  }
+  const doctorNameById = new Map<string, string>(
+    ((doctorsRes.data ?? []) as Array<{ id: string; name: string }>).map((d) => [d.id, d.name]),
+  );
 
   return rows.map((row) => {
     const camp = campById.get(row.camp_id) ?? {
@@ -201,6 +239,7 @@ export async function hydratePatientCampRegistrations(
       venue: "Society Clubhouse",
       camp_date: "",
       date_tbd: true,
+      default_meet_url: null,
     };
     const societyName = societyById.get(camp.society_id) ?? "Salarpuria Sanctity";
     return toPatientRegistrationDto(row, {
@@ -211,6 +250,9 @@ export async function hydratePatientCampRegistrations(
       vitals: vitalsByReg.get(row.id) ?? null,
       consultation: consultByReg.get(row.id) ?? null,
       latestReport: reportByReg.get(row.id) ?? null,
+      latestEcg: ecgByReg.get(row.id) ?? null,
+      prescriptions: rxByReg.get(row.id) ?? [],
+      assignedDoctorName: row.assigned_doctor_id ? doctorNameById.get(row.assigned_doctor_id) ?? null : null,
     });
   });
 }

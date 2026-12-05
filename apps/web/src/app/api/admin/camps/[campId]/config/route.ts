@@ -6,6 +6,7 @@ import {
   toAdminCampCatalogItemDto,
   toCampPublicDto,
   toCampSlotDto,
+  validateSafeMeetUrl,
   type CampCatalogItemRow,
   type CampCatalogLabMappingRow,
   type CampRow,
@@ -91,6 +92,8 @@ const patchConfigSchema = z.object({
       pricingBannerNote: z.string().trim().max(400).optional(),
       status: z.enum(["draft", "open", "live", "paused", "completed", "cancelled"]).optional(),
       isFeaturedPilot: z.boolean().optional(),
+      defaultMeetUrl: z.string().trim().max(400).nullable().optional(),
+      defaultDoctorId: z.string().uuid().nullable().optional(),
     })
     .optional(),
   society: z
@@ -226,6 +229,22 @@ export const PATCH = withAuth<{ campId: string }>(
       if (c.pricingBannerNote !== undefined) patch.pricing_banner_note = c.pricingBannerNote;
       if (c.status !== undefined) patch.status = c.status;
       if (c.isFeaturedPilot !== undefined) patch.is_featured_pilot = c.isFeaturedPilot;
+      if (c.defaultMeetUrl !== undefined) {
+        patch.default_meet_url = validateSafeMeetUrl(c.defaultMeetUrl);
+      }
+      if (c.defaultDoctorId !== undefined) {
+        if (c.defaultDoctorId) {
+          const { data: doc } = await sb
+            .from("profiles")
+            .select("id")
+            .eq("id", c.defaultDoctorId)
+            .eq("role", "doctor")
+            .eq("is_active", true)
+            .maybeSingle();
+          if (!doc) throw badRequest("Selected default doctor is not an active doctor account.", "invalid_doctor");
+        }
+        patch.default_doctor_id = c.defaultDoctorId;
+      }
 
       if (Object.keys(patch).length > 0) {
         const { error } = await sb.from("camps").update(patch).eq("id", campId);

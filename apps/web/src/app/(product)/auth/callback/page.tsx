@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ApiError, api } from "@/lib/api";
 import { safeNextPath, useAuth } from "@/lib/auth";
+import { mobileOtpEnabled } from "@/lib/features";
 import { formatPhone } from "@/lib/format";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import { SITE } from "@/lib/site-facts";
@@ -253,22 +254,32 @@ function OAuthCallbackInner() {
           >
             <div className="flex items-start gap-2.5">
               <Smartphone className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-              <p>
-                An existing Nivar account already uses{" "}
-                <strong className="whitespace-nowrap">{formatPhone(existingAccountPhone)}</strong>. Sign in with
-                Mobile OTP to keep all your past visit reports and vitals together — you can connect Google from your
-                Profile right after.
-              </p>
+              {mobileOtpEnabled ? (
+                <p>
+                  An existing Nivar account already uses{" "}
+                  <strong className="whitespace-nowrap">{formatPhone(existingAccountPhone)}</strong>. Sign in with
+                  Mobile OTP to keep all your past visit reports and vitals together — you can connect Google from your
+                  Profile right after.
+                </p>
+              ) : (
+                <p>
+                  An existing Nivar account already uses{" "}
+                  <strong className="whitespace-nowrap">{formatPhone(existingAccountPhone)}</strong>. Enter a different
+                  mobile number, or ask our care desk to update your account number so all your reports stay together.
+                </p>
+              )}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={switchToExistingOtpAccount}
-              className="h-9 w-full rounded-full text-xs font-semibold"
-            >
-              <Phone className="size-3.5" aria-hidden />
-              Switch to Mobile OTP sign in
-            </Button>
+            {mobileOtpEnabled && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={switchToExistingOtpAccount}
+                className="h-9 w-full rounded-full text-xs font-semibold"
+              >
+                <Phone className="size-3.5" aria-hidden />
+                Switch to Mobile OTP sign in
+              </Button>
+            )}
           </div>
         )}
 

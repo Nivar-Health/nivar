@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
 import { ApiError, tokenStore } from "@/lib/api";
 import { homePathForRole, safeNextPath, useAuth } from "@/lib/auth";
-import { demoMode } from "@/lib/features";
+import { demoMode, mobileOtpEnabled } from "@/lib/features";
 import { formatPhone } from "@/lib/format";
 import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import type { User } from "@/lib/types";
@@ -271,156 +271,197 @@ export function CustomerLoginForm({
         )}
         <h1 className="font-display text-[2rem] leading-tight font-semibold">Welcome to Nivar</h1>
         <p className="mt-2 text-base text-muted-foreground">
-          Sign in or create an account with your mobile number or Google.
+          {mobileOtpEnabled
+            ? "Sign in or create an account with your mobile number or Google."
+            : "Sign in in one tap with Google — we'll auto-fill your details and confirm your mobile number right after."}
         </p>
         {/* From 1024px the brand panel beside the form says this. */}
         <p className="mt-2 text-base text-muted-foreground lg:hidden">
           A registered nurse comes to your home, and a Nivar doctor joins on video when needed.
         </p>
 
-        <form method="post" onSubmit={onPhoneSubmit} className="mt-7 flex flex-col gap-4" noValidate>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="phone">Mobile number</Label>
-            <div
-              className={cn(
-                "flex h-14 items-center overflow-hidden rounded-xl border border-input bg-card transition-colors focus-within:border-ring focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:h-12",
-                phoneError && "border-destructive focus-within:border-destructive",
-              )}
-            >
-              <span className="flex h-full items-center border-r border-input bg-muted/60 px-3.5 text-base font-medium text-foreground/80">
-                +91
-              </span>
-              {/* No maxLength: a pasted "+91 98450 12345" must arrive whole for phoneDigits to read it. */}
-              <input
-                ref={phoneRef}
-                id="phone"
-                name="phone"
-                type="tel"
-                inputMode="numeric"
-                autoComplete="tel-national"
-                enterKeyHint="send"
-                autoFocus
-                placeholder="98765 43210"
-                value={groupDigits(phone)}
-                onChange={(e) => {
-                  setPhone(phoneDigits(e.target.value));
-                  setError(null);
-                  setSmsUnconfigured(false);
-                }}
-                aria-invalid={Boolean(phoneError)}
-                aria-describedby={phoneError ? "phone-error" : "phone-hint"}
-                className="tabular h-full min-w-0 flex-1 bg-transparent px-3.5 text-body tracking-wide outline-none placeholder:text-muted-foreground/60"
-              />
-            </div>
-            {phoneError ? (
-              <p id="phone-error" role="alert" className={fieldError}>
-                {phoneError}
-              </p>
-            ) : (
-              <p id="phone-hint" className="text-small text-foreground-2">
-                10-digit Indian mobile number
-              </p>
-            )}
-          </div>
-
-          {smsUnconfigured && (
-            <div
-              role="alert"
-              className="rounded-xl border border-warning/50 bg-warning-bg px-3.5 py-3 text-xs leading-relaxed text-foreground"
-            >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                <div className="space-y-1.5">
-                  {demoMode ? (
-                    <p>
-                      SMS OTP for live numbers isn&apos;t connected yet — use{" "}
-                      <strong>Continue with Google</strong> or demo number{" "}
-                      <strong className="whitespace-nowrap">98765 43210</strong> (OTP{" "}
-                      <strong className="font-mono">123456</strong>).
-                    </p>
-                  ) : (
-                    <p>
-                      SMS delivery is temporarily unavailable — try <strong>Continue with Google</strong> or{" "}
-                      <Link
-                        href="/book?mode=callback"
-                        className="font-semibold text-primary underline underline-offset-2"
-                      >
-                        request a callback
-                      </Link>
-                      .
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <Button type="submit" disabled={pending !== null} aria-busy={pending === "otp"} className={submitButton}>
-            {pending === "otp" ? (
-              <>
-                <LoaderCircle className="animate-spin" aria-hidden />
-                Sending OTP…
-              </>
-            ) : (
-              <>
-                Get OTP
-                <ArrowRight aria-hidden />
-              </>
-            )}
-          </Button>
-
-          {/* Clean divider between Mobile OTP and Continue with Google (ONLY 2 options) */}
-          <div className="relative flex items-center py-0.5" aria-hidden>
-            <div className="flex-1 border-t border-border" />
-            <span className="px-3 text-xs font-medium text-muted-foreground">or</span>
-            <div className="flex-1 border-t border-border" />
-          </div>
-
-          <button
-            type="button"
-            disabled={pending !== null}
-            aria-busy={pending === "google"}
-            onClick={() => void startGoogleSignIn()}
-            className="inline-flex h-14 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-5 text-base font-semibold text-foreground shadow-xs transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60 sm:h-12"
-          >
-            {pending === "google" ? (
-              <>
-                <LoaderCircle className="size-4 animate-spin" aria-hidden />
-                Connecting to Google…
-              </>
-            ) : (
-              <>
-                <GoogleMark />
-                <span>Continue with Google</span>
-              </>
-            )}
-          </button>
-
-          {googleError && (
-            <p role="alert" className={cn("text-center", fieldError)}>
-              {googleError}
-            </p>
-          )}
-
-          <div className="pt-0.5">{legalNotice}</div>
-
-          {demoMode && (
+        {!mobileOtpEnabled ? (
+          <div className="mt-7 flex flex-col gap-4">
             <button
               type="button"
               disabled={pending !== null}
-              onClick={() => {
-                setPhone(DEMO_PHONE);
-                void sendOtp(DEMO_PHONE);
-              }}
-              className="mx-auto inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted focus-ring disabled:opacity-60"
+              aria-busy={pending === "google"}
+              onClick={() => void startGoogleSignIn()}
+              className="inline-flex h-14 w-full items-center justify-center gap-3 rounded-full bg-primary px-6 text-base font-semibold text-primary-foreground shadow-sm transition-colors outline-none hover:bg-primary/92 focus-ring disabled:opacity-60 sm:h-12"
             >
-              <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span>
-                Use demo patient, Rahul <span className="whitespace-nowrap">({formatPhone(DEMO_PHONE)})</span>
-              </span>
+              {pending === "google" ? (
+                <>
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden />
+                  Connecting to Google…
+                </>
+              ) : (
+                <>
+                  <span className="grid size-7 place-items-center rounded-full bg-white">
+                    <GoogleMark className="size-4" />
+                  </span>
+                  <span>Continue with Google</span>
+                </>
+              )}
             </button>
-          )}
-        </form>
+
+            {googleError && (
+              <p role="alert" className={cn("text-center", fieldError)}>
+                {googleError}
+              </p>
+            )}
+
+            <div className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs leading-relaxed text-foreground-2">
+              <strong className="font-semibold text-foreground">Quick 2-step setup:</strong> Sign in with Google, then
+              confirm your 10-digit mobile number once for camp passes, WhatsApp updates, and lab reports.
+            </div>
+
+            <div className="pt-0.5">{legalNotice}</div>
+          </div>
+        ) : (
+          <form method="post" onSubmit={onPhoneSubmit} className="mt-7 flex flex-col gap-4" noValidate>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="phone">Mobile number</Label>
+              <div
+                className={cn(
+                  "flex h-14 items-center overflow-hidden rounded-xl border border-input bg-card transition-colors focus-within:border-ring focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:h-12",
+                  phoneError && "border-destructive focus-within:border-destructive",
+                )}
+              >
+                <span className="flex h-full items-center border-r border-input bg-muted/60 px-3.5 text-base font-medium text-foreground/80">
+                  +91
+                </span>
+                {/* No maxLength: a pasted "+91 98450 12345" must arrive whole for phoneDigits to read it. */}
+                <input
+                  ref={phoneRef}
+                  id="phone"
+                  name="phone"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  enterKeyHint="send"
+                  autoFocus
+                  placeholder="98765 43210"
+                  value={groupDigits(phone)}
+                  onChange={(e) => {
+                    setPhone(phoneDigits(e.target.value));
+                    setError(null);
+                    setSmsUnconfigured(false);
+                  }}
+                  aria-invalid={Boolean(phoneError)}
+                  aria-describedby={phoneError ? "phone-error" : "phone-hint"}
+                  className="tabular h-full min-w-0 flex-1 bg-transparent px-3.5 text-body tracking-wide outline-none placeholder:text-muted-foreground/60"
+                />
+              </div>
+              {phoneError ? (
+                <p id="phone-error" role="alert" className={fieldError}>
+                  {phoneError}
+                </p>
+              ) : (
+                <p id="phone-hint" className="text-small text-foreground-2">
+                  10-digit Indian mobile number
+                </p>
+              )}
+            </div>
+
+            {smsUnconfigured && (
+              <div
+                role="alert"
+                className="rounded-xl border border-warning/50 bg-warning-bg px-3.5 py-3 text-xs leading-relaxed text-foreground"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                  <div className="space-y-1.5">
+                    {demoMode ? (
+                      <p>
+                        SMS OTP for live numbers isn&apos;t connected yet — use{" "}
+                        <strong>Continue with Google</strong> or demo number{" "}
+                        <strong className="whitespace-nowrap">98765 43210</strong> (OTP{" "}
+                        <strong className="font-mono">123456</strong>).
+                      </p>
+                    ) : (
+                      <p>
+                        SMS delivery is temporarily unavailable — try <strong>Continue with Google</strong> or{" "}
+                        <Link
+                          href="/book?mode=callback"
+                          className="font-semibold text-primary underline underline-offset-2"
+                        >
+                          request a callback
+                        </Link>
+                        .
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <Button type="submit" disabled={pending !== null} aria-busy={pending === "otp"} className={submitButton}>
+              {pending === "otp" ? (
+                <>
+                  <LoaderCircle className="animate-spin" aria-hidden />
+                  Sending OTP…
+                </>
+              ) : (
+                <>
+                  Get OTP
+                  <ArrowRight aria-hidden />
+                </>
+              )}
+            </Button>
+
+            {/* Clean divider between Mobile OTP and Continue with Google (ONLY 2 options) */}
+            <div className="relative flex items-center py-0.5" aria-hidden>
+              <div className="flex-1 border-t border-border" />
+              <span className="px-3 text-xs font-medium text-muted-foreground">or</span>
+              <div className="flex-1 border-t border-border" />
+            </div>
+
+            <button
+              type="button"
+              disabled={pending !== null}
+              aria-busy={pending === "google"}
+              onClick={() => void startGoogleSignIn()}
+              className="inline-flex h-14 w-full items-center justify-center gap-2.5 rounded-full border border-input bg-card px-5 text-base font-semibold text-foreground shadow-xs transition-colors outline-none hover:bg-muted focus-ring disabled:opacity-60 sm:h-12"
+            >
+              {pending === "google" ? (
+                <>
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden />
+                  Connecting to Google…
+                </>
+              ) : (
+                <>
+                  <GoogleMark />
+                  <span>Continue with Google</span>
+                </>
+              )}
+            </button>
+
+            {googleError && (
+              <p role="alert" className={cn("text-center", fieldError)}>
+                {googleError}
+              </p>
+            )}
+
+            <div className="pt-0.5">{legalNotice}</div>
+
+            {demoMode && (
+              <button
+                type="button"
+                disabled={pending !== null}
+                onClick={() => {
+                  setPhone(DEMO_PHONE);
+                  void sendOtp(DEMO_PHONE);
+                }}
+                className="mx-auto inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted focus-ring disabled:opacity-60"
+              >
+                <Sparkles className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span>
+                  Use demo patient, Rahul <span className="whitespace-nowrap">({formatPhone(DEMO_PHONE)})</span>
+                </span>
+              </button>
+            )}
+          </form>
+        )}
 
         <p className="mt-7 flex items-start gap-2.5 text-small text-foreground-2">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

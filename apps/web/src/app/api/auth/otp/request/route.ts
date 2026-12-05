@@ -50,6 +50,14 @@ export async function POST(req: Request) {
       throw forbidden("Staff accounts sign in with email and password", "staff_account");
     }
 
+    const mobileOtpOn = process.env.NEXT_PUBLIC_MOBILE_OTP_ENABLED === "true";
+    if (!mobileOtpOn && !isDemoPhone(phone)) {
+      throw badRequest(
+        "Mobile OTP sign-in is temporarily disabled while SMS verification is being set up. Please sign in with Google.",
+        "mobile_otp_disabled",
+      );
+    }
+
     const { error: otpError } = await supabaseAnon().auth.signInWithOtp({
       phone: toE164(phone),
       options: { shouldCreateUser: true },

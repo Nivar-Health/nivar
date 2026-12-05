@@ -1,4 +1,4 @@
-import { Stethoscope, Tent } from "lucide-react";
+import { FileText, Stethoscope, Tent } from "lucide-react";
 import { StaffShell } from "@/components/staff-shell";
 
 export default function DoctorDashboardLayout({ children }: { children: React.ReactNode }) {
@@ -8,6 +8,7 @@ export default function DoctorDashboardLayout({ children }: { children: React.Re
       width="full"
       nav={[
         { href: "/doctor", label: "Consults", icon: <Stethoscope /> },
+        { href: "/doctor/camp", label: "Camp Rx", icon: <FileText /> },
         { href: "/camp-desk", label: "Camp Desk", icon: <Tent /> },
       ]}
     >

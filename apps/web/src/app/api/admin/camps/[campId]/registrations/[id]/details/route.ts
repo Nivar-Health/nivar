@@ -7,7 +7,9 @@ import {
   toAdminLabSampleDto,
   toAdminRegistrationDto,
   type CampConsultationRow,
+  type CampEcgUploadRow,
   type CampLabSampleRow,
+  type CampPrescriptionRow,
   type CampRegistrationItemRow,
   type CampRegistrationRow,
   type CampReportRow,
@@ -138,6 +140,9 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
       { data: consultData },
       { data: reportData },
       { data: sampleData },
+      { data: ecgData },
+      { data: rxRows },
+      { data: docProfile },
     ] = await Promise.all([
       sb.from("camp_registrations").select("*").eq("id", before.id).single(),
       sb.from("camp_societies").select("*").eq("id", camp.society_id).single(),
@@ -153,11 +158,17 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
       sb.from("camp_consultations").select("*").eq("registration_id", before.id).maybeSingle(),
       sb.from("camp_reports").select("*").eq("registration_id", before.id).eq("is_latest", true).maybeSingle(),
       sb.from("camp_lab_samples").select("*").eq("registration_id", before.id).maybeSingle(),
+      sb.from("camp_ecg_uploads").select("*").eq("registration_id", before.id).eq("is_latest", true).maybeSingle(),
+      sb.from("camp_prescriptions").select("*").eq("registration_id", before.id).order("version", { ascending: true }),
+      before.assigned_doctor_id
+        ? sb.from("profiles").select("name").eq("id", before.assigned_doctor_id).maybeSingle()
+        : Promise.resolve({ data: null }),
     ]);
 
     const updated = updatedRegData as CampRegistrationRow;
     const society = societyData as CampSocietyRow;
     const sampleRow = (sampleData as CampLabSampleRow | null) ?? null;
+    const assignedDoctorName = (docProfile as { name?: string } | null)?.name ?? null;
 
     await writeAuditLog({
       actorId: user.id,
@@ -192,6 +203,9 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
         vitals: (vitalsData as CampVitalsRow | null) ?? null,
         consultation: (consultData as CampConsultationRow | null) ?? null,
         latestReport: (reportData as CampReportRow | null) ?? null,
+        latestEcg: (ecgData as CampEcgUploadRow | null) ?? null,
+        prescriptions: (rxRows ?? []) as CampPrescriptionRow[],
+        assignedDoctorName,
         labSample: sampleRow ? toAdminLabSampleDto(sampleRow, null) : null,
       }),
       changedFields: Object.keys(changed),
