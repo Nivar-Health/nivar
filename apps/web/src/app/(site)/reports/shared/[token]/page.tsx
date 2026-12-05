@@ -9,5 +9,9 @@ export const metadata: Metadata = {
 
 export default async function SharedReportPage({ params }: PageProps<"/reports/shared/[token]">) {
   const { token } = await params;
-  return <SharedReportViewer token={token} />;
+  return (
+    <div className="pt-[calc(5.25rem+env(safe-area-inset-top))] sm:pt-20">
+      <SharedReportViewer token={token} />
+    </div>
+  );
 }

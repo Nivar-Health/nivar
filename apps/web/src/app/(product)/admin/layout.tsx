@@ -6,8 +6,11 @@ import {
   LayoutDashboard,
   Map,
   MapPinned,
+  MessageCircle,
   PackageOpen,
   PhoneIncoming,
+  QrCode,
+  Tent,
   UsersRound,
 } from "lucide-react";
 import { OpsRibbon } from "@/components/ops/ops-ribbon";
@@ -22,6 +25,9 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
         width="wide"
         nav={[
           { href: "/admin", label: "Dispatch", icon: <LayoutDashboard /> },
+          { href: "/admin/camp", label: "Society Camp", icon: <Tent /> },
+          { href: "/admin/qr", label: "Banner QRs", icon: <QrCode /> },
+          { href: "/admin/whatsapp", label: "WhatsApp Inbox", icon: <MessageCircle /> },
           { href: "/admin/analytics", label: "Analytics", icon: <BarChart3 /> },
           { href: "/admin/callbacks", label: "Callbacks & Rx", icon: <PhoneIncoming /> },
           { href: "/admin/bookings", label: "Bookings", icon: <ClipboardList /> },

@@ -2,25 +2,46 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, MessageSquareWarning, PhoneIncoming, ShieldAlert, UserPlus, Wifi, WifiOff } from "lucide-react";
+import {
+  AlertTriangle,
+  MessageCircle,
+  MessageSquareWarning,
+  PhoneIncoming,
+  ShieldAlert,
+  Tent,
+  UserPlus,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { useOnReconnect, useSocketConnected, useSocketEvent } from "@/lib/socket";
 import type { AdminStats } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+type OpsRibbonStats = AdminStats & {
+  campOps?: {
+    campId: string;
+    campTitle: string;
+    checkedIn: number;
+    totalRegistered: number;
+    pendingLabPickup: number;
+  } | null;
+  whatsappUnread?: number;
+};
+
 /**
  * Top live operational ribbon mounted across all Admin Ops pages.
  * Shows Realtime connection status, clickable Urgent Red-Flag count (color-blind-safe),
- * SLA breaches, unassigned visits, and pending callbacks.
+ * SLA breaches, unassigned visits, pending callbacks, Camp Check-ins, and WhatsApp Unread.
  */
 export function OpsRibbon() {
   const connected = useSocketConnected();
-  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [stats, setStats] = useState<OpsRibbonStats | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(() => {
     api
-      .get<AdminStats>("/admin/stats")
+      .get<OpsRibbonStats>("/admin/stats")
       .then((d) => setStats(d))
       .catch(() => {
         // Non-blocking: pages show their own error states if API is unreachable.
@@ -47,6 +68,8 @@ export function OpsRibbon() {
   useSocketEvent("booking:updated", scheduleLoad);
   useSocketEvent("lead:updated", scheduleLoad);
   useSocketEvent("alert:created", scheduleLoad);
+  useSocketEvent("camp:updated", scheduleLoad);
+  useSocketEvent("whatsapp:message", scheduleLoad);
   useOnReconnect(load);
 
   const liveNow = stats?.liveNow ?? stats?.today.inProgress ?? 0;
@@ -56,6 +79,9 @@ export function OpsRibbon() {
   const pendingCallbacks = stats?.callbacks?.newCount ?? 0;
   const breachedCallbacks = stats?.callbacks?.breachedCount ?? 0;
   const lowScoreFeedback = stats?.feedback?.lowScoreNewCount ?? 0;
+  const campCheckedIn = stats?.campOps?.checkedIn ?? 0;
+  const campRegistered = stats?.campOps?.totalRegistered ?? 0;
+  const waUnread = stats?.whatsappUnread ?? 0;
 
   return (
     <div
@@ -206,6 +232,51 @@ export function OpsRibbon() {
         {breachedCallbacks > 0 && (
           <span className="hidden text-[10.5px] font-bold sm:inline">({breachedCallbacks} overdue)</span>
         )}
+      </Link>
+
+      {/* Live Society Camp Check-ins */}
+      <Link
+        href="/admin/camp?tab=desk"
+        title={stats?.campOps ? `${stats.campOps.campTitle} · ${campCheckedIn} checked in of ${campRegistered} registered` : "Society Health Camp Desk"}
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors outline-none focus-ring tabular-nums",
+          campCheckedIn > 0
+            ? "border-[#0B6E75]/45 bg-[#E4EFF2] text-[#014C5E] hover:bg-[#d7e8ec]"
+            : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <Tent className="size-3.5 shrink-0" aria-hidden />
+        <span>Camp Check-ins</span>
+        <span
+          className={cn(
+            "rounded-full px-1.5 py-px text-[11px] font-bold",
+            campCheckedIn > 0 ? "bg-[#014C5E] text-white" : "bg-muted text-foreground",
+          )}
+        >
+          {campCheckedIn}/{campRegistered}
+        </span>
+      </Link>
+
+      {/* Live Unread WhatsApp Business Messages */}
+      <Link
+        href="/admin/whatsapp"
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors outline-none focus-ring tabular-nums",
+          waUnread > 0
+            ? "border-[#1E9563]/50 bg-emerald-50 text-[#1E9563] hover:bg-emerald-100"
+            : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <MessageCircle className="size-3.5 shrink-0" aria-hidden />
+        <span>WA Unread</span>
+        <span
+          className={cn(
+            "rounded-full px-1.5 py-px text-[11px] font-bold",
+            waUnread > 0 ? "bg-[#1E9563] text-white" : "bg-muted text-foreground",
+          )}
+        >
+          {waUnread}
+        </span>
       </Link>
 
       {/* Low-Score Feedback Alert Pill (shown when new low CSAT/NPS items need triage) */}

@@ -8,8 +8,11 @@ import {
   Activity,
   ArrowRight,
   Banknote,
+  Bell,
+  Building2,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   Clock,
@@ -28,6 +31,7 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
+  TestTubeDiagonal,
   Upload,
   Sun,
   Sunrise,
@@ -37,16 +41,17 @@ import {
   Video,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Logo } from "@/components/brand/logo";
+import { AdaptivePatientShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { ANALYTICS_EVENTS, trackEvent } from "@/lib/analytics";
+import { ANALYTICS_EVENTS, trackEvent, trackHomeVisitWaitlistJoined } from "@/lib/analytics";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { FALLBACK_PACKAGES, FALLBACK_SERVICES } from "@/lib/fallback-catalog";
-import { demoMode, onlinePaymentEnabled } from "@/lib/features";
+import { campPilotMode, demoMode, onlinePaymentEnabled } from "@/lib/features";
+import { checkPhone, formatPhone as groupDigits, phoneDigits } from "@/lib/phone";
 import {
   EARLIEST_VISIT,
   EXPRESS_SLOT,
@@ -226,7 +231,533 @@ function RadioDot({ checked }: { checked: boolean }) {
   );
 }
 
+const WAITLIST_INTERESTS = [
+  "Senior & parent check-ups",
+  "Smart ECG at home",
+  "Home blood sample pickup",
+  "Injections, IV drips & wound care",
+] as const;
+
+const HOME_VISIT_PREVIEW = [
+  {
+    icon: HeartPulse,
+    title: "Home Health Check-Ups",
+    detail: "BP, blood sugar, SpO2, digital stethoscope and a signed doctor's report at home.",
+  },
+  {
+    icon: Activity,
+    title: "Smart ECG at Home",
+    detail: "Bedside ECG captured by a full-time KSNC registered nurse and reviewed live.",
+  },
+  {
+    icon: Upload,
+    title: "Prescription Nursing & Labs",
+    detail: "Sterile injections, IV drips, wound dressings, and NABL-accredited blood collection.",
+  },
+  {
+    icon: Video,
+    title: "Doctor on Video",
+    detail: "KMC-registered Nivar doctor joins on video while your nurse is right beside you.",
+  },
+] as const;
+
+interface PublicCampSummaryPayload {
+  camp?: {
+    slug?: string;
+    title?: string;
+    venue?: string;
+    campDate?: string;
+    camp_date?: string;
+    dateTbd?: boolean;
+    date_tbd?: boolean;
+    freeCbcMode?: "capped_fcfs" | "unlimited";
+    free_cbc_mode?: "capped_fcfs" | "unlimited";
+    free_cbc_quota?: number;
+    freeCbcQuota?: number;
+    free_cbc_claimed_count?: number;
+    freeCbcClaimedCount?: number;
+    free_cbc_remaining?: number;
+    freeCbcRemaining?: number;
+  };
+  freeCbcQuota?: number;
+  freeCbcRemaining?: number;
+}
+
+function formatCampDateIst(iso: string | null | undefined): string {
+  const clean = (iso || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return "";
+  const d = new Date(`${clean}T00:00:00+05:30`);
+  if (Number.isNaN(d.getTime())) return clean;
+  return new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  }).format(d);
+}
+
+function CampPilotBookHub() {
+  const search = useSearchParams();
+  const { user } = useAuth();
+  const uid = useId();
+  const rawMode = (search.get("mode") ?? "").toLowerCase();
+  const initialCallbackOpen = rawMode === "callback" || rawMode === "nri";
+  const initialNri = rawMode === "nri";
+  const initialNeed = search.get("need") ?? "";
+
+  const [campLive, setCampLive] = useState<{
+    quota: number;
+    remaining: number | null;
+    freeCbcMode: "capped_fcfs" | "unlimited";
+    campDate: string;
+    dateTbd: boolean;
+    venue: string | null;
+  }>({
+    quota: 100,
+    remaining: null,
+    freeCbcMode: "capped_fcfs",
+    campDate: "2026-12-06",
+    dateTbd: false,
+    venue: null,
+  });
+  const [selectedInterests, setSelectedInterests] = useState<string[]>(["Senior & parent check-ups"]);
+  const [nameTyped, setNameTyped] = useState<string | null>(null);
+  const [phoneTyped, setPhoneTyped] = useState<string | null>(null);
+  const [area, setArea] = useState("Salarpuria Sanctity");
+  const [submitting, setSubmitting] = useState(false);
+  const [waitlistError, setWaitlistError] = useState<string | null>(null);
+  const [waitlistJoined, setWaitlistJoined] = useState(false);
+  const [showCallback, setShowCallback] = useState(initialCallbackOpen);
+
+  const name = nameTyped ?? user?.name ?? "";
+  const phone = phoneTyped ?? (user?.phone ? phoneDigits(user.phone) : "");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .get<PublicCampSummaryPayload>("/camp/salarpuria-sanctity", { signal: controller.signal, anonymous: true })
+      .then((res) => {
+        const c = res?.camp;
+        const quota = Number(c?.freeCbcQuota ?? c?.free_cbc_quota ?? res?.freeCbcQuota ?? 100);
+        const rawRemaining =
+          c?.freeCbcRemaining ??
+          c?.free_cbc_remaining ??
+          res?.freeCbcRemaining ??
+          (typeof (c?.freeCbcClaimedCount ?? c?.free_cbc_claimed_count) === "number"
+            ? Math.max(0, quota - Number(c?.freeCbcClaimedCount ?? c?.free_cbc_claimed_count))
+            : null);
+        setCampLive({
+          quota: Number.isFinite(quota) && quota > 0 ? quota : 100,
+          remaining: typeof rawRemaining === "number" && Number.isFinite(rawRemaining) ? Math.max(0, rawRemaining) : null,
+          freeCbcMode: (c?.freeCbcMode ?? c?.free_cbc_mode) === "unlimited" ? "unlimited" : "capped_fcfs",
+          campDate: c?.campDate ?? c?.camp_date ?? "2026-12-06",
+          dateTbd: Boolean(c?.dateTbd ?? c?.date_tbd ?? false),
+          venue: c?.venue ?? null,
+        });
+      })
+      .catch(() => {
+        // Fallback summary stays displayed cleanly if API is not yet mounted or offline.
+      });
+    return () => controller.abort();
+  }, []);
+
+  const toggleInterest = (label: string) => {
+    setSelectedInterests((cur) => (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]));
+  };
+
+  const submitWaitlist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    const trimmedName = name.trim();
+    if (trimmedName.length < 2) {
+      setWaitlistError("Enter your name so we can reserve your priority invite.");
+      return;
+    }
+    const phoneCheck = checkPhone(phone);
+    if (!phoneCheck.ok) {
+      setWaitlistError(phoneCheck.message);
+      return;
+    }
+
+    setSubmitting(true);
+    setWaitlistError(null);
+    try {
+      const interestsText = selectedInterests.length
+        ? `Interested in: ${selectedInterests.join(", ")}.`
+        : "Interested in Nivar Home Nurse Visits at launch.";
+      await api.post<{ ok: boolean }>(
+        "/leads",
+        {
+          name: trimmedName,
+          phone: phoneCheck.phone,
+          city: SITE.city,
+          leadType: "waitlist",
+          serviceCategory: "home-visit-pilot-waitlist",
+          area: area.trim() || "Salarpuria Sanctity",
+          message: `Priority Home-Visit Launch Waitlist (${area.trim() || "Salarpuria Sanctity"}). ${interestsText}`.slice(
+            0,
+            1000,
+          ),
+        },
+        { anonymous: true },
+      );
+      trackHomeVisitWaitlistJoined({
+        surface: "book_hub",
+        campSlug: "salarpuria-sanctity",
+        interestCount: selectedInterests.length,
+      });
+      setWaitlistJoined(true);
+      toast.success("You're on the priority launch list!", {
+        description: "We'll message you first when Nivar Home Nurse Visits open.",
+      });
+    } catch (err) {
+      setWaitlistError(errorMessage(err, "Couldn't save your waitlist request. Please try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const remainingLabel =
+    campLive.freeCbcMode === "unlimited"
+      ? "Complimentary CBC Open for All Residents"
+      : campLive.remaining === null
+        ? `First ${campLive.quota} residents get Free CBC (FCFS)`
+        : campLive.remaining > 0
+          ? `${campLive.remaining} of ${campLive.quota} Free CBC spots left · FCFS`
+          : `All ${campLive.quota} Free CBC spots claimed — Free Vitals, Free ECG & Subsidized Panels open`;
+  const campDateLabel = campLive.dateTbd
+    ? "Date announcing soon"
+    : formatCampDateIst(campLive.campDate) || "Sunday, 6 Dec 2026";
+
+  return (
+    <AdaptivePatientShell maxWidth="5xl" guestBadge="Salarpuria Sanctity · Society Health Camp">
+      <div className="space-y-8">
+        <div>
+          <p className="text-caption font-semibold tracking-wide text-primary uppercase">Society Health Camp Pilot</p>
+          <h1 className="mt-1 font-display text-2xl leading-tight font-semibold text-foreground sm:text-3xl">
+            Book with Nivar Health
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-small text-foreground-2">
+            Pre-register now for our live society health camp at Salarpuria Sanctity, or join our priority waitlist
+            for Nivar registered-nurse home visits launching right after the pilot.
+          </p>
+        </div>
+
+        {/* PRIMARY LIVE CARD: Salarpuria Sanctity Health Camp */}
+        <section
+          aria-labelledby="pilot-camp-title"
+          className="theme-pine relative isolate overflow-hidden rounded-[1.75rem] bg-[linear-gradient(145deg,var(--jade)_0%,#0B6E75_55%,var(--pond)_100%)] p-6 text-white shadow-soft sm:p-8"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/14 px-3 py-1 text-caption font-semibold text-mint-glow ring-1 ring-white/15">
+              <span className="live-dot size-2! text-trace" aria-hidden />
+              Sun, 6 Dec · Live Society Health Camp
+            </span>
+            <span className="tabular rounded-full bg-white/12 px-3 py-1 text-caption font-semibold text-white ring-1 ring-white/15">
+              {remainingLabel}
+            </span>
+          </div>
+
+          <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+            <div className="space-y-4">
+              <div>
+                <h2 id="pilot-camp-title" className="font-display text-2xl leading-tight font-semibold text-white sm:text-3xl">
+                  Salarpuria Sanctity Health Camp
+                </h2>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-mint-glow">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarDays className="size-4 shrink-0 text-trace" aria-hidden />
+                    {campDateLabel} · 7:00 AM – 5:00 PM IST
+                  </span>
+                  {campLive.venue && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="size-4 shrink-0 text-trace" aria-hidden />
+                      {campLive.venue}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-2 max-w-2xl text-small leading-relaxed text-on-pine sm:text-base">
+                  Free 5-parameter vitals, Free ECG (worth ₹399), 100 first-come free CBC tests, a free live
+                  consultation with a KMC-registered Nivar doctor, and subsidized NABL packages starting at ₹399
+                  (individual tests from ₹79) — right inside your society.
+                </p>
+              </div>
+
+              <ul className="grid gap-2.5 text-sm text-white/95 sm:grid-cols-2">
+                <li className="flex items-start gap-2.5 rounded-2xl bg-white/10 px-3.5 py-2.5 ring-1 ring-white/10">
+                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-trace" aria-hidden />
+                  <span>
+                    <strong className="font-semibold">5 Free Vitals + Free ECG (₹399)</strong> — BP, SpO₂, instant
+                    sugar, weight, height + BMI &amp; on-site ECG
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-2xl bg-white/10 px-3.5 py-2.5 ring-1 ring-white/10">
+                  <TestTubeDiagonal className="mt-0.5 size-4 shrink-0 text-trace" aria-hidden />
+                  <span>
+                    <strong className="font-semibold">Free CBC Test (100 FCFS)</strong> — 1 free per mobile number
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-2xl bg-white/10 px-3.5 py-2.5 ring-1 ring-white/10">
+                  <Stethoscope className="mt-0.5 size-4 shrink-0 text-trace" aria-hidden />
+                  <span>
+                    <strong className="font-semibold">Free Live Doctor Consult</strong> — optional before blood draw
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-2xl bg-white/10 px-3.5 py-2.5 ring-1 ring-white/10">
+                  <Clock className="mt-0.5 size-4 shrink-0 text-trace" aria-hidden />
+                  <span>
+                    <strong className="font-semibold">Packages from ₹399 · Tests from ₹79</strong> — 30-min slots (max
+                    5/slot), pay at desk
+                  </span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex flex-col gap-2.5 sm:flex-row lg:flex-col">
+              <Link
+                href="/camp/salarpuria-sanctity"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-marigold px-6 text-small font-semibold text-ink shadow-xs transition-colors hover:bg-marigold-hover focus-ring"
+              >
+                Pre-Register Now
+                <ArrowRight className="size-4 shrink-0" aria-hidden />
+              </Link>
+              <Link
+                href="/camp"
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/18 focus-ring"
+              >
+                <Building2 className="size-4 shrink-0" aria-hidden />
+                All society camps
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* SECONDARY SECTION: Home Nurse Visits Launching Soon + Priority Waitlist */}
+        <section aria-labelledby="home-visits-soon" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="home-visits-soon" className="font-display text-xl font-semibold text-foreground">
+                  Home Nurse Visits &amp; Doctor on Video
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-primary/25 bg-aqua px-2.5 py-0.5 text-caption font-semibold text-primary">
+                  Launching Soon after Pilot
+                </span>
+              </div>
+              <p className="mt-1 text-small text-muted-foreground">
+                Our full-time KSNC registered nurses are currently hosting the Salarpuria Sanctity health camp. Home
+                visits open immediately after — camp residents receive priority early access.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {HOME_VISIT_PREVIEW.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.title}
+                  className="flex flex-col justify-between rounded-2xl border border-border bg-card p-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="grid size-10 place-items-center rounded-xl bg-aqua text-primary">
+                        <Icon className="size-5" aria-hidden />
+                      </span>
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                        Launching soon
+                      </span>
+                    </div>
+                    <h3 className="mt-3 text-small font-semibold text-foreground">{item.title}</h3>
+                    <p className="mt-1 text-sm leading-snug text-muted-foreground">{item.detail}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 1-Tap Priority Waitlist Form */}
+          <Surface className="p-5 sm:p-6">
+            {waitlistJoined ? (
+              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-success-bg text-success">
+                  <CheckCircle2 className="size-6" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-base font-semibold text-foreground">
+                    You&apos;re on the Home-Visit Priority Launch List!
+                  </p>
+                  <p className="mt-0.5 text-small text-foreground-2">
+                    We&apos;ll notify you on WhatsApp first when Nivar Home Nurse Visits open in {area || "your society"}
+                    . In the meantime, reserve your free slot at the Salarpuria Sanctity Health Camp.
+                  </p>
+                </div>
+                <Link
+                  href="/camp/salarpuria-sanctity"
+                  className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover focus-ring"
+                >
+                  Pre-register for Camp
+                  <ArrowRight className="size-4" aria-hidden />
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={submitWaitlist} className="space-y-4" noValidate>
+                <div className="flex items-start gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-aqua text-primary">
+                    <Bell className="size-5" aria-hidden />
+                  </span>
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      Get Early Access to Nivar Home Nurse Visits
+                    </h3>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Priority slots &amp; ₹0 travel fee when home nursing, Smart ECG &amp; doctor video consults open
+                      for your society.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Home care services you're interested in">
+                  {WAITLIST_INTERESTS.map((label) => {
+                    const active = selectedInterests.includes(label);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleInterest(label)}
+                        className={cn(
+                          "min-h-10 rounded-full border px-3.5 text-sm font-medium transition-colors outline-none focus-ring",
+                          active
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background text-foreground hover:border-primary/40",
+                        )}
+                      >
+                        {active && <Check className="mr-1.5 inline size-3.5" strokeWidth={2.75} aria-hidden />}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label htmlFor={`${uid}-wl-name`} className={fieldLabelClass}>
+                      Full name
+                    </label>
+                    <Input
+                      id={`${uid}-wl-name`}
+                      value={name}
+                      onChange={(e) => {
+                        setNameTyped(e.target.value);
+                        setWaitlistError(null);
+                      }}
+                      placeholder="Your name"
+                      autoComplete="name"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor={`${uid}-wl-phone`} className={fieldLabelClass}>
+                      Mobile number
+                    </label>
+                    <div className="flex h-12 items-center overflow-hidden rounded-xl border border-input bg-card focus-within:border-ring focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+                      <span className="flex h-full items-center border-r border-input bg-muted/60 px-3 text-small font-semibold text-foreground/80">
+                        +91
+                      </span>
+                      <input
+                        id={`${uid}-wl-phone`}
+                        type="tel"
+                        inputMode="numeric"
+                        placeholder="98765 43210"
+                        value={groupDigits(phone)}
+                        onChange={(e) => {
+                          setPhoneTyped(phoneDigits(e.target.value));
+                          setWaitlistError(null);
+                        }}
+                        className="tabular h-full min-w-0 flex-1 bg-transparent px-3 text-base outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor={`${uid}-wl-area`} className={fieldLabelClass}>
+                      Society / Area
+                    </label>
+                    <Input
+                      id={`${uid}-wl-area`}
+                      value={area}
+                      onChange={(e) => setArea(e.target.value)}
+                      placeholder="e.g. Salarpuria Sanctity"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+
+                {waitlistError && (
+                  <p role="alert" className={fieldErrorClass}>
+                    {waitlistError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <Button
+                    type="submit"
+                    disabled={submitting}
+                    className="h-12 rounded-full px-6 text-small font-semibold sm:w-auto"
+                  >
+                    {submitting ? (
+                      <>
+                        <LoaderCircle className="size-4 animate-spin" aria-hidden /> Saving…
+                      </>
+                    ) : (
+                      <>
+                        Notify Me at Launch
+                        <ArrowRight className="size-4" aria-hidden />
+                      </>
+                    )}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCallback((v) => !v)}
+                    className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline underline-offset-4 outline-none focus-ring"
+                  >
+                    <PhoneCall className="size-4" aria-hidden />
+                    {showCallback ? "Hide callback & NRI desk" : "Need urgent help or booking from abroad? Request a callback"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </Surface>
+        </section>
+
+        {/* Urgent Callback / NRI Concierge (preserved & reachable via /book?mode=callback or ?mode=nri) */}
+        {showCallback && (
+          <section aria-label="Callback and NRI care coordinator" className="space-y-3">
+            <h2 className="font-display text-xl font-semibold text-foreground">
+              Request a Callback or NRI Care Concierge
+            </h2>
+            <CallbackNriFlow
+              initialNri={initialNri}
+              initialNeed={initialNeed}
+              defaultArea={area}
+              onBackToBook={() => setShowCallback(false)}
+            />
+          </section>
+        )}
+      </div>
+    </AdaptivePatientShell>
+  );
+}
+
 export function UnifiedBookFlow() {
+  if (campPilotMode) {
+    return <CampPilotBookHub />;
+  }
+  return <GeneralUnifiedBookFlow />;
+}
+
+function GeneralUnifiedBookFlow() {
   const router = useRouter();
   const search = useSearchParams();
   const { user, setUser, logout } = useAuth();
@@ -775,44 +1306,12 @@ export function UnifiedBookFlow() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-neutral-100 text-foreground">
-      {/* Clean Nivar Teal public booking header */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:h-16 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link href={isSignedInCustomer ? "/app" : "/"} className="rounded-lg outline-none focus-ring" aria-label="Nivar Health home">
-              <Logo size="sm" />
-            </Link>
-            <span className="hidden h-5 w-px bg-border sm:block" aria-hidden />
-            <span className="hidden text-sm font-medium text-muted-foreground sm:inline">
-              Home Care Booking · HSR Layout &amp; nearby
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {isSignedInCustomer ? (
-              <Link
-                href="/app/bookings"
-                className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-background px-3.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-ring"
-              >
-                <span className="grid size-6 place-items-center rounded-full bg-primary text-caption font-semibold text-primary-foreground">
-                  {initials(user?.name || "P")}
-                </span>
-                <span className="hidden sm:inline">My visits</span>
-              </Link>
-            ) : (
-              <Link
-                href="/login?next=%2Fbook"
-                className="inline-flex h-10 items-center rounded-full border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-ring"
-              >
-                Sign in
-              </Link>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-36 sm:px-6 lg:pb-16">
+    <AdaptivePatientShell
+      maxWidth="6xl"
+      hideBottomNav={activeMode === "book"}
+      guestBadge="Home Care Booking · HSR Layout & nearby"
+      mainClassName={activeMode === "book" ? "pb-36 lg:pb-16" : undefined}
+    >
         {/* Top Mode Switcher: Book a Visit | Upload Prescription | Callback / Outside India */}
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -2232,8 +2731,7 @@ export function UnifiedBookFlow() {
             )}
           </>
         )}
-      </main>
-    </div>
+    </AdaptivePatientShell>
   );
 }
 

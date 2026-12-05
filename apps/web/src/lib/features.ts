@@ -19,3 +19,12 @@ export const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE !== "false";
  * Inlined at build time, so a change needs a rebuild.
  */
 export const onlinePaymentEnabled = process.env.NEXT_PUBLIC_ENABLE_ONLINE_PAYMENT === "true";
+
+/**
+ * Camp-First Pilot Mode for society health camps (starting with Salarpuria Sanctity).
+ * When true (default on this launch branch), society health camp pre-registration is the primary
+ * live booking path while home-visit nurse/consult bookings show as "Launching Soon" with a
+ * priority waitlist — preserving 100% of home-visit code for instant general-launch toggle via
+ * NEXT_PUBLIC_CAMP_PILOT_MODE=false. Inlined at build time, so a change needs a rebuild.
+ */
+export const campPilotMode = process.env.NEXT_PUBLIC_CAMP_PILOT_MODE !== "false";

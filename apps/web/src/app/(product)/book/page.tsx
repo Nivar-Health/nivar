@@ -1,14 +1,22 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Skeleton } from "@/components/ui/skeleton";
+import { campPilotMode } from "@/lib/features";
 import { UnifiedBookFlow } from "./_components/unified-book-flow";
 
-export const metadata: Metadata = {
-  title: "Book a Home Nurse Visit",
-  description:
-    "Book a registered nurse home check-up, Smart ECG, or upload your prescription in HSR Layout, Bengaluru. Pay at visit or online, ₹0 travel fee.",
-  robots: { index: true, follow: true },
-};
+export const metadata: Metadata = campPilotMode
+  ? {
+      title: "Salarpuria Sanctity Health Camp & Home Visits",
+      description:
+        "Pre-register for Nivar Health's Salarpuria Sanctity society health camp (free vitals, 100 FCFS free CBC tests, free doctor consultation, subsidized NABL panels) or join the home nurse visit priority waitlist.",
+      robots: { index: true, follow: true },
+    }
+  : {
+      title: "Book a Home Nurse Visit",
+      description:
+        "Book a registered nurse home check-up, Smart ECG, or upload your prescription in HSR Layout, Bengaluru. Pay at visit or online, ₹0 travel fee.",
+      robots: { index: true, follow: true },
+    };
 
 function BookPageFallback() {
   return (

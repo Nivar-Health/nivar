@@ -14,6 +14,14 @@ export const ANALYTICS_EVENTS = {
   REPORT_PUBLISHED: "report_published",
   FEEDBACK_SUBMITTED: "feedback_submitted",
   AUTH_METHOD_SELECTED: "auth_method_selected",
+  CAMP_PAGE_VIEWED: "camp_page_viewed",
+  CAMP_CONSULT_CHOICE_SELECTED: "camp_consult_choice_selected",
+  CAMP_ADDON_TOGGLED: "camp_addon_toggled",
+  CAMP_SLOT_SELECTED: "camp_slot_selected",
+  CAMP_REGISTRATION_CONFIRMED: "camp_registration_confirmed",
+  CAMP_PASS_VIEWED: "camp_pass_viewed",
+  CAMP_REPORT_VIEWED: "camp_report_viewed",
+  HOME_VISIT_WAITLIST_JOINED: "home_visit_waitlist_joined",
 } as const;
 
 export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[keyof typeof ANALYTICS_EVENTS] | (string & {});
@@ -470,6 +478,105 @@ export function trackPageLeave(pathname: string, durationMs?: number): void {
   };
   const payload = buildPostHogPayload("$pageleave", props, { pathname, apiKey: cfg.key });
   sendPostHogPayload(cfg, payload, { isPageLeave: true });
+}
+
+// ---------------------------------------------------------------------------
+// Society Health Camp PHI-free funnel helpers
+// ---------------------------------------------------------------------------
+
+export function trackCampPageViewed(props: {
+  campSlug: string;
+  source?: string | null;
+  freeCbcRemaining?: number | null;
+  isAuthenticated?: boolean;
+}): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_PAGE_VIEWED, {
+    camp_slug: props.campSlug,
+    source: props.source || "direct",
+    free_cbc_remaining: props.freeCbcRemaining ?? null,
+    is_authenticated: Boolean(props.isAuthenticated),
+  });
+}
+
+export function trackCampConsultChoice(props: { campSlug: string; wantsConsult: boolean }): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_CONSULT_CHOICE_SELECTED, {
+    camp_slug: props.campSlug,
+    wants_pre_test_consult: props.wantsConsult,
+  });
+}
+
+export function trackCampAddonToggled(props: {
+  campSlug: string;
+  itemCode: string;
+  itemType: string;
+  selected: boolean;
+  priceInr: number;
+}): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_ADDON_TOGGLED, {
+    camp_slug: props.campSlug,
+    item_code: props.itemCode,
+    item_type: props.itemType,
+    selected: props.selected,
+    price_inr: props.priceInr,
+  });
+}
+
+export function trackCampSlotSelected(props: {
+  campSlug: string;
+  slotLabel: string;
+  spotsRemaining: number;
+}): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_SLOT_SELECTED, {
+    camp_slug: props.campSlug,
+    slot_label: props.slotLabel,
+    spots_remaining: props.spotsRemaining,
+  });
+}
+
+export function trackCampRegistrationConfirmed(props: {
+  campSlug: string;
+  wantsConsult: boolean;
+  freeCbcClaimed: boolean;
+  addonCount: number;
+  totalInr: number;
+  source?: string | null;
+  waitlistOptIn?: boolean;
+}): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_REGISTRATION_CONFIRMED, {
+    camp_slug: props.campSlug,
+    wants_pre_test_consult: props.wantsConsult,
+    free_cbc_claimed: props.freeCbcClaimed,
+    addon_count: props.addonCount,
+    total_inr: props.totalInr,
+    source: props.source || "direct",
+    home_visit_waitlist_opt_in: Boolean(props.waitlistOptIn),
+  });
+}
+
+export function trackCampPassViewed(props: { campSlug: string; status: string }): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_PASS_VIEWED, {
+    camp_slug: props.campSlug,
+    status: props.status,
+  });
+}
+
+export function trackCampReportViewed(props: { campSlug: string; action: "view" | "download" }): void {
+  trackEvent(ANALYTICS_EVENTS.CAMP_REPORT_VIEWED, {
+    camp_slug: props.campSlug,
+    action: props.action,
+  });
+}
+
+export function trackHomeVisitWaitlistJoined(props: {
+  surface: string;
+  campSlug?: string | null;
+  interestCount?: number;
+}): void {
+  trackEvent(ANALYTICS_EVENTS.HOME_VISIT_WAITLIST_JOINED, {
+    surface: props.surface,
+    camp_slug: props.campSlug ?? null,
+    interest_count: props.interestCount ?? 0,
+  });
 }
 
 /** Build a PHI-scrubbed Sentry envelope string (pure helper, unit-testable). */

@@ -1,17 +1,22 @@
 import type { CSSProperties } from "react";
 import {
   Activity,
+  ArrowRight,
   BadgeCheck,
+  Building2,
   CalendarCheck2,
   ChevronRight,
   FileText,
   Gauge,
   MapPin,
   ShieldCheck,
+  Stethoscope,
+  TestTubeDiagonal,
   Video,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { campPilotMode } from "@/lib/features";
 import { SITE } from "@/lib/site-facts";
 import type { Catalog } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -46,6 +51,8 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
       />
 
       <Container className="nv-hero-pad pt-[calc(4.75rem+env(safe-area-inset-top))] pb-8 sm:pt-28 sm:pb-14 md:pt-30 md:pb-16 lg:pt-32 lg:pb-20">
+        {campPilotMode && <SalarpuriaCampSpotlight />}
+
         <QuickBookProvider catalog={catalog}>
           <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-8 gap-y-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] md:gap-y-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-12">
             {/* Left / Copy & Action Column */}
@@ -57,7 +64,9 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
                     <MapPin aria-hidden className="size-3.5" strokeWidth={2.25} />
                   </span>
                   <span>
-                    {SITE.area} · {SITE.hours.range}
+                    {campPilotMode
+                      ? `Home Visits · Launching Soon · ${SITE.area}`
+                      : `${SITE.area} · ${SITE.hours.range}`}
                   </span>
                 </p>
                 <HeroEcgAccent className="hidden h-4 w-20 text-teal/55 xl:block" />
@@ -81,34 +90,74 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
                 data-nv-hero-cta
                 className="nv-hero-actions mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center md:mt-6"
               >
-                <Link
-                  href="/book"
-                  className={buttonClass(
-                    "accent",
-                    "nv-hero-cta-btn h-13 w-full px-7 text-[1.0625rem] active:scale-[0.98] sm:w-auto",
-                    "lg",
-                  )}
-                >
-                  <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
-                  Book a home visit
-                </Link>
+                {campPilotMode ? (
+                  <>
+                    <Link
+                      href="/book"
+                      className={buttonClass(
+                        "accent",
+                        "nv-hero-cta-btn h-auto min-h-13 w-full whitespace-normal px-5 py-2.5 text-center text-[1rem] active:scale-[0.98] sm:w-auto sm:px-6",
+                        "lg",
+                      )}
+                    >
+                      <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
+                      <span>Join Home-Visit Early Access</span>
+                    </Link>
 
-                {/* Desktop Upload Rx pill */}
-                <Link
-                  href="/book?mode=rx"
-                  className={buttonClass(
-                    "secondary",
-                    "nv-hero-rx hidden h-13 px-5 text-[0.9375rem] active:scale-[0.98] md:inline-flex",
-                    "lg",
-                  )}
-                >
-                  <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
-                  Upload prescription
-                  <ChevronRight aria-hidden className="size-4 text-primary" strokeWidth={2.25} />
-                </Link>
+                    <Link
+                      href="/camp/salarpuria-sanctity#register"
+                      className={buttonClass(
+                        "secondary",
+                        "nv-hero-rx h-auto min-h-13 w-full whitespace-normal px-5 py-2.5 text-center text-[0.9375rem] active:scale-[0.98] sm:w-auto",
+                        "lg",
+                      )}
+                    >
+                      <Stethoscope aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
+                      <span>Salarpuria Sanctity Camp</span>
+                      <ChevronRight aria-hidden className="size-4 text-primary" strokeWidth={2.25} />
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/book"
+                      className={buttonClass(
+                        "accent",
+                        "nv-hero-cta-btn h-13 w-full px-7 text-[1.0625rem] active:scale-[0.98] sm:w-auto",
+                        "lg",
+                      )}
+                    >
+                      <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
+                      Book a home visit
+                    </Link>
 
-                {/* Optional WhatsApp 1-tap shortcut or quiet callback anchor */}
-                <div className="flex items-center gap-3 max-md:justify-between md:basis-full md:pt-0.5">
+                    {/* Desktop Upload Rx pill */}
+                    <Link
+                      href="/book?mode=rx"
+                      className={buttonClass(
+                        "secondary",
+                        "nv-hero-rx hidden h-13 px-5 text-[0.9375rem] active:scale-[0.98] md:inline-flex",
+                        "lg",
+                      )}
+                    >
+                      <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
+                      Upload prescription
+                      <ChevronRight aria-hidden className="size-4 text-primary" strokeWidth={2.25} />
+                    </Link>
+                  </>
+                )}
+
+                {/* Secondary quick actions: Host a society camp + WhatsApp/Callback */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 md:basis-full md:pt-0.5">
+                  {campPilotMode && (
+                    <Link
+                      href="/camp#host-camp"
+                      className="nv-hero-link inline-flex items-center gap-1.5 text-[0.875rem]! font-semibold text-primary"
+                    >
+                      <Building2 aria-hidden className="size-4 shrink-0" strokeWidth={2} />
+                      Bring a free health camp to your society
+                    </Link>
+                  )}
                   {wa ? (
                     <WhatsAppLink href={wa} className="nv-hero-link text-[0.875rem]!">
                       <WhatsAppIcon className="size-4 text-whatsapp-ink" />
@@ -171,6 +220,61 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
         </QuickBookProvider>
       </Container>
     </section>
+  );
+}
+
+/**
+ * Compact, audience-aware live community camp announcement ribbon rendered during
+ * Camp-First Pilot Mode (`campPilotMode === true`). Keeps Nivar's core home-nursing hero
+ * prominently visible above the fold for zero-context visitors, gives Salarpuria Sanctity
+ * residents a 1-tap pre-registration shortcut, and points visitors from other societies
+ * directly to hosting a free camp at their own society.
+ */
+function SalarpuriaCampSpotlight() {
+  return (
+    <div
+      role="region"
+      aria-label="Live Bengaluru Society Health Camp — Salarpuria Sanctity"
+      className="theme-pine mb-5 overflow-hidden rounded-[1.35rem] bg-[linear-gradient(135deg,#014C5E_0%,#0B6E75_58%,#012B36_100%)] px-4 py-3.5 text-white shadow-[0_18px_38px_-22px_rgb(1_43_54/0.52)] ring-1 ring-white/15 sm:mb-7 sm:rounded-[1.5rem] sm:px-5 sm:py-4 lg:px-6"
+    >
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/14 px-2.5 py-0.5 text-[0.72rem] leading-tight font-semibold text-mint-glow ring-1 ring-white/15">
+              <span className="live-dot size-1.5! text-trace" aria-hidden />
+              Sun, 6 Dec · Live Society Camp · Bengaluru
+            </span>
+            <span className="inline-flex max-w-full items-center gap-1 rounded-2xl bg-white/10 px-2.5 py-0.5 text-[0.72rem] leading-tight font-semibold text-white ring-1 ring-white/15">
+              <TestTubeDiagonal className="size-3 shrink-0 text-trace" aria-hidden />
+              <span>5 Free Vitals · Free ECG (₹399) · 100 Free CBC · Free Doctor</span>
+            </span>
+          </div>
+
+          <p className="text-[0.9375rem] leading-snug font-semibold text-white sm:text-base">
+            Salarpuria Sanctity resident?{" "}
+            <span className="font-normal text-on-pine">
+              Reserve your free 30-min slot — subsidized packages from ₹399, tests from ₹79, ₹0 online.
+            </span>
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link
+            href="/camp/salarpuria-sanctity#register"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full bg-marigold px-4 text-[0.875rem] font-semibold text-ink shadow-xs transition-colors hover:bg-marigold-hover focus-ring sm:w-auto"
+          >
+            Pre-register free slot
+            <ArrowRight aria-hidden className="size-4 shrink-0" strokeWidth={2.25} />
+          </Link>
+          <Link
+            href="/camp#host-camp"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 text-[0.8125rem] font-semibold text-white transition-colors hover:bg-white/18 focus-ring sm:w-auto"
+          >
+            Different society? Host a camp
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }
 

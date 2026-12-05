@@ -1,13 +1,17 @@
 import { istParts } from "@/server/time";
 
 /**
- * The WhatsApp number, with country code (91...). Set NEXT_PUBLIC_WHATSAPP_NUMBER; a bare 10-digit
- * Indian mobile gets the 91 prefix, as does one written with a trunk 0. While it is unset the site
- * hides WhatsApp entry points and its WhatsApp CTAs fall back to the callback form. A value that is
- * not an Indian mobile counts as unset: a wa.me link to a wrong number would sit on every button.
+ * The WhatsApp Business number, with country code (91...). Defaults to Nivar Health's official
+ * Bengaluru WhatsApp Business line (+91 95389 42727) and can be overridden via
+ * NEXT_PUBLIC_WHATSAPP_NUMBER (set to "off" to hide WhatsApp links). A bare 10-digit Indian mobile
+ * gets the 91 prefix, as does one written with a trunk 0.
  */
+const DEFAULT_WHATSAPP_BUSINESS = "919538942727";
+
 const whatsappDigits = (() => {
-  const raw = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "";
+  const envVal = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
+  if (envVal !== undefined && envVal.trim().toLowerCase() === "off") return "";
+  const raw = envVal?.trim() || DEFAULT_WHATSAPP_BUSINESS;
   const d = raw.replace(/\D/g, "").replace(/^0+/, "");
   const full = d.length === 10 ? `91${d}` : d;
   if (!full || /^91[6-9]\d{9}$/.test(full)) return full;

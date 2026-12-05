@@ -13,7 +13,42 @@ export interface NotificationCreateInput {
   href?: string | null;
   bookingId?: string | null;
   leadId?: string | null;
+  campRegistrationId?: string | null;
   metadata?: Record<string, unknown>;
+}
+
+export interface RealtimeBroadcastMessage {
+  topic: string;
+  event: string;
+  payload: unknown;
+  private?: boolean;
+}
+
+/**
+ * Best-effort server-side publisher to Supabase Realtime private broadcast channels.
+ * Never throws so Realtime hiccups never fail clinical or messaging API requests.
+ */
+export async function broadcastRealtimeMessages(messages: RealtimeBroadcastMessage[]): Promise<void> {
+  if (!messages.length) return;
+  try {
+    const res = await fetch(`${SUPABASE_URL()}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: realtimeBroadcastHeaders(SUPABASE_SERVICE_ROLE_KEY()),
+      body: JSON.stringify({
+        messages: messages.map((m) => ({
+          topic: m.topic,
+          event: m.event,
+          payload: m.payload,
+          private: m.private ?? true,
+        })),
+      }),
+    });
+    if (!res.ok) {
+      console.error("[notifications] Realtime broadcast failed:", res.status);
+    }
+  } catch (err) {
+    console.error("[notifications] Realtime broadcast error:", err);
+  }
 }
 
 interface AdminCache {
@@ -42,24 +77,14 @@ async function getActiveAdminIds(): Promise<string[]> {
 
 async function broadcastNotificationCreated(rows: AppNotification[]): Promise<void> {
   if (!rows.length) return;
-  try {
-    const messages = rows.map((notification) => ({
+  await broadcastRealtimeMessages(
+    rows.map((notification) => ({
       topic: `user:${notification.userId}`,
       event: "notification:created",
       payload: { notification },
       private: true,
-    }));
-    const res = await fetch(`${SUPABASE_URL()}/realtime/v1/api/broadcast`, {
-      method: "POST",
-      headers: realtimeBroadcastHeaders(SUPABASE_SERVICE_ROLE_KEY()),
-      body: JSON.stringify({ messages }),
-    });
-    if (!res.ok) {
-      console.error("[notifications] Realtime broadcast failed:", res.status);
-    }
-  } catch (err) {
-    console.error("[notifications] Realtime broadcast error:", err);
-  }
+    })),
+  );
 }
 
 /**
@@ -99,6 +124,7 @@ export async function createNotificationsForUsers(
             : inferNotificationHref(role, {
                 bookingId: input.bookingId,
                 leadId: input.leadId,
+                campRegistrationId: input.campRegistrationId,
                 category,
               });
         return {
@@ -111,13 +137,22 @@ export async function createNotificationsForUsers(
           href,
           booking_id: input.bookingId ?? null,
           lead_id: input.leadId ?? null,
+          camp_registration_id: input.campRegistrationId ?? null,
           metadata: input.metadata ?? {},
         };
       });
 
     if (!rowsToInsert.length) return [];
 
-    const { data, error } = await sb.from("notifications").insert(rowsToInsert).select("*");
+    let { data, error } = await sb.from("notifications").insert(rowsToInsert).select("*");
+    if (error && input.campRegistrationId) {
+      // Fallback if camp_registration_id column not yet migrated in a legacy test DB
+      const fallbackRows = rowsToInsert.map(({ camp_registration_id: _c, ...rest }) => {
+        void _c;
+        return rest;
+      });
+      ({ data, error } = await sb.from("notifications").insert(fallbackRows).select("*"));
+    }
     if (error) {
       console.error("[notifications] Insert failed:", error.message);
       return [];
@@ -151,6 +186,7 @@ export async function createNotificationsForAdmins(
         : inferNotificationHref("admin", {
             bookingId: input.bookingId,
             leadId: input.leadId,
+            campRegistrationId: input.campRegistrationId,
             category,
           });
 
@@ -164,10 +200,18 @@ export async function createNotificationsForAdmins(
       href,
       booking_id: input.bookingId ?? null,
       lead_id: input.leadId ?? null,
+      camp_registration_id: input.campRegistrationId ?? null,
       metadata: input.metadata ?? {},
     }));
 
-    const { data, error } = await supabaseAdmin().from("notifications").insert(rowsToInsert).select("*");
+    let { data, error } = await supabaseAdmin().from("notifications").insert(rowsToInsert).select("*");
+    if (error && input.campRegistrationId) {
+      const fallbackRows = rowsToInsert.map(({ camp_registration_id: _c, ...rest }) => {
+        void _c;
+        return rest;
+      });
+      ({ data, error } = await supabaseAdmin().from("notifications").insert(fallbackRows).select("*"));
+    }
     if (error) {
       console.error("[notifications] Admin insert failed:", error.message);
       return [];

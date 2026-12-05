@@ -54,7 +54,14 @@ function GoogleMark({ className }: { className?: string }) {
 function destinationFor(user: User, next: string | null): string {
   const home = homePathForRole(user.role);
   const safe = safeNextPath(next);
-  return safe && (safe === home || safe.startsWith(`${home}/`) || safe === "/book" || safe.startsWith("/book?"))
+  return safe &&
+    (safe === home ||
+      safe.startsWith(`${home}/`) ||
+      safe === "/book" ||
+      safe.startsWith("/book?") ||
+      safe === "/camp" ||
+      safe.startsWith("/camp/") ||
+      safe.startsWith("/camp?"))
     ? safe
     : home;
 }

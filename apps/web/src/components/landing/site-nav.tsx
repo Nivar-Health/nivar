@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { CalendarCheck2, MapPin, X } from "lucide-react";
+import { CalendarCheck2, MapPin, Stethoscope, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -14,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { Logo } from "@/components/brand/logo";
-import { bookingEnabled } from "@/lib/features";
+import { bookingEnabled, campPilotMode } from "@/lib/features";
 import { SITE } from "@/lib/site-facts";
 import { cn } from "@/lib/utils";
 import { MenuGlyph } from "./bar-icons";
@@ -50,8 +50,9 @@ const LINKS: readonly SectionItem[] = [
   { id: "faq", label: "Questions" },
 ];
 
-/** The sheet has room for every section in the page's order plus the dedicated Health guide route. */
+/** The sheet has room for every section in the page's order plus Society Health Camp and Health guide. */
 const SHEET_LINKS: readonly SheetItem[] = [
+  ...(campPilotMode ? [{ route: "/camp", label: "Society Health Camp" } as const] : []),
   { id: "services", label: "Services" },
   { id: "how-it-works", label: "How it works" },
   { id: "nurses", label: "Your nurse" },
@@ -455,7 +456,7 @@ export function SiteNav() {
               <a
                 href="#top"
                 aria-label="Nivar home"
-                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-start justify-self-start rounded-full px-1 py-2 focus-ring"
               >
                 <Logo size="sm" />
               </a>
@@ -463,32 +464,41 @@ export function SiteNav() {
               <Link
                 href="/"
                 aria-label="Nivar home"
-                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 items-center justify-start justify-self-start overflow-hidden rounded-full px-1 py-2 focus-ring"
+                className="nv-nav-logo relative -mx-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-start justify-self-start rounded-full px-1 py-2 focus-ring"
               >
                 <Logo size="sm" />
               </Link>
             )}
-            {/* Crisp static Nivar Teal area badge on mobile — honest about single HSR Layout service zone, never a fake dropdown. */}
-            <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-primary/12 bg-aqua/75 px-2.5 py-1 text-[0.75rem] leading-none font-medium text-primary max-[359px]:hidden sm:hidden">
+            {/* Crisp static Nivar Teal area badge on wider mobile screens (>=421px); hidden on compact phones so logo + CTA never crowd or truncate. */}
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/12 bg-aqua/75 px-2.5 py-1 text-[0.75rem] leading-none font-medium text-primary max-[420px]:hidden sm:hidden">
               <MapPin aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
-              <span className="truncate">HSR Layout</span>
+              <span>HSR Layout</span>
             </span>
           </div>
 
           <DesktopLinks active={desktopActive} isHome={isHome} />
 
           <div className="nv-nav-end">
-            {/* Mobile (< 640px): airy Nivar Teal Book pill + subtle Menu trigger */}
+            {/* Mobile (< 640px): airy Nivar Teal primary pill + subtle Menu trigger */}
             <Link
-              href="/book"
+              href={campPilotMode ? "/camp" : "/book"}
               className={buttonClass(
                 "accent",
                 "h-10 px-3.5 text-[0.875rem] shadow-xs sm:hidden",
                 "sm",
               )}
             >
-              <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
-              Book
+              {campPilotMode ? (
+                <>
+                  <Stethoscope aria-hidden className="size-4" strokeWidth={2.1} />
+                  Camps
+                </>
+              ) : (
+                <>
+                  <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
+                  Book
+                </>
+              )}
             </Link>
             <Dialog.Trigger
               aria-label="Open menu"
@@ -502,9 +512,21 @@ export function SiteNav() {
                 Log in
               </Link>
             )}
-            <Link href="/book" className={buttonClass("accent", "nv-nav-cta max-sm:hidden", "sm")}>
-              <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
-              Book a visit
+            <Link
+              href={campPilotMode ? "/camp" : "/book"}
+              className={buttonClass("accent", "nv-nav-cta max-sm:hidden", "sm")}
+            >
+              {campPilotMode ? (
+                <>
+                  <Stethoscope aria-hidden className="size-4" strokeWidth={2.1} />
+                  Health Camps
+                </>
+              ) : (
+                <>
+                  <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
+                  Book a visit
+                </>
+              )}
             </Link>
 
             {/* Tablet (sm..lg) menu button */}
@@ -619,14 +641,34 @@ export function SiteNav() {
           </div>
 
           <div className="nv-nav-dock nv-nav-stagger">
-            <Link
-              href="/book"
-              onClick={navigateRoute("/book")}
-              className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
-            >
-              <CalendarCheck2 aria-hidden className="size-5!" />
-              Book a home visit
-            </Link>
+            {campPilotMode ? (
+              <>
+                <Link
+                  href="/camp/salarpuria-sanctity"
+                  onClick={navigateRoute("/camp/salarpuria-sanctity")}
+                  className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
+                >
+                  <Stethoscope aria-hidden className="size-5!" />
+                  Salarpuria Sanctity Camp
+                </Link>
+                <Link
+                  href="/book"
+                  onClick={navigateRoute("/book")}
+                  className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
+                >
+                  Home Visits (Launching Soon)
+                </Link>
+              </>
+            ) : (
+              <Link
+                href="/book"
+                onClick={navigateRoute("/book")}
+                className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
+              >
+                <CalendarCheck2 aria-hidden className="size-5!" />
+                Book a home visit
+              </Link>
+            )}
             {isHome ? (
               <a
                 href="#callback"

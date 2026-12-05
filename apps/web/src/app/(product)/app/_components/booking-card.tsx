@@ -6,8 +6,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { useAuth } from "@/lib/auth";
 import { dayLabel, formatINR, slotLabel } from "@/lib/format";
 import type { Booking, Catalog } from "@/lib/types";
-import { saveDraftFromVisit } from "./book-wizard";
-import { DateLeaf, Unbroken, bookAgainHref, bookingTitle } from "./shared";
+import { DateLeaf, Unbroken, bookAgainHref, bookingTitle, saveDraftFromVisit } from "./shared";
 
 const ACTION =
   "flex min-h-11 flex-1 items-center justify-center gap-2 px-4 text-sm font-semibold text-primary transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted focus-ring focus-visible:-outline-offset-2";
