@@ -11,6 +11,7 @@ import {
   Droplets,
   IndianRupee,
   Loader2,
+  Pencil,
   Plus,
   QrCode,
   RefreshCw,
@@ -57,6 +58,7 @@ import {
   type AdminCampRegistrationDto,
   type CampBmiRiskBucket,
   type CampCatalogItemDto,
+  type CampFastingPlan,
   type CampPaymentMethod,
   type CampPublicDto,
   type CampRegistrationStatus,
@@ -1289,6 +1291,18 @@ function PatientStationSheet({
   const [showAddTests, setShowAddTests] = useState(false);
   const [quickAddIds, setQuickAddIds] = useState<string[]>([]);
 
+  // Admin-Only resident detail corrections (name, age, gender, contact, flat, fasting)
+  const [showDetailsEditor, setShowDetailsEditor] = useState(false);
+  const [editName, setEditName] = useState(() => registration?.patientName ?? "");
+  const [editAge, setEditAge] = useState(() => (registration?.patientAge != null ? String(registration.patientAge) : ""));
+  const [editGender, setEditGender] = useState<Gender>(() => registration?.patientGender ?? "male");
+  const [editPhone, setEditPhone] = useState(() => registration?.phone ?? "");
+  const [editEmail, setEditEmail] = useState(() => registration?.email ?? "");
+  const [editTower, setEditTower] = useState(() => registration?.towerBlock ?? "");
+  const [editFlat, setEditFlat] = useState(() => registration?.flatNumber ?? "");
+  const [editFasting, setEditFasting] = useState<CampFastingPlan>(() => registration?.fastingPlan ?? "not_sure");
+  const [editReason, setEditReason] = useState("");
+
   // Admin-Only Per-User Price Override & Pay-at-Camp-Desk state
   const [showPriceEditor, setShowPriceEditor] = useState(false);
   const [overrideTotalInput, setOverrideTotalInput] = useState(() =>
@@ -1415,6 +1429,7 @@ function PatientStationSheet({
     !registration.freeCbcGranted &&
     (camp?.freeCbcMode === "unlimited" || (camp?.freeCbcRemaining ?? 0) > 0);
   const canOverridePrice = role === "admin" && !["cancelled", "no_show"].includes(registration.status);
+  const canEditDetails = role === "admin" && registration.status !== "cancelled";
   const paidLineItems = registration.items.filter(
     (item) => item.itemType === "subsidized_test" || item.itemType === "subsidized_package",
   );
@@ -1516,6 +1531,175 @@ function PatientStationSheet({
         </SheetHeader>
 
         <div className="space-y-5 p-5">
+          {/* Resident detail corrections. Identity and contact only — money, tests and
+              clinical results each have their own audited control further down. */}
+          {canEditDetails && (
+            <div className="space-y-2.5">
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 text-[11px]"
+                  onClick={() => setShowDetailsEditor((v) => !v)}
+                >
+                  <Pencil className="size-3" />
+                  {showDetailsEditor ? "Hide Details Editor" : "Edit Resident Details"}
+                </Button>
+              </div>
+
+              {showDetailsEditor && (
+                <div className="space-y-3 rounded-xl border border-border bg-[#F6FAFB] p-3">
+                  <p className="text-[11px] font-semibold text-[#013A48]">
+                    Correct the resident&apos;s own details. Every change is written to the audit log.
+                  </p>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <Label htmlFor="ed-name" className="text-xs">Full name</Label>
+                      <Input
+                        id="ed-name"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-[5rem_1fr] gap-2">
+                      <div>
+                        <Label htmlFor="ed-age" className="text-xs">Age</Label>
+                        <Input
+                          id="ed-age"
+                          value={editAge}
+                          inputMode="numeric"
+                          onChange={(e) => setEditAge(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                          className="mt-1 h-9 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="ed-gender" className="text-xs">Gender</Label>
+                        <select
+                          id="ed-gender"
+                          value={editGender}
+                          onChange={(e) => setEditGender(e.target.value as Gender)}
+                          className="mt-1 h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
+                        >
+                          <option value="male">Male</option>
+                          <option value="female">Female</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-phone" className="text-xs">Mobile (report delivery)</Label>
+                      <Input
+                        id="ed-phone"
+                        value={editPhone}
+                        inputMode="tel"
+                        onChange={(e) => setEditPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-email" className="text-xs">Email</Label>
+                      <Input
+                        id="ed-email"
+                        value={editEmail}
+                        onChange={(e) => setEditEmail(e.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-tower" className="text-xs">Tower / Block</Label>
+                      <Input
+                        id="ed-tower"
+                        value={editTower}
+                        onChange={(e) => setEditTower(e.target.value)}
+                        placeholder="Collected at the desk"
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-flat" className="text-xs">Flat number</Label>
+                      <Input
+                        id="ed-flat"
+                        value={editFlat}
+                        onChange={(e) => setEditFlat(e.target.value)}
+                        placeholder="Collected at the desk"
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-fasting" className="text-xs">Fasting state</Label>
+                      <select
+                        id="ed-fasting"
+                        value={editFasting}
+                        onChange={(e) => setEditFasting(e.target.value as CampFastingPlan)}
+                        className="mt-1 h-9 w-full rounded-md border border-input bg-card px-2 text-sm"
+                      >
+                        <option value="fasting">Fasting (10-12 hrs)</option>
+                        <option value="after_breakfast">Had breakfast</option>
+                        <option value="not_sure">Not sure</option>
+                      </select>
+                    </div>
+                    <div>
+                      <Label htmlFor="ed-reason" className="text-xs">Reason (for the audit log)</Label>
+                      <Input
+                        id="ed-reason"
+                        value={editReason}
+                        onChange={(e) => setEditReason(e.target.value)}
+                        placeholder="e.g. name misheard at the desk"
+                        className="mt-1 h-9 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 text-xs"
+                      onClick={() => setShowDetailsEditor(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busyStep !== null}
+                      className="h-8 bg-[#014C5E] text-xs text-white hover:bg-[#013A48]"
+                      onClick={() =>
+                        void runAction("details", async () => {
+                          await api.patch(
+                            `/admin/camps/${campId}/registrations/${registration.id}/details`,
+                            {
+                              patientName: editName.trim(),
+                              patientAge: Number(editAge),
+                              patientGender: editGender,
+                              phone: editPhone,
+                              email: editEmail.trim(),
+                              towerBlock: editTower.trim(),
+                              flatNumber: editFlat.trim(),
+                              fastingPlan: editFasting,
+                              reason: editReason.trim(),
+                            },
+                          );
+                          toast.success("Resident details updated");
+                          setShowDetailsEditor(false);
+                          setEditReason("");
+                        })
+                      }
+                    >
+                      {busyStep === "details" && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                      Save details
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {hasFastingMismatch && (
             <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
