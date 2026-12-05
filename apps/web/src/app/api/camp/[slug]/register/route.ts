@@ -23,8 +23,9 @@ const registerSchema = z.object({
   patientGender: z.enum(["male", "female", "other"]),
   phone: phoneSchema,
   email: z.string().trim().email("Enter a valid email address").max(160).or(z.literal("")).optional(),
-  towerBlock: z.string().trim().min(1, "Select or enter your Tower / Block").max(40),
-  flatNumber: z.string().trim().min(1, "Enter your Flat number").max(30),
+  // Residents are not asked for their flat online any more — the desk fills it in on arrival.
+  towerBlock: z.string().trim().max(40).optional().default(""),
+  flatNumber: z.string().trim().max(30).optional().default(""),
   isWalkIn: z.boolean().optional().default(false),
   requestFreeCbc: z.boolean().optional().default(true),
   allowPaidFallback: z.boolean().optional().default(false),

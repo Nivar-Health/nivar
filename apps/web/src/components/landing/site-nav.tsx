@@ -491,7 +491,7 @@ export function SiteNav() {
               {campPilotMode ? (
                 <>
                   <Stethoscope aria-hidden className="size-4" strokeWidth={2.1} />
-                  Camps
+                  Health Camp
                 </>
               ) : (
                 <>
@@ -519,7 +519,7 @@ export function SiteNav() {
               {campPilotMode ? (
                 <>
                   <Stethoscope aria-hidden className="size-4" strokeWidth={2.1} />
-                  Health Camps
+                  Health Camp
                 </>
               ) : (
                 <>
@@ -642,23 +642,14 @@ export function SiteNav() {
 
           <div className="nv-nav-dock nv-nav-stagger">
             {campPilotMode ? (
-              <>
-                <Link
-                  href="/camp/salarpuria-sanctity"
-                  onClick={navigateRoute("/camp/salarpuria-sanctity")}
-                  className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
-                >
-                  <Stethoscope aria-hidden className="size-5!" />
-                  Salarpuria Sanctity Camp
-                </Link>
-                <Link
-                  href="/book"
-                  onClick={navigateRoute("/book")}
-                  className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
-                >
-                  Home Visits (Launching Soon)
-                </Link>
-              </>
+              <Link
+                href="/camp"
+                onClick={navigateRoute("/camp")}
+                className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
+              >
+                <Stethoscope aria-hidden className="size-5!" />
+                Book a health camp slot
+              </Link>
             ) : (
               <Link
                 href="/book"
