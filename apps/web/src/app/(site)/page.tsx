@@ -125,7 +125,7 @@ export default async function HomePage() {
           __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
         }}
       />
-      <Hero catalog={catalog} />
+      <Hero />
       <Services catalog={catalog} />
       <HowItWorks />
       <YourNurse />

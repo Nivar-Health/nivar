@@ -1,36 +1,37 @@
 import type { CSSProperties } from "react";
 import {
-  Activity,
   ArrowRight,
   BadgeCheck,
   CalendarCheck2,
   FileText,
-  MapPin,
+  IndianRupee,
   ShieldCheck,
+  Sparkles,
+  Stethoscope,
   Video,
 } from "lucide-react";
 import Link from "next/link";
 import { campPilotMode } from "@/lib/features";
-import { SITE } from "@/lib/site-facts";
-import type { Catalog } from "@/lib/types";
 import { ArtPicture } from "./art-picture";
-import { CALLBACK_HREF, Container, buttonClass, inr } from "./primitives";
-import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
+import { Container, buttonClass } from "./primitives";
 import "./hero.css";
 
 const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
 
 /**
  * Editorial, decluttered Nivar Teal daylight Hero:
- * - Clean top Society Health Camp pill (non-cluttered, direct link to /camp/salarpuria-sanctity)
- * - Sharp H1 + concise clinical lede
- * - Focused 2-action CTA bar (Primary visit/early-access CTA + Upload prescription)
- * - Quiet 3-metric clinical trust strip
+ * - Society Health Camp pill (CampPill): dark jade, links to /camp/salarpuria-sanctity
+ * - Sharp H1, no lede
+ * - Focused 2-action CTA bar (Book Free Visit + Upload prescription)
+ * - 3-point trust strip (a card on phones, a hairline row from md)
  * - Serene arched portrait with a single calm glass verification card (no search box, no chip wall, no ripple clutter)
  */
-export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "services"> }) {
-  const wa = whatsappHref();
-  const minPkg = catalog.packages.length ? Math.min(...catalog.packages.map((p) => p.price)) : null;
+export function Hero() {
+  const trust = [
+    { Icon: BadgeCheck, label: "Qualified Nurses" },
+    { Icon: Sparkles, label: "Hygiene First" },
+    { Icon: IndianRupee, label: "No Hidden Charges" },
+  ];
 
   return (
     <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-x-clip">
@@ -44,46 +45,23 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
         <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-10 gap-y-8 md:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-16">
           {/* Left / Copy & Action Column */}
           <div className="@container flex flex-col items-start">
-            {/* Clean, non-cluttered Health Camp announcement pill */}
-            <div className="hero-in max-w-full" style={delay(0)}>
-              <Link
-                href="/camp/salarpuria-sanctity"
-                className="nv-camp-pill group inline-flex max-w-full items-center gap-2.5 rounded-full border border-primary/15 bg-white/90 py-1.5 pr-3.5 pl-2.5 text-[0.8125rem] font-medium text-ink shadow-[0_8px_24px_-14px_rgb(1_43_54/0.3)] backdrop-blur-sm transition-[border-color,background-color,box-shadow] duration-200 hover:border-primary/35 hover:bg-white hover:shadow-[0_10px_28px_-14px_rgb(1_43_54/0.38)] focus-ring"
-              >
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-aqua px-2.5 py-0.5 text-[0.75rem] font-semibold text-primary">
-                  <span className="live-dot size-1.5! text-signal" aria-hidden />
-                  Health Camp
-                </span>
-                <span className="truncate text-ink-2">
-                  <span className="font-semibold text-ink">Salarpuria Sanctity</span>
-                  <span className="hidden sm:inline"> · Free Vitals, CBC &amp; ECG</span>
-                </span>
-                <ArrowRight
-                  aria-hidden
-                  className="size-3.5 shrink-0 text-primary transition-transform duration-200 group-hover:translate-x-0.5"
-                  strokeWidth={2.25}
-                />
-              </Link>
-            </div>
+            <CampPill />
 
             {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
-            <h1 id="hero-title" tabIndex={-1} className="nv-hero-title mt-5 text-ink focus:outline-none md:mt-6">
-              <span className="block">A registered nurse,</span>{" "}
-              <span className="block">at your door.</span>
-            </h1>
-
-            <p className="nv-hero-lede mt-4 max-w-[44ch] text-[1rem] leading-[1.6] text-pretty text-ink-2 md:mt-5 md:text-lede">
-              Full-time KSNC registered nurses with live Smart ECG, digital stethoscope, and KMC-registered Nivar
-              doctors on video.{" "}
-              <span className="font-semibold text-ink">
-                {minPkg !== null ? `Check-ups from ${inr(minPkg)} · ₹0 travel.` : "Upfront pricing · ₹0 travel."}
+            <h1 id="hero-title" tabIndex={-1} className="nv-hero-title mt-6 text-ink focus:outline-none md:mt-7">
+              <span className="nv-hero-line block" style={delay(40)}>
+                A registered nurse,
+              </span>{" "}
+              <span className="nv-hero-line block" style={delay(110)}>
+                at your door.
               </span>
-            </p>
+            </h1>
 
             {/* Focused Primary Action Row (shared chrome-signals observer target) */}
             <div
               data-nv-hero-cta
-              className="nv-hero-actions mt-6 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center md:mt-8"
+              className="nv-hero-line nv-hero-actions mt-7 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center md:mt-9"
+              style={delay(240)}
             >
               <Link
                 href="/book"
@@ -94,14 +72,14 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
                 )}
               >
                 <CalendarCheck2 aria-hidden className="size-5!" strokeWidth={2} />
-                <span>{campPilotMode ? "Home-Visit Early Access" : "Book a home visit"}</span>
+                <span>{campPilotMode ? "Book Free Visit" : "Book a home visit"}</span>
               </Link>
 
               <Link
                 href="/book?mode=rx"
                 className={buttonClass(
                   "secondary",
-                  "nv-hero-rx h-13 w-full px-6 text-[0.9375rem] active:scale-[0.98] sm:w-auto",
+                  "nv-hero-rx h-12 w-full px-6 sm:h-13 text-[0.9375rem] active:scale-[0.98] sm:w-auto",
                   "lg",
                 )}
               >
@@ -110,41 +88,26 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
               </Link>
             </div>
 
-            {/* Quiet single-line secondary contact link */}
-            <div className="mt-3.5 flex items-center gap-4">
-              {wa ? (
-                <WhatsAppLink href={wa} className="nv-hero-link text-[0.875rem]!">
-                  <WhatsAppIcon className="size-4 text-whatsapp-ink" />
-                  Prefer WhatsApp? Chat with our care desk
-                </WhatsAppLink>
-              ) : (
-                <a href={CALLBACK_HREF} className="nv-hero-link text-[0.875rem]!">
-                  Unsure what to book? Request a callback
-                </a>
-              )}
-            </div>
-
-            {/* Clean, airy 3-metric clinical trust strip */}
+            {/* Trust strip: a compact 3-up card on phones, a quiet hairline row from md. */}
             <ul
               role="list"
               aria-label="Nivar clinical guarantees"
-              className="hero-in mt-7 flex w-full flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-ink/10 pt-5 text-[0.8125rem] font-medium text-ink-2 md:mt-9 md:pt-6 md:text-note"
-              style={delay(200)}
+              className="nv-hero-trust mt-5 grid w-full grid-cols-3 divide-x divide-ink/8 rounded-2xl bg-white/80 py-3.5 shadow-[0_12px_30px_-20px_rgb(1_43_54/0.35)] ring-1 ring-ink/[0.06] backdrop-blur-sm md:mt-9 md:flex md:flex-wrap md:items-center md:gap-x-6 md:gap-y-2.5 md:divide-x-0 md:rounded-none md:border-t md:border-ink/10 md:bg-transparent md:py-0 md:pt-6 md:shadow-none md:ring-0 md:backdrop-blur-none"
             >
-              <li className="flex items-center gap-2">
-                <BadgeCheck aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={2.1} />
-                <span>Full-time KSNC RNs</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Activity aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={2.1} />
-                <span>Live Smart ECG &amp; Doctor Video</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <MapPin aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={2.1} />
-                <span>
-                  {SITE.area} · {campPilotMode ? "Launching Soon" : SITE.hours.short}
-                </span>
-              </li>
+              {trust.map(({ Icon, label }, i) => (
+                <li
+                  key={label}
+                  className="hero-in flex flex-col items-center gap-1.5 px-1.5 text-center md:flex-row md:gap-2 md:px-0 md:text-left"
+                  style={delay(300 + i * 80)}
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-aqua text-primary md:size-auto md:bg-transparent">
+                    <Icon aria-hidden className="size-4" strokeWidth={2.1} />
+                  </span>
+                  <span className="text-[0.8125rem] leading-tight font-semibold text-ink md:text-note md:font-medium md:text-ink-2">
+                    {label}
+                  </span>
+                </li>
+              ))}
             </ul>
           </div>
 
@@ -153,6 +116,27 @@ export function Hero({ catalog }: { catalog: Pick<Catalog, "packages" | "service
         </div>
       </Container>
     </section>
+  );
+}
+
+/** Society Health Camp pill: the hero's attention point, above the H1. */
+function CampPill() {
+  return (
+    <Link href="/camp/salarpuria-sanctity" className="nv-camp-pill group focus-ring">
+      <span aria-hidden className="nv-camp-sheen" />
+      <span aria-hidden className="nv-camp-icon">
+        <Stethoscope className="size-[1.125rem]" strokeWidth={2.2} />
+      </span>
+      <span className="nv-camp-copy">
+        <span className="nv-camp-title">
+          <span className="truncate">Salarpuria Sanctity</span>
+        </span>
+        <span className="nv-camp-sub">Free Health Camp</span>
+      </span>
+      <span aria-hidden className="nv-camp-go">
+        <ArrowRight strokeWidth={2.4} />
+      </span>
+    </Link>
   );
 }
 

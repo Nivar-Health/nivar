@@ -13,50 +13,180 @@
   }
 }
 
-/* Quiet underlined clinical text link with 44px touch target. */
-.nv-hero-link {
-  display: inline-flex;
+/* Copy settles upward on load. Transform only, never opacity: the H1 stays the LCP candidate
+   from its first paint. */
+.nv-hero-line {
+  --rise: 12px;
+  animation: rise-in 800ms var(--curve-calm) backwards;
+  animation-delay: var(--d, 0ms);
+}
+
+/* ---- Society Health Camp pill (CampPill): the hero's one attention point ----
+   Dark jade on the pale sky so it reads before the H1. Two quiet motions, both stopped by reduced
+   motion or the visitor's pause: a sheen that sweeps every few seconds and a soft ping on the icon. */
+.nv-camp-pill {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
   align-items: center;
-  gap: 0.375rem;
-  min-height: 2.75rem;
-  margin-inline: -0.5rem;
-  padding-inline: 0.5rem;
-  border-radius: 9999px;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--primary);
-  text-decoration-line: underline;
-  text-decoration-thickness: 1.75px;
-  text-underline-offset: 5px;
-  text-decoration-color: color-mix(in oklab, var(--primary) 26%, transparent);
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 25rem;
+  padding: 0.625rem;
+  border-radius: 1.25rem;
+  color: #ffffff;
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgb(95 214 166 / 0.2), transparent 55%),
+    radial-gradient(90% 140% at 100% 100%, rgb(242 165 65 / 0.16), transparent 60%),
+    linear-gradient(135deg, #016079 0%, var(--jade) 48%, var(--pond) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.09),
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 16px 32px -18px rgb(1 43 54 / 0.7);
   -webkit-tap-highlight-color: transparent;
   transition:
-    transform 180ms var(--curve-standard),
-    background-color 180ms var(--curve-standard),
-    text-decoration-color 180ms var(--curve-standard);
+    transform 200ms var(--curve-standard),
+    box-shadow 200ms var(--curve-standard);
+  animation: nv-camp-in 720ms var(--curve-calm) backwards;
 }
-.nv-hero-link svg {
-  flex-shrink: 0;
-  transition: transform 240ms var(--curve-standard);
+@media (width >= 40rem) {
+  .nv-camp-pill {
+    width: auto;
+    padding-right: 0.5rem;
+    border-radius: 9999px;
+  }
 }
-.nv-hero-link:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.nv-hero-link:active {
-  background-color: rgb(1 76 94 / 0.08);
+.nv-camp-pill:active {
   transform: scale(0.98);
   transition-duration: 90ms;
 }
 @media (hover: hover) and (pointer: fine) {
-  .nv-hero-link:hover {
-    text-decoration-color: currentColor;
+  .nv-camp-pill:hover {
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.14),
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      0 20px 36px -18px rgb(1 43 54 / 0.75);
   }
-  .nv-hero-link:hover svg {
+  .nv-camp-pill:hover .nv-camp-go {
+    background-color: var(--marigold);
+    color: var(--ink);
+  }
+  .nv-camp-pill:hover .nv-camp-go svg {
     transform: translateX(2px);
   }
 }
 
+.nv-camp-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 0.15) 50%, transparent 70%);
+  transform: translateX(-110%);
+  animation: nv-camp-sheen 5.5s var(--curve-standard) 1.4s infinite;
+}
+
+.nv-camp-icon {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.875rem;
+  background: var(--marigold);
+  color: var(--ink);
+  box-shadow: 0 6px 16px -6px rgb(242 165 65 / 0.85);
+}
+@media (width >= 40rem) {
+  .nv-camp-icon {
+    border-radius: 9999px;
+  }
+}
+.nv-camp-icon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--marigold);
+  border-radius: inherit;
+  opacity: 0;
+  animation: nv-camp-ping 3s var(--curve-calm) 1s infinite;
+}
+
+.nv-camp-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.nv-camp-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.nv-camp-sub {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--on-pine-2);
+}
+
+.nv-camp-go {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  background-color: rgb(255 255 255 / 0.12);
+  color: #ffffff;
+  transition:
+    background-color 200ms var(--curve-standard),
+    color 200ms var(--curve-standard);
+}
+.nv-camp-go svg {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 200ms var(--curve-standard);
+}
+
+@keyframes nv-camp-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes nv-camp-sheen {
+  0% {
+    transform: translateX(-110%);
+  }
+  26%,
+  100% {
+    transform: translateX(110%);
+  }
+}
+@keyframes nv-camp-ping {
+  0% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
 /* Short landscape viewports (844x390 etc.): tighten spacing so CTA stays above the fold. */
 @media (width >= 48rem) and (orientation: landscape) and (max-height: 520px) {
   .nv-hero-pad {
@@ -68,10 +198,6 @@
   .nv-hero-title {
     margin-top: 0.75rem;
     font-size: 2.5rem;
-  }
-  .nv-hero-lede {
-    margin-top: 0.5rem;
-    font-size: 1rem;
   }
 }
 @media (width < 48rem) and (orientation: landscape) and (max-height: 520px) {
@@ -96,7 +222,6 @@
 
 /* Reduced motion & manual pause (html[data-motion="paused"]): freeze all hero animations & active scales cleanly. */
 @media (prefers-reduced-motion: reduce) {
-  .nv-hero-link:active,
   .nv-hero-cta-btn:active,
   .nv-hero-rx:active,
   .nv-camp-pill:active {
@@ -104,13 +229,19 @@
     scale: none;
   }
 }
-html[data-motion="paused"] .nv-hero-link:active,
 html[data-motion="paused"] .nv-hero-cta-btn:active,
 html[data-motion="paused"] .nv-hero-rx:active,
 html[data-motion="paused"] .nv-camp-pill:active {
   transform: none;
   scale: none;
 }
-html[data-motion="paused"] .nv-hero-float {
+html[data-motion="paused"] :is(.nv-hero-float, .nv-hero-line, .nv-camp-pill, .nv-camp-sheen),
+html[data-motion="paused"] .nv-camp-icon::after {
   animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nv-camp-sheen,
+  .nv-camp-icon::after {
+    animation: none !important;
+  }
 }
