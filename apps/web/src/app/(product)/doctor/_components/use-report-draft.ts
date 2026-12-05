@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { formatSealId } from "@/lib/pdf-report";
+import { DEFAULT_DOSING, patientRouteText } from "@/lib/rx-dosing";
+import { normalizeFrequency } from "./prescribed-medicines";
 import type {
   Booking,
   BookingStatus,
@@ -66,10 +68,11 @@ export function newRow(partial: Partial<RxRow> = {}): RxRow {
     medicine: "",
     genericName: "",
     dosage: "",
-    frequency: "OD",
-    duration: "",
-    route: "PO",
-    timing: "After food",
+    // Twice a day after food for 5 days; route is no longer asked for.
+    frequency: DEFAULT_DOSING.frequency,
+    duration: DEFAULT_DOSING.duration,
+    route: "",
+    timing: DEFAULT_DOSING.timing,
     notes: "",
     rnAttested: false,
     ...partial,
@@ -99,9 +102,11 @@ function fromBooking(booking: Booking): Draft {
         medicine: p.medicine ?? "",
         genericName: p.genericName ?? "",
         dosage: p.dosage ?? "",
-        frequency: p.frequency ?? "OD",
+        // Older drafts may say OD / BD / "1-0-1": keep editing them in the 4-slot language.
+        frequency: normalizeFrequency(p.frequency),
         duration: p.duration ?? "",
-        route: p.route ?? "PO",
+        // "PO" / oral says nothing to a patient; injection routes are kept (TPG RN checks read them).
+        route: patientRouteText(p.route) ? (p.route ?? "") : "",
         timing: p.timing ?? "",
         notes: p.notes ?? "",
         rnAttested: Boolean(p.rnAttested),
@@ -133,7 +138,7 @@ function loadLocalDraft(booking: Booking): { draft: Draft; restored: boolean } {
         ...parsed.draft,
         soap: { ...serverDraft.soap, ...(parsed.draft.soap ?? {}) },
         prescription: Array.isArray(parsed.draft.prescription)
-          ? parsed.draft.prescription.map((r) => newRow(r))
+          ? parsed.draft.prescription.map((r) => newRow({ ...r, route: patientRouteText(r.route) ? r.route : "" }))
           : serverDraft.prescription,
       };
       return { draft: merged, restored: true };

@@ -311,7 +311,7 @@ export function SharedReportViewer({ token }: { token: string }) {
                 inputMode="numeric"
                 maxLength={4}
                 autoFocus
-                placeholder="e.g. 1958"
+                placeholder="YYYY"
                 value={birthYear}
                 onChange={(e) => {
                   setBirthYear(e.target.value.replace(/\D/g, "").slice(0, 4));

@@ -583,9 +583,9 @@ const FREQUENCY_WORDS: Record<string, string> = {
   SOS: "When needed",
 };
 
-/** "BD" -> "Twice a day (BD)". Anything else the doctor wrote is shown as written. */
+/** "BD" -> "Twice a day". Anything else the doctor wrote is shown as written. */
 export function frequencyInWords(frequency: string | null | undefined): string {
   const raw = (frequency ?? "").trim();
   const code = raw.toUpperCase();
-  return Object.hasOwn(FREQUENCY_WORDS, code) ? `${FREQUENCY_WORDS[code]} (${code})` : raw;
+  return Object.hasOwn(FREQUENCY_WORDS, code) ? FREQUENCY_WORDS[code] : raw;
 }

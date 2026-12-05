@@ -165,7 +165,7 @@ export function NamePrompt() {
                       inputMode="numeric"
                       autoComplete="tel-national"
                       enterKeyHint="done"
-                      placeholder="98765 43210"
+                      placeholder="10-digit mobile number"
                       value={groupDigits(phone)}
                       onChange={(e) => {
                         setPhone(phoneDigits(e.target.value));

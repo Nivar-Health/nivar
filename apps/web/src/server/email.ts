@@ -28,7 +28,8 @@ export type LifecycleEmailTemplateKey =
   | "camp_registered"
   | "camp_slot_reminder"
   | "camp_blood_drawn"
-  | "camp_report_ready";
+  | "camp_report_ready"
+  | "camp_payment_receipt";
 
 export interface EmailRenderResult {
   from: string;
@@ -475,6 +476,56 @@ export function renderLifecycleEmail(
         text: `Hi ${firstName},\n\nYour ${societyName} Health Camp lab report (${bookingCode}) is ready.\nFor your privacy under the DPDP Act 2023, no PDF is attached to this email. View and download securely here:\n${campReportUrl}`,
       };
     }
+
+    case "camp_payment_receipt": {
+      // Zero-PHI: amount, method and references only. Tests/packages appear solely on the in-app PDF receipt.
+      const societyName = strVar(vars, "societyName", "Salarpuria Sanctity");
+      const campTitle = strVar(vars, "campTitle", `${societyName} Health Camp`);
+      const receiptNo = strVar(vars, "receiptNo", bookingCode ? `RCPT-${bookingCode}` : "");
+      const amount = strVar(vars, "amount", "0");
+      const method = strVar(vars, "method", "");
+      const paidOn = strVar(vars, "paidOn", "");
+      const reference = strVar(vars, "reference", "");
+      const campRegistrationId = strVar(vars, "campRegistrationId", "");
+      const receiptUrl =
+        strVar(vars, "receiptUrl", "") ||
+        (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}#receipt` : `${origin}/app`);
+      const subject = `Payment received — ₹${amount} for your health camp (${bookingCode})`;
+      const row = (label: string, value: string) =>
+        value
+          ? `<tr><td style="padding:3px 16px 3px 0;color:#58717A;white-space:nowrap;vertical-align:top;">${escapeHtml(label)}</td><td style="padding:3px 0;font-weight:600;color:#0C252F;">${escapeHtml(value)}</td></tr>`
+          : "";
+      const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Thank you! We've received your payment for the <strong>${escapeHtml(campTitle)}</strong>.</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#F4F9FA;border:1px solid #D8E6E9;border-radius:12px;">
+          <tr><td style="padding:16px 18px;">
+            <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#58717A;font-weight:600;">Amount received</div>
+            <div style="font-size:26px;font-weight:700;color:#013A48;margin:2px 0 10px 0;">₹${escapeHtml(amount)}</div>
+            <table role="presentation" cellspacing="0" cellpadding="0" style="font-size:14px;line-height:1.5;">
+              ${row("Receipt no.", receiptNo)}
+              ${row("Booking ID", bookingCode)}
+              ${row("Paid on", paidOn)}
+              ${row("Payment method", method)}
+              ${row("Reference / UTR", reference)}
+            </table>
+          </td></tr>
+        </table>
+        <p>Your receipt (PDF) is ready in your Digital Camp Pass. Open it below and tap <strong>Download receipt</strong>.</p>`;
+      return {
+        from: CARE_FROM(),
+        subject,
+        html: wrapBrandedEmail({
+          title: subject,
+          preheader: `Receipt ${receiptNo} · ₹${amount} received with thanks.`,
+          bodyHtml,
+          ctaLabel: "Download Receipt (PDF) →",
+          ctaUrl: receiptUrl,
+          footerNote:
+            "For your privacy, the itemised receipt (with the tests you chose) is kept in your secure Nivar account, not in this email.",
+        }),
+        text: `Hi ${firstName},\n\nThank you! We've received your payment for the ${campTitle}.\n\nAmount received: Rs. ${amount}\nReceipt no.: ${receiptNo}\nBooking ID: ${bookingCode}${paidOn ? `\nPaid on: ${paidOn}` : ""}${method ? `\nPayment method: ${method}` : ""}${reference ? `\nReference / UTR: ${reference}` : ""}\n\nDownload your receipt (PDF) from your Digital Camp Pass: ${receiptUrl}`,
+      };
+    }
   }
 }
 
@@ -810,6 +861,58 @@ export async function sendCampReportReadyEmail(input: CampReportReadyEmailInput)
       societyName: input.societyName ?? "Salarpuria Sanctity",
       campRegistrationId: input.campRegistrationId,
       reportUrl: input.reportUrl,
+    },
+  });
+}
+
+/** One receipt email per camp registration: the dedupe key checked in `notification_logs`. */
+export function campReceiptEmailIdempotencyKey(campRegistrationId: string): string {
+  return `email:camp_receipt:${campRegistrationId}`;
+}
+
+export interface CampPaymentReceiptEmailInput {
+  toEmail: string | null | undefined;
+  recipientUserId?: string | null;
+  campId?: string | null;
+  campRegistrationId: string;
+  firstName: string;
+  bookingCode: string;
+  receiptNo: string;
+  amountPaid: number;
+  methodLabel: string;
+  paidOnLabel?: string;
+  reference?: string | null;
+  campTitle?: string;
+  societyName?: string;
+  /** Patient pass URL anchored at the receipt (`/app/camp/:id#receipt`). The PDF itself stays in-app. */
+  receiptUrl?: string;
+  idempotencyKey?: string;
+}
+
+/**
+ * "Payment received" email with the receipt summary and a secure link to download the PDF in the app.
+ * Link-only like every camp email: the itemised PDF lists tests, so it is never attached.
+ */
+export async function sendCampPaymentReceiptEmail(input: CampPaymentReceiptEmailInput): Promise<EmailDispatchResult> {
+  return sendLifecycleEmail({
+    templateKey: "camp_payment_receipt",
+    toEmail: input.toEmail,
+    recipientUserId: input.recipientUserId,
+    campId: input.campId,
+    campRegistrationId: input.campRegistrationId,
+    idempotencyKey: input.idempotencyKey ?? campReceiptEmailIdempotencyKey(input.campRegistrationId),
+    vars: {
+      firstName: input.firstName,
+      bookingCode: input.bookingCode,
+      receiptNo: input.receiptNo,
+      amount: Math.max(0, Math.round(input.amountPaid)).toLocaleString("en-IN"),
+      method: input.methodLabel,
+      paidOn: input.paidOnLabel ?? "",
+      reference: input.reference ?? "",
+      campTitle: input.campTitle ?? `${input.societyName || "Salarpuria Sanctity"} Health Camp`,
+      societyName: input.societyName ?? "Salarpuria Sanctity",
+      campRegistrationId: input.campRegistrationId,
+      receiptUrl: input.receiptUrl ?? "",
     },
   });
 }

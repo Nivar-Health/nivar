@@ -1327,7 +1327,7 @@ function PatientStep(props: {
           id="p-notes"
           value={props.notes}
           onChange={(e) => props.setNotes(e.target.value)}
-          placeholder="E.g. feels tired by evening, on BP tablets since 2022"
+          placeholder="Symptoms or current medicines (optional)"
           rows={3}
           maxLength={2000}
           aria-describedby="p-notes-emergency"

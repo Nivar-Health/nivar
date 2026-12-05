@@ -1,10 +1,19 @@
-// Pure zero-dependency Hospital-Grade Vector PDF 1.4 generator for TPG 2020 Annexure-2 clinical reports.
-// Produces a valid multi-page branded PDF document buffer with Deep Nivar Teal letterhead,
-// averaged vitals breakdown, UPPERCASE Rx dosage timetable (Morning-Afternoon-Night),
-// ER return-precaution box, and a quiet cryptographic Seal ID footer — zero Puppeteer/native deps.
+// Zero-dependency PDF 1.4 generator for the doctor-signed prescription (camp & home-visit).
+// A calm, one-page-when-possible A4 layout that a patient, pharmacist and nurse can read at a glance:
+// letterhead with the doctor's credentials, a patient strip, compact vitals, complaints & diagnosis,
+// the medicine table in the plain dosing language of `rx-dosing`, tests / advice / follow-up, a
+// signature block and a single muted footer line carrying the Seal ID. Helvetica only, no images.
+import { CAMP_PRESCRIPTION_STAGE_LABELS } from "@/lib/camp-types";
+import { dosePattern, doseScheduleText, foodTimingText, parseDoseSlots, patientRouteText } from "@/lib/rx-dosing";
 import type { DiagnosticOrder, PrescriptionItem, RnOrder, SoapNotes, Vitals } from "@/lib/types";
-import { formatBpReadingsBreakdown, formatScalarReadingsBreakdown } from "@/lib/vitals-avg";
+import { formatBpReadingsBreakdown } from "@/lib/vitals-avg";
 
+/**
+ * Everything a caller may pass. Some fields are accepted for compatibility and audit but are not
+ * printed, to keep the prescription uncluttered: doctor.councilName (printed only when specific),
+ * doctor.hprId, patient.relation / phone / abhaNumber, visit.slot / addressSummary / telemedConsentAt,
+ * ecg.capturedAt and stethoscope.heartRate. The full contentSha256 goes into the PDF metadata.
+ */
 export interface PdfReportInput {
   reportCode: string;
   version: number;
@@ -75,6 +84,7 @@ export interface DosageSchedule {
 /**
  * Maps medical frequency abbreviations / prose (OD, BD, TDS, HS, QID, SOS, STAT, 1-0-1, etc.)
  * into India's universally understood Morning — Afternoon — Night dosage timetable.
+ * Kept for the on-screen prescription blocks; the PDF itself uses the four-slot `rx-dosing` helpers.
  */
 export function formatDosageSchedule(frequency: string | null | undefined): DosageSchedule {
   const raw = (frequency ?? "").trim();
@@ -138,119 +148,278 @@ export function formatSealId(sha256: string | null | undefined): string {
 }
 
 // ---------------------------------------------------------------------------
-// PDF 1.4 Vector Rendering Primitives
+// Page geometry, palette & type scale
 // ---------------------------------------------------------------------------
 
 const PAGE_W = 595;
 const PAGE_H = 842;
-const MARGIN_X = 42;
-const CONTENT_W = PAGE_W - MARGIN_X * 2; // 511 pt
-const TOP_Y = 794;
+const MARGIN_X = 48;
+const RIGHT_X = PAGE_W - MARGIN_X;
+const CONTENT_W = RIGHT_X - MARGIN_X; // 499 pt
+const TOP_Y = 790;
 const BOTTOM_Y = 64;
+const FOOTER_Y = 32;
+
+/** Labelled rows ("Diagnosis", "Advice", ...) put the label in a left gutter and the text beside it. */
+const GUTTER_W = 96;
+const VALUE_X = MARGIN_X + GUTTER_W;
+const VALUE_W = RIGHT_X - VALUE_X;
+
+const SIZE = { brand: 17, body: 9.5, small: 8 } as const;
+const LINE = { body: 13.5, small: 10.5 } as const;
+const ROW_GAP = 9;
 
 const COLOR = {
-  teal: "0.004 0.298 0.369", // #014C5E
-  tealDark: "0.004 0.227 0.282", // #013A48
-  aqua: "0.902 0.957 0.953", // #E6F4F3
-  aquaText: "0.780 0.922 0.914",
-  mist: "0.965 0.980 0.984", // #F6FAFB
-  border: "0.820 0.882 0.894", // #D1E1E4
-  ink: "0.047 0.145 0.184", // #0C252F
-  muted: "0.337 0.435 0.471", // #566F78
-  white: "1 1 1",
-  redBg: "0.992 0.910 0.910", // #FDE8E8
-  redAccent: "0.863 0.149 0.149", // #DC2626
-  amberBg: "0.996 0.969 0.918", // #FEF7EA
-  amberBorder: "0.922 0.784 0.510",
-  amberAccent: "0.690 0.380 0.027",
+  teal: "0.004 0.298 0.369", // #014C5E (brand)
+  ink: "0.110 0.137 0.153", // #1C2327
+  muted: "0.369 0.420 0.447", // #5E6B72
+  faint: "0.545 0.584 0.604", // #8B959A
+  rule: "0.855 0.882 0.894", // #DAE1E4
+  red: "0.706 0.137 0.094", // #B42318
+  redTint: "0.996 0.945 0.941", // #FEF1F0
 } as const;
 
-/** Normalize text to printable ASCII for standard Type1 Helvetica encoding. */
-function pdfNormalize(input: string): string {
-  return String(input ?? "")
-    .replace(/₹/g, "Rs. ")
-    .replace(/[–—]/g, "-")
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/°/g, " deg ")
-    .replace(/•|·/g, "|")
-    .replace(/[^\x20-\x7E]/g, " ");
+type FontKey = "F1" | "F2"; // Helvetica, Helvetica-Bold
+
+// ---------------------------------------------------------------------------
+// Text encoding & metrics (standard Helvetica, WinAnsiEncoding)
+// ---------------------------------------------------------------------------
+
+// Advance widths (1/1000 em) for character codes 32..126.
+// prettier-ignore
+const HELVETICA_W = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015,
+  667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
+  278, 278, 278, 469, 556, 333,
+  556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500,
+  334, 260, 334, 584,
+];
+// prettier-ignore
+const HELVETICA_BOLD_W = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975,
+  722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
+  333, 278, 333, 584, 556, 333,
+  556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500,
+  389, 280, 389, 584,
+];
+/** Widths for the WinAnsi codes above 126 that this document uses; others fall back to 556. */
+const HIGH_W: Record<number, number> = {
+  0x85: 1000, 0x91: 222, 0x92: 222, 0x93: 333, 0x94: 333, 0x95: 350, 0x96: 556, 0x97: 1000,
+  0xa0: 278, 0xb0: 400, 0xb7: 278, 0xbc: 834, 0xbd: 834, 0xbe: 834, 0xd7: 584,
+};
+/** Unicode characters outside Latin-1 that WinAnsiEncoding still carries. */
+const WINANSI_EXTRA: Record<string, number> = {
+  "€": 0x80, "…": 0x85, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "™": 0x99,
+};
+
+/**
+ * Encodes text as WinAnsi characters (one char = one byte), so "½", "·", "•", "°", "–" and accented
+ * Latin names print correctly. Idempotent: already-encoded text passes through unchanged.
+ */
+function toWinAnsi(input: string | null | undefined): string {
+  let out = "";
+  for (const ch of String(input ?? "").replace(/₹/g, "Rs. ")) {
+    const c = ch.codePointAt(0) ?? 32;
+    if ((c >= 0x20 && c <= 0x7e) || (c >= 0x80 && c <= 0xff)) out += ch;
+    else if (WINANSI_EXTRA[ch] !== undefined) out += String.fromCharCode(WINANSI_EXTRA[ch]);
+    else if (c < 0x20 || /\s/.test(ch)) out += " ";
+    else if (c === 0x2212 || c === 0x2010 || c === 0x2011) out += "-";
+    else if (c > 0xffff) continue; // emoji & other astral symbols
+    else {
+      // Letters with marks outside Latin-1 (e.g. "a" with a macron) keep their base letter;
+      // other scripts collapse to a single "?" so a missing glyph is visible but quiet.
+      const base = Array.from(ch.normalize("NFKD"))
+        .filter((m) => m.charCodeAt(0) < 0x300 || m.charCodeAt(0) > 0x36f)
+        .join("");
+      if (/^[\x20-\x7e]+$/.test(base)) out += base;
+      else if (!out.endsWith("?")) out += "?";
+    }
+  }
+  return out;
 }
 
-/** Escape PDF literal string delimiters ONCE right before emitting `(...) Tj`. */
-function pdfEscape(input: string): string {
-  return pdfNormalize(input).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+function clean(input: string | null | undefined): string {
+  return toWinAnsi(input).replace(/\s+/g, " ").trim();
 }
 
-function wrapLines(text: string, maxChars: number): string[] {
-  const words = pdfNormalize(text).split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
+function textWidth(text: string, font: FontKey, size: number, tracking = 0): number {
+  const table = font === "F2" ? HELVETICA_BOLD_W : HELVETICA_W;
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    units += c >= 32 && c <= 126 ? table[c - 32] : (HIGH_W[c] ?? 556);
+  }
+  return (units * size) / 1000 + tracking * text.length;
+}
+
+/** Escapes PDF literal-string delimiters on already-encoded text. */
+function pdfString(encoded: string): string {
+  return encoded.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+/** Word-wraps text to a measured width; words longer than a line are split. */
+function wrapText(text: string, width: number, font: FontKey, size: number): string[] {
+  const words = clean(text).split(" ").filter(Boolean);
   const lines: string[] = [];
   let cur = "";
-  for (const w of words) {
-    if (!cur) {
-      cur = w;
-    } else if (cur.length + 1 + w.length <= maxChars) {
-      cur += ` ${w}`;
+  for (let word of words) {
+    while (textWidth(word, font, size) > width && word.length > 1) {
+      if (cur) {
+        lines.push(cur);
+        cur = "";
+      }
+      let cut = word.length - 1;
+      while (cut > 1 && textWidth(word.slice(0, cut), font, size) > width) cut--;
+      lines.push(word.slice(0, cut));
+      word = word.slice(cut);
+    }
+    const candidate = cur ? `${cur} ${word}` : word;
+    if (!cur || textWidth(candidate, font, size) <= width) {
+      cur = candidate;
     } else {
       lines.push(cur);
-      cur = w;
+      cur = word;
     }
   }
   if (cur) lines.push(cur);
   return lines;
 }
 
+// ---------------------------------------------------------------------------
+// Small formatting helpers
+// ---------------------------------------------------------------------------
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-12-06" (or an ISO timestamp, read in IST) -> "6 Dec 2026"; anything else as written. */
+function formatDate(value: string): string {
+  const raw = (value ?? "").trim();
+  const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    const month = MONTHS[Number(ymd[2]) - 1];
+    return month ? `${Number(ymd[3])} ${month} ${ymd[1]}` : raw;
+  }
+  const d = new Date(raw);
+  if (!raw || Number.isNaN(d.getTime())) return raw;
+  const ist = new Date(d.getTime() + 330 * 60_000);
+  return `${ist.getUTCDate()} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}`;
+}
+
+/** ISO timestamp -> "6 Dec 2026, 10:42 AM IST". */
+function formatIstDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const ist = new Date(d.getTime() + 330 * 60_000);
+  const h24 = ist.getUTCHours();
+  const h12 = h24 % 12 || 12;
+  const mm = String(ist.getUTCMinutes()).padStart(2, "0");
+  return `${ist.getUTCDate()} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}, ${h12}:${mm} ${h24 >= 12 ? "PM" : "AM"} IST`;
+}
+
+/** PDF date string for the document metadata, e.g. "D:20261206051200Z". */
+function pdfDate(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `D:${d.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
+}
+
+function formatGender(gender: string): string {
+  const g = (gender ?? "").trim().toLowerCase();
+  if (g === "m" || g === "male") return "Male";
+  if (g === "f" || g === "female") return "Female";
+  if (!g) return "";
+  return g.charAt(0).toUpperCase() + g.slice(1);
+}
+
+function sameText(a: string | null | undefined, b: string | null | undefined): boolean {
+  const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return norm(a) !== "" && norm(a) === norm(b);
+}
+
+const STAGE_LABELS = Object.values(CAMP_PRESCRIPTION_STAGE_LABELS);
+
+/** Camp Rx stage labels ("Post-Test Review Rx") read as a stage, not as an amendment reason. */
+function campStage(reason: string | null | undefined): string | null {
+  const r = (reason ?? "").trim();
+  if (!r || !STAGE_LABELS.includes(r)) return null;
+  return r.replace(/\s+Rx$/, "");
+}
+
+/** The generated camp placeholder ("Initial Consultation Rx issued during <camp>.") is not a note. */
+function isPlaceholderSummary(summary: string): boolean {
+  return STAGE_LABELS.some((label) => summary.startsWith(`${label} issued during `));
+}
+
+function vitalsItems(v: Vitals): Array<[label: string, value: string]> {
+  const items: Array<[string, string]> = [];
+  if (v.bpSystolic || v.bpDiastolic) {
+    const avg = formatBpReadingsBreakdown(v)?.match(/^avg of (\d+)/);
+    items.push(["BP", `${v.bpSystolic ?? "-"}/${v.bpDiastolic ?? "-"} mmHg${avg ? ` (avg of ${avg[1]})` : ""}`]);
+  }
+  if (v.heartRate) items.push(["Pulse", `${Math.round(v.heartRate)} /min`]);
+  if (v.spo2) items.push(["SpO2", `${v.spo2}%`]);
+  if (v.sugar) {
+    const kind = v.sugarType === "pp" ? "after meal" : v.sugarType;
+    items.push([kind ? `Sugar (${kind})` : "Sugar", `${v.sugar} mg/dL`]);
+  }
+  if (v.temperatureF) items.push(["Temp", `${v.temperatureF.toFixed(1)} °F`]);
+  if (v.respiratoryRate) items.push(["Resp. rate", `${v.respiratoryRate} /min`]);
+  if (v.weightKg) items.push(["Weight", `${v.weightKg} kg`]);
+  return items;
+}
+
+// ---------------------------------------------------------------------------
+// Page builder
+// ---------------------------------------------------------------------------
+
+interface TextOpts {
+  font?: FontKey;
+  size?: number;
+  color?: string;
+  tracking?: number;
+}
+
+interface Run {
+  text: string;
+  font?: FontKey;
+  color?: string;
+}
+
 class PdfDocBuilder {
   pages: string[][] = [[]];
   y = TOP_Y;
-  private reportCode: string;
+  private readonly continuationTitle: string;
 
-  constructor(reportCode: string) {
-    this.reportCode = reportCode;
+  constructor(continuationTitle: string) {
+    this.continuationTitle = continuationTitle;
   }
 
   private stream(): string[] {
     return this.pages[this.pages.length - 1];
   }
 
+  /** Continuation pages carry a one-line running head instead of the letterhead. */
   newPage(): void {
     this.pages.push([]);
-    // Compact continuation letterhead bar on subsequent pages
-    this.fillRect(0, PAGE_H - 34, PAGE_W, 34, COLOR.teal);
-    this.text(MARGIN_X, PAGE_H - 22, "NIVAR HEALTH  |  CLINICAL RECORD (CONTINUED)", {
-      font: "F2",
-      size: 9,
-      color: COLOR.white,
-    });
-    this.text(PAGE_W - MARGIN_X - 110, PAGE_H - 22, `Visit: ${this.reportCode}`, {
-      font: "F1",
-      size: 8.5,
-      color: COLOR.aquaText,
-    });
-    this.y = PAGE_H - 54;
+    this.text(MARGIN_X, PAGE_H - 44, "Nivar Health", { font: "F2", size: SIZE.small, color: COLOR.teal });
+    this.textRight(RIGHT_X, PAGE_H - 44, this.continuationTitle, { size: SIZE.small, color: COLOR.muted });
+    this.line(MARGIN_X, PAGE_H - 52, RIGHT_X, PAGE_H - 52, COLOR.rule, 0.6);
+    this.y = PAGE_H - 74;
   }
 
-  ensureSpace(needed: number): void {
+  /** Starts a new page when `needed` points do not fit above the bottom margin. */
+  ensure(needed: number): boolean {
     if (this.y - needed < BOTTOM_Y) {
       this.newPage();
+      return true;
     }
+    return false;
   }
 
   fillRect(x: number, y: number, w: number, h: number, rgb: string): void {
     this.stream().push(`q ${rgb} rg ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re f Q`);
-  }
-
-  strokeRect(x: number, y: number, w: number, h: number, rgb: string, lineWidth = 0.6): void {
-    this.stream().push(
-      `q ${lineWidth.toFixed(2)} w ${rgb} RG ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re S Q`,
-    );
-  }
-
-  fillStrokeRect(x: number, y: number, w: number, h: number, fillRgb: string, strokeRgb: string, lineWidth = 0.6): void {
-    this.stream().push(
-      `q ${lineWidth.toFixed(2)} w ${fillRgb} rg ${strokeRgb} RG ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re B Q`,
-    );
   }
 
   line(x1: number, y1: number, x2: number, y2: number, rgb: string, lineWidth = 0.6): void {
@@ -259,542 +428,516 @@ class PdfDocBuilder {
     );
   }
 
-  text(
-    x: number,
-    y: number,
-    content: string,
-    opts: { font?: "F1" | "F2"; size?: number; color?: string } = {},
-  ): void {
+  /** Draws one line of text at a baseline; returns its width. */
+  text(x: number, y: number, content: string, opts: TextOpts = {}): number {
     const font = opts.font ?? "F1";
-    const size = opts.size ?? 9;
-    const color = opts.color ?? COLOR.ink;
-    this.stream().push(`q ${color} rg BT /${font} ${size} Tf ${x.toFixed(1)} ${y.toFixed(1)} Td (${pdfEscape(content)}) Tj ET Q`);
+    const size = opts.size ?? SIZE.body;
+    const tracking = opts.tracking ?? 0;
+    const encoded = clean(content);
+    if (!encoded) return 0;
+    const tc = tracking ? ` ${tracking.toFixed(2)} Tc` : "";
+    this.stream().push(
+      `q ${opts.color ?? COLOR.ink} rg BT /${font} ${size} Tf${tc} ${x.toFixed(1)} ${y.toFixed(1)} Td (${pdfString(encoded)}) Tj ET Q`,
+    );
+    return textWidth(encoded, font, size, tracking);
   }
 
-  sectionHeading(title: string): void {
-    this.ensureSpace(28);
-    this.y -= 4;
-    // Small teal accent block + bold uppercase heading + subtle divider
-    this.fillRect(MARGIN_X, this.y - 2, 3.5, 11, COLOR.teal);
-    this.text(MARGIN_X + 9, this.y, title.toUpperCase(), { font: "F2", size: 9.5, color: COLOR.teal });
-    this.line(MARGIN_X, this.y - 6, PAGE_W - MARGIN_X, this.y - 6, COLOR.border, 0.7);
-    this.y -= 17;
+  /** Like `text`, but keeps leading/trailing spaces so inline runs line up exactly. */
+  private rawText(x: number, y: number, content: string, font: FontKey, size: number, color: string): number {
+    const encoded = toWinAnsi(content);
+    this.stream().push(`q ${color} rg BT /${font} ${size} Tf ${x.toFixed(1)} ${y.toFixed(1)} Td (${pdfString(encoded)}) Tj ET Q`);
+    return textWidth(encoded, font, size);
   }
 
-  paragraph(
-    content: string,
-    opts: { bold?: boolean; size?: number; indent?: number; color?: string; gapAfter?: number } = {},
-  ): void {
-    const size = opts.size ?? 8.8;
-    const indent = opts.indent ?? 0;
-    const maxChars = Math.max(36, Math.floor((CONTENT_W - indent) / (size * 0.51)));
-    const lines = wrapLines(content, maxChars);
-    const step = size * 1.35;
-    for (let i = 0; i < lines.length; i++) {
-      this.ensureSpace(step + 4);
-      this.text(MARGIN_X + indent, this.y, lines[i], {
-        font: opts.bold ? "F2" : "F1",
-        size,
-        color: opts.color ?? COLOR.ink,
-      });
-      this.y -= step;
+  textRight(xRight: number, y: number, content: string, opts: TextOpts = {}): void {
+    const w = textWidth(clean(content), opts.font ?? "F1", opts.size ?? SIZE.body, opts.tracking ?? 0);
+    this.text(xRight - w, y, content, opts);
+  }
+
+  textCenter(y: number, content: string, opts: TextOpts = {}): void {
+    const w = textWidth(clean(content), opts.font ?? "F1", opts.size ?? SIZE.body, opts.tracking ?? 0);
+    this.text((PAGE_W - w) / 2, y, content, opts);
+  }
+
+  /** Wrapped paragraph at the current baseline, breaking pages between lines. */
+  paragraph(x: number, width: number, content: string, opts: TextOpts & { lineHeight?: number } = {}): void {
+    const size = opts.size ?? SIZE.body;
+    const lineHeight = opts.lineHeight ?? (size <= SIZE.small ? LINE.small : LINE.body);
+    for (const ln of wrapText(content, width, opts.font ?? "F1", size)) {
+      this.ensure(lineHeight);
+      this.text(x, this.y, ln, opts);
+      this.y -= lineHeight;
     }
-    this.y -= opts.gapAfter ?? 3;
+  }
+
+  /**
+   * Lays out short items ("BP 120/80", "HbA1c") on as few lines as possible, separated by a muted
+   * middle dot; an item wraps on its own only when it is longer than a whole line.
+   */
+  flowItems(x: number, width: number, items: Run[][]): void {
+    const size = SIZE.body;
+    const sep = "  ·  ";
+    const sepW = textWidth(toWinAnsi(sep), "F1", size);
+    const runWidth = (runs: Run[]) => runs.reduce((w, r) => w + textWidth(clean(r.text), r.font ?? "F1", size), 0);
+    let cx = x;
+    let lineHasContent = false;
+    const newLine = () => {
+      this.y -= LINE.body;
+      this.ensure(LINE.body);
+      cx = x;
+      lineHasContent = false;
+    };
+    this.ensure(LINE.body);
+    for (const item of items) {
+      const w = runWidth(item);
+      if (w > width) {
+        if (lineHasContent) newLine();
+        const plain = item.map((r) => r.text).join("");
+        const lines = wrapText(plain, width, item[0]?.font ?? "F1", size);
+        lines.forEach((ln, i) => {
+          if (i > 0) newLine();
+          cx += this.text(cx, this.y, ln, { font: item[0]?.font, color: item[0]?.color });
+        });
+        lineHasContent = true;
+        continue;
+      }
+      if (lineHasContent && cx + sepW + w > x + width) newLine();
+      if (lineHasContent) cx += this.rawText(cx, this.y, sep, "F1", size, COLOR.faint);
+      for (const r of item) cx += this.rawText(cx, this.y, r.text, r.font ?? "F1", size, r.color ?? COLOR.ink);
+      lineHasContent = true;
+    }
+    this.y -= LINE.body;
+  }
+
+  /** A gutter-labelled row: small teal label on the left, content drawn by `body` beside it. */
+  labelledRow(label: string, minHeight: number, body: () => void): void {
+    this.ensure(Math.max(minHeight, LINE.body));
+    this.text(MARGIN_X, this.y, label, { font: "F2", size: SIZE.small, color: COLOR.teal });
+    body();
+    this.y -= ROW_GAP;
   }
 }
 
+// ---------------------------------------------------------------------------
+// Medicine table
+// ---------------------------------------------------------------------------
+
+const RX_COLS = [
+  { key: "no", title: "#", w: 18 },
+  { key: "medicine", title: "Medicine", w: 181 },
+  { key: "dose", title: "Dose", w: 66 },
+  { key: "when", title: "When", w: 92 },
+  { key: "food", title: "Food", w: 76 },
+  { key: "duration", title: "Duration", w: 66 },
+] as const;
+type RxColKey = (typeof RX_COLS)[number]["key"];
+
+const RX_X = (() => {
+  const xs = {} as Record<RxColKey, number>;
+  let x = MARGIN_X;
+  for (const c of RX_COLS) {
+    xs[c.key] = x;
+    x += c.w;
+  }
+  return xs;
+})();
+const RX_W = Object.fromEntries(RX_COLS.map((c) => [c.key, c.w - 8])) as Record<RxColKey, number>;
+
+interface RxCell {
+  lines: Array<{ text: string; font: FontKey; size: number; color: string; tracking?: number }>;
+}
+
+function cellHeight(cell: RxCell): number {
+  return cell.lines.reduce((h, l, i) => h + (i === 0 ? 0 : l.size <= SIZE.small ? LINE.small : LINE.body - 1.5), 0);
+}
+
+function rxCells(rx: PrescriptionItem, index: number): Record<RxColKey, RxCell> {
+  const wrapped = (text: string, key: RxColKey, font: FontKey, size: number, color: string, tracking?: number) =>
+    wrapText(text, RX_W[key], font, size).map((t) => ({ text: t, font, size, color, tracking }));
+
+  const medicine = clean(rx.medicine) || "-";
+  const generic = clean(rx.genericName);
+  const sub = [
+    generic && !medicine.toLowerCase().includes(generic.toLowerCase()) ? generic : "",
+    patientRouteText(rx.route),
+    clean(rx.notes),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const pattern = dosePattern(rx.frequency);
+  const words = doseScheduleText(rx.frequency);
+  const food = foodTimingText(rx.timing);
+
+  return {
+    no: { lines: [{ text: `${index + 1}`, font: "F1", size: SIZE.body, color: COLOR.muted }] },
+    medicine: {
+      lines: [
+        ...wrapped(medicine, "medicine", "F2", SIZE.body, COLOR.ink),
+        ...(sub ? wrapped(sub, "medicine", "F1", SIZE.small, COLOR.muted) : []),
+      ],
+    },
+    dose: { lines: wrapped(clean(rx.dosage) || "-", "dose", "F1", SIZE.body, rx.dosage?.trim() ? COLOR.ink : COLOR.faint) },
+    when: {
+      lines: [
+        // Short codes ("1-0-0-1", "SOS") stand out in bold; legacy free text stays regular.
+        ...(pattern.length <= 12
+          ? wrapped(pattern, "when", "F2", SIZE.body, COLOR.ink, pattern.length <= 9 ? 0.4 : 0)
+          : wrapped(pattern, "when", "F1", SIZE.body, COLOR.ink)),
+        ...(words && !sameText(words, pattern) ? wrapped(words, "when", "F1", SIZE.small, COLOR.muted) : []),
+      ],
+    },
+    food: { lines: wrapped(food || "-", "food", "F1", SIZE.body, food ? COLOR.ink : COLOR.faint) },
+    duration: {
+      lines: wrapped(clean(rx.duration) || "-", "duration", "F1", SIZE.body, rx.duration?.trim() ? COLOR.ink : COLOR.faint),
+    },
+  };
+}
+
+function drawRxHeader(doc: PdfDocBuilder): void {
+  for (const c of RX_COLS) {
+    doc.text(RX_X[c.key], doc.y, c.title, { font: "F2", size: SIZE.small, color: COLOR.teal });
+  }
+  doc.line(MARGIN_X, doc.y - 6, RIGHT_X, doc.y - 6, COLOR.teal, 0.7);
+  doc.y -= 6;
+}
+
+function drawRxTable(doc: PdfDocBuilder, items: PrescriptionItem[]): void {
+  const PAD_TOP = 14; // rule -> first baseline
+  const PAD_BOTTOM = 8; // last baseline -> rule
+  const HEADER_H = 6;
+
+  const rows = items.map((rx, i) => {
+    const cells = rxCells(rx, i);
+    const contentH = Math.max(...RX_COLS.map((c) => cellHeight(cells[c.key])));
+    return { cells, h: PAD_TOP + contentH + PAD_BOTTOM };
+  });
+
+  doc.ensure(HEADER_H + LINE.body + (rows[0]?.h ?? 0));
+  drawRxHeader(doc);
+
+  for (const row of rows) {
+    if (doc.ensure(row.h)) drawRxHeader(doc);
+    const top = doc.y;
+    for (const c of RX_COLS) {
+      let y = top - PAD_TOP;
+      row.cells[c.key].lines.forEach((l, i) => {
+        if (i > 0) y -= l.size <= SIZE.small ? LINE.small : LINE.body - 1.5;
+        doc.text(RX_X[c.key], y, l.text, { font: l.font, size: l.size, color: l.color, tracking: l.tracking });
+      });
+    }
+    doc.y = top - row.h;
+    doc.line(MARGIN_X, doc.y, RIGHT_X, doc.y, COLOR.rule, 0.5);
+  }
+
+  if (items.some((rx) => parseDoseSlots(rx.frequency))) {
+    doc.y -= 13;
+    doc.ensure(LINE.small);
+    doc.text(MARGIN_X, doc.y, "1-0-0-1 = Morning · Afternoon · Evening · Night", { size: SIZE.small, color: COLOR.faint });
+    doc.y -= LINE.small;
+  } else {
+    doc.y -= 10;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Prescription document
+// ---------------------------------------------------------------------------
+
 /**
- * Generates a valid binary PDF 1.4 Buffer containing branded Nivar Health letterhead,
- * TPG 2020 Annexure-2 doctor/patient credentials, averaged multi-reading vitals grid,
- * doctor-signed ECG/stethoscope box, SOAP assessment, UPPERCASE patient-friendly Rx timetable
- * (Morning-Afternoon-Night), ER return precautions, and a quiet cryptographic Seal ID footer.
+ * Generates the doctor-signed prescription as a valid PDF 1.4 Buffer (A4, Helvetica, no images).
+ * Sections without content are left out entirely; the medicine table repeats its header across pages.
  */
 export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
-  const doc = new PdfDocBuilder(input.reportCode);
   const sealId = formatSealId(input.contentSha256);
+  const reportCode = clean(input.reportCode);
+  const patientName = clean(input.patient.name) || "Patient";
+  const doc = new PdfDocBuilder(`${patientName} · ${reportCode} · continued`);
+  const soap = input.soap ?? {};
 
   // -------------------------------------------------------------------------
-  // 1. Deep Nivar Teal Letterhead Bar + Aqua Clinic Strip
+  // Letterhead: wordmark left, doctor credentials right, one thin rule.
   // -------------------------------------------------------------------------
-  doc.fillRect(0, PAGE_H - 64, PAGE_W, 64, COLOR.teal);
-  doc.text(MARGIN_X, PAGE_H - 30, "NIVAR HEALTH", { font: "F2", size: 17, color: COLOR.white });
-  doc.text(
-    MARGIN_X,
-    PAGE_H - 46,
-    "At-Home Clinical Nursing, Smart Diagnostics & Telemedicine",
-    { font: "F1", size: 8.5, color: COLOR.aquaText },
-  );
+  doc.text(MARGIN_X, TOP_Y - 4, "Nivar Health", { font: "F2", size: SIZE.brand, color: COLOR.teal });
+  doc.text(MARGIN_X, TOP_Y - 19, "nivarhealth.com", { size: SIZE.small, color: COLOR.muted });
 
-  const badgeTitle = input.isAddendum
-    ? `CLINICAL ADDENDUM (v${input.version})`
-    : "CLINICAL SUMMARY & e-RX";
-  doc.text(PAGE_W - MARGIN_X - 155, PAGE_H - 28, badgeTitle, {
-    font: "F2",
-    size: 9.5,
-    color: COLOR.white,
-  });
-  doc.text(PAGE_W - MARGIN_X - 155, PAGE_H - 43, `Visit Code: ${input.reportCode}  |  v${input.version}`, {
-    font: "F1",
-    size: 8.5,
-    color: COLOR.aquaText,
-  });
+  const doctorName = clean(input.doctor.name);
+  const qualLine = [clean(input.doctor.qualifications), clean(input.doctor.specialization)]
+    .filter(Boolean)
+    .filter((part, i, all) => i === 0 || !all[0].toLowerCase().includes(part.toLowerCase()))
+    .join(" · ");
+  const council = clean(input.doctor.councilName);
+  const regLine = [
+    input.doctor.registrationNo?.trim() ? `Reg. No. ${clean(input.doctor.registrationNo)}` : "",
+    council && !/^state medical council$/i.test(council) ? council : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
-  // Soft Aqua Clinic Info Strip
-  doc.fillRect(0, PAGE_H - 86, PAGE_W, 22, COLOR.aqua);
-  doc.line(0, PAGE_H - 86, PAGE_W, PAGE_H - 86, COLOR.border, 0.7);
-  doc.text(MARGIN_X, PAGE_H - 78, "HSR Layout, Bengaluru  |  7 AM - 8 PM IST  |  www.nivarhealth.com", {
-    font: "F1",
-    size: 8,
-    color: COLOR.tealDark,
-  });
-  doc.text(PAGE_W - MARGIN_X - 185, PAGE_H - 78, `Digitally Signed  |  ${input.signedAt.slice(0, 16).replace("T", " ")} UTC`, {
-    font: "F2",
-    size: 7.8,
-    color: COLOR.teal,
-  });
-
-  doc.y = PAGE_H - 102;
-
-  if (input.isAddendum && input.addendumReason) {
-    const reasonLines = wrapLines(`Addendum Reason: ${input.addendumReason}`, 88);
-    const boxH = reasonLines.length * 12 + 12;
-    doc.fillStrokeRect(MARGIN_X, doc.y - boxH + 10, CONTENT_W, boxH, COLOR.amberBg, COLOR.amberBorder, 0.7);
-    doc.fillRect(MARGIN_X, doc.y - boxH + 10, 3.5, boxH, COLOR.amberAccent);
-    let ry = doc.y - 2;
-    for (const ln of reasonLines) {
-      doc.text(MARGIN_X + 10, ry, ln, { font: "F2", size: 8.5, color: COLOR.ink });
-      ry -= 12;
-    }
-    doc.y -= boxH + 6;
+  let hy = TOP_Y - 2;
+  doc.textRight(RIGHT_X, hy, doctorName, { font: "F2", size: SIZE.body + 1, color: COLOR.ink });
+  for (const ln of [qualLine, regLine].flatMap((t) => (t ? wrapText(t, 300, "F1", SIZE.small) : []))) {
+    hy -= 12;
+    doc.textRight(RIGHT_X, hy, ln, { size: SIZE.small, color: COLOR.muted });
   }
+  const ruleY = Math.min(TOP_Y - 32, hy - 10);
+  doc.line(MARGIN_X, ruleY, RIGHT_X, ruleY, COLOR.teal, 0.8);
 
   // -------------------------------------------------------------------------
-  // 2. Doctor Credentials (TPG 2020) & Patient Identity Grid Card
+  // Patient strip: label above value, four columns, no box.
   // -------------------------------------------------------------------------
-  const colGap = 14;
-  const colW = (CONTENT_W - colGap) / 2;
-  const leftX = MARGIN_X + 10;
-  const rightX = MARGIN_X + colW + colGap + 10;
+  const stage = campStage(input.addendumReason);
+  const isAmendment = Boolean(input.isAddendum) && !stage;
+  const codeSub = stage
+    ? stage
+    : isAmendment
+      ? `Revised · v${input.version}`
+      : "";
 
-  const docLines: Array<{ text: string; bold?: boolean; muted?: boolean }> = [
-    { text: `${input.doctor.name} (${input.doctor.qualifications})`, bold: true },
-    { text: `RMP Reg. No.: ${input.doctor.registrationNo}` },
-    { text: `Council: ${input.doctor.councilName}` },
-  ];
-  if (input.doctor.specialization) docLines.push({ text: `Specialty: ${input.doctor.specialization}`, muted: true });
-  if (input.doctor.hprId) docLines.push({ text: `HPR ID: ${input.doctor.hprId}`, muted: true });
-  if (input.nurse?.name) {
-    docLines.push({
-      text: `Bedside RN: ${input.nurse.name}${input.nurse.qualifications ? ` (${input.nurse.qualifications})` : ""}`,
-      muted: true,
-    });
-  }
-
-  const patLines: Array<{ text: string; bold?: boolean; muted?: boolean }> = [
+  const strip: Array<{ label: string; value: string; w: number; bold?: boolean; sub?: string }> = [
+    { label: "Patient", value: patientName, w: 196, bold: true },
     {
-      text: `${input.patient.name}  (${input.patient.age} yrs / ${input.patient.gender})`,
-      bold: true,
-    },
-    { text: `Visit: ${input.visit.scheduledDate} | Slot: ${input.visit.slot}` },
-    { text: `Area: ${input.visit.addressSummary}` },
-  ];
-  if (input.patient.phone || input.patient.abhaNumber) {
-    patLines.push({
-      text: [
-        input.patient.phone ? `Phone: +91 ${input.patient.phone}` : "",
-        input.patient.abhaNumber ? `ABHA: ${input.patient.abhaNumber}` : "",
-      ]
+      label: "Age / Sex",
+      value: [Number.isFinite(input.patient.age) ? `${input.patient.age} yrs` : "", formatGender(input.patient.gender)]
         .filter(Boolean)
-        .join(" | "),
-      muted: true,
+        .join(" / "),
+      w: 100,
+    },
+    { label: "Date", value: formatDate(input.visit.scheduledDate), w: 92 },
+    { label: "Rx no.", value: reportCode, w: CONTENT_W - 196 - 100 - 92, sub: codeSub },
+  ];
+
+  const labelY = ruleY - 20;
+  const valueY = labelY - 13;
+  let stripBottom = valueY;
+  let sx = MARGIN_X;
+  for (const col of strip) {
+    doc.text(sx, labelY, col.label, { size: SIZE.small, color: COLOR.muted });
+    const lines = wrapText(col.value || "-", col.w - 10, col.bold ? "F2" : "F1", SIZE.body).slice(0, 2);
+    let vy = valueY;
+    lines.forEach((ln, i) => {
+      if (i > 0) vy -= LINE.body - 1;
+      doc.text(sx, vy, ln, { font: col.bold ? "F2" : "F1", size: SIZE.body, color: COLOR.ink });
     });
+    if (col.sub) {
+      vy -= LINE.small;
+      doc.text(sx, vy, col.sub, { size: SIZE.small, color: COLOR.muted });
+    }
+    stripBottom = Math.min(stripBottom, vy);
+    sx += col.w;
   }
-  if (input.visit.telemedConsentAt) {
-    patLines.push({ text: "TPG 2020 Sec 4.3 Video Consent: Verified", muted: true });
+  doc.y = stripBottom - 14;
+  doc.line(MARGIN_X, doc.y + 2, RIGHT_X, doc.y + 2, COLOR.rule, 0.5);
+  doc.y -= 18;
+
+  if (isAmendment && input.addendumReason?.trim()) {
+    doc.paragraph(MARGIN_X, CONTENT_W, `Reason for revision: ${input.addendumReason}`, {
+      size: SIZE.small,
+      color: COLOR.muted,
+    });
+    doc.y -= 12;
   }
-
-  const maxCardLines = Math.max(docLines.length, patLines.length);
-  const cardH = maxCardLines * 12 + 26;
-  const cardBottom = doc.y - cardH + 10;
-  doc.fillStrokeRect(MARGIN_X, cardBottom, CONTENT_W, cardH, COLOR.mist, COLOR.border, 0.7);
-  doc.line(MARGIN_X + colW + colGap / 2, cardBottom + 8, MARGIN_X + colW + colGap / 2, cardBottom + cardH - 8, COLOR.border, 0.5);
-
-  doc.text(leftX, cardBottom + cardH - 13, "REGISTERED MEDICAL PRACTITIONER (TPG 2020)", {
-    font: "F2",
-    size: 7.5,
-    color: COLOR.teal,
-  });
-  doc.text(rightX, cardBottom + cardH - 13, "PATIENT & VISIT DETAILS", {
-    font: "F2",
-    size: 7.5,
-    color: COLOR.teal,
-  });
-
-  docLines.forEach((l, i) => {
-    const trimmed = wrapLines(l.text, 44)[0] ?? l.text;
-    doc.text(leftX, cardBottom + cardH - 27 - i * 12, trimmed, {
-      font: l.bold ? "F2" : "F1",
-      size: l.bold ? 9 : 8.2,
-      color: l.muted ? COLOR.muted : COLOR.ink,
-    });
-  });
-
-  patLines.forEach((l, i) => {
-    const trimmed = wrapLines(l.text, 44)[0] ?? l.text;
-    doc.text(rightX, cardBottom + cardH - 27 - i * 12, trimmed, {
-      font: l.bold ? "F2" : "F1",
-      size: l.bold ? 9 : 8.2,
-      color: l.muted ? COLOR.muted : COLOR.ink,
-    });
-  });
-
-  doc.y = cardBottom - 12;
 
   // -------------------------------------------------------------------------
-  // 3. Urgent Emergency Referral Banner (Conditional)
+  // Emergency referral: the only warning on the page.
   // -------------------------------------------------------------------------
   if (input.emergencyReferral) {
-    const erH = 38;
-    doc.ensureSpace(erH + 8);
-    const erBottom = doc.y - erH + 8;
-    doc.fillStrokeRect(MARGIN_X, erBottom, CONTENT_W, erH, COLOR.redBg, COLOR.redAccent, 0.8);
-    doc.fillRect(MARGIN_X, erBottom, 4, erH, COLOR.redAccent);
-    doc.text(MARGIN_X + 12, erBottom + 24, "URGENT HOSPITAL / ER EVALUATION ADVISED", {
+    const h = 24;
+    doc.ensure(h + 8);
+    const bottom = doc.y - h + 15;
+    doc.fillRect(MARGIN_X, bottom, CONTENT_W, h, COLOR.redTint);
+    doc.fillRect(MARGIN_X, bottom, 2.5, h, COLOR.red);
+    doc.text(MARGIN_X + 12, bottom + 8.5, "Urgent: go to the nearest hospital emergency now. Call 108 or 112.", {
       font: "F2",
-      size: 9.5,
-      color: COLOR.redAccent,
+      size: SIZE.body,
+      color: COLOR.red,
     });
-    doc.text(
-      MARGIN_X + 12,
-      erBottom + 10,
-      "Physician recommends immediate Emergency Room evaluation. Dial 108 / 112 without delay.",
-      { font: "F1", size: 8.4, color: COLOR.ink },
-    );
-    doc.y = erBottom - 10;
+    doc.y = bottom - 22;
   }
 
   // -------------------------------------------------------------------------
-  // 4. Averaged Vital Signs Grid & Doctor-Signed Smart Diagnostics
+  // Clinical notes: vitals, ECG / stethoscope, complaints, diagnosis.
   // -------------------------------------------------------------------------
-  if (input.vitals) {
-    const tiles: Array<{ label: string; value: string; sub?: string | null }> = [];
-    if (input.vitals.bpSystolic || input.vitals.bpDiastolic) {
-      tiles.push({
-        label: "BLOOD PRESSURE",
-        value: `${input.vitals.bpSystolic ?? "-"}/${input.vitals.bpDiastolic ?? "-"} mmHg`,
-        sub: formatBpReadingsBreakdown(input.vitals),
-      });
-    }
-    if (input.vitals.heartRate) {
-      tiles.push({
-        label: "HEART RATE",
-        value: `${Math.round(input.vitals.heartRate)} bpm`,
-        sub: formatScalarReadingsBreakdown(input.vitals.readings?.heartRate),
-      });
-    }
-    if (input.vitals.spo2) {
-      tiles.push({
-        label: "OXYGEN (SpO2)",
-        value: `${input.vitals.spo2}%`,
-        sub: formatScalarReadingsBreakdown(input.vitals.readings?.spo2),
-      });
-    }
-    if (input.vitals.sugar) {
-      tiles.push({
-        label: `BLOOD SUGAR (${(input.vitals.sugarType ?? "measured").toUpperCase()})`,
-        value: `${input.vitals.sugar} mg/dL`,
-        sub: formatScalarReadingsBreakdown(input.vitals.readings?.sugar),
-      });
-    }
-    if (input.vitals.temperatureF) {
-      tiles.push({
-        label: "TEMPERATURE",
-        value: `${input.vitals.temperatureF.toFixed(1)} F`,
-        sub: formatScalarReadingsBreakdown(input.vitals.readings?.temperatureF, { decimals: 1 }),
-      });
-    }
-    if (input.vitals.respiratoryRate) {
-      tiles.push({
-        label: "RESPIRATORY RATE",
-        value: `${input.vitals.respiratoryRate} /min`,
-        sub: formatScalarReadingsBreakdown(input.vitals.readings?.respiratoryRate),
-      });
-    }
-    if (input.vitals.weightKg) {
-      tiles.push({
-        label: "WEIGHT",
-        value: `${input.vitals.weightKg} kg`,
-        sub: null,
-      });
-    }
+  const vItems = input.vitals ? vitalsItems(input.vitals) : [];
+  if (vItems.length) {
+    doc.labelledRow("Vitals", LINE.body, () =>
+      doc.flowItems(
+        VALUE_X,
+        VALUE_W,
+        vItems.map(([label, value]) => [
+          { text: `${label} `, color: COLOR.muted },
+          { text: value, color: COLOR.ink },
+        ]),
+      ),
+    );
+  }
 
-    if (tiles.length) {
-      doc.sectionHeading("Recorded Vital Signs (Clinical Averages)");
-      const cols = 3;
-      const gap = 8;
-      const tileW = (CONTENT_W - gap * (cols - 1)) / cols;
-      const tileH = 40;
-      const rows = Math.ceil(tiles.length / cols);
+  if (input.ecg) {
+    const hr = input.ecg.heartRate ? `HR ${Math.round(input.ecg.heartRate)} /min` : "";
+    const ecgText = [clean(input.ecg.rhythm), hr, clean(input.ecg.interpretation)].filter(Boolean).join(" · ");
+    if (ecgText) doc.labelledRow("ECG", LINE.body, () => doc.paragraph(VALUE_X, VALUE_W, ecgText));
+  }
+  if (input.stethoscope) {
+    const steth = clean(input.stethoscope.doctorInterpretation) || clean(input.stethoscope.findings);
+    if (steth) doc.labelledRow("Stethoscope", LINE.body, () => doc.paragraph(VALUE_X, VALUE_W, steth));
+  }
 
-      for (let r = 0; r < rows; r++) {
-        doc.ensureSpace(tileH + 8);
-        const rowBottom = doc.y - tileH + 10;
-        for (let c = 0; c < cols; c++) {
-          const tile = tiles[r * cols + c];
-          if (!tile) continue;
-          const tx = MARGIN_X + c * (tileW + gap);
-          doc.fillStrokeRect(tx, rowBottom, tileW, tileH, COLOR.mist, COLOR.border, 0.5);
-          doc.text(tx + 7, rowBottom + tileH - 11, tile.label, {
-            font: "F2",
-            size: 6.8,
-            color: COLOR.muted,
-          });
-          doc.text(tx + 7, rowBottom + tileH - 24, tile.value, {
-            font: "F2",
-            size: 10,
-            color: COLOR.ink,
-          });
-          if (tile.sub) {
-            const subText = tile.sub.length > 32 ? `${tile.sub.slice(0, 31)}...` : tile.sub;
-            doc.text(tx + 7, rowBottom + 5, `(${subText})`, {
-              font: "F1",
-              size: 6.8,
-              color: COLOR.teal,
-            });
+  const notesRow = (label: string, value: string | null | undefined, opts: TextOpts = {}) => {
+    const text = clean(value);
+    if (!text) return;
+    doc.labelledRow(label, LINE.body * Math.min(2, wrapText(text, VALUE_W, opts.font ?? "F1", SIZE.body).length), () =>
+      doc.paragraph(VALUE_X, VALUE_W, text, opts),
+    );
+  };
+
+  notesRow("Chief complaints", soap.chiefComplaint);
+  notesRow("History", soap.hpi);
+  notesRow("Findings", soap.examFindings);
+
+  const diagnosis = clean(input.diagnosis);
+  if (diagnosis) {
+    const icd = (input.icd10Codes ?? []).map((c) => clean(c)).filter(Boolean);
+    const lines = wrapText(diagnosis, VALUE_W, "F2", SIZE.body);
+    doc.labelledRow("Diagnosis", LINE.body * Math.min(2, lines.length), () => {
+      lines.forEach((ln, i) => {
+        if (i > 0) doc.ensure(LINE.body);
+        const w = doc.text(VALUE_X, doc.y, ln, { font: "F2" });
+        if (i === lines.length - 1 && icd.length) {
+          const icdText = `ICD-10 ${icd.join(", ")}`;
+          const icdW = textWidth(icdText, "F1", SIZE.small);
+          if (w + 12 + icdW <= VALUE_W) {
+            doc.text(VALUE_X + w + 12, doc.y, icdText, { size: SIZE.small, color: COLOR.faint });
+          } else {
+            doc.y -= LINE.small + 2;
+            doc.text(VALUE_X, doc.y, icdText, { size: SIZE.small, color: COLOR.faint });
           }
         }
-        doc.y = rowBottom - 8;
-      }
-    }
-  }
-
-  // Smart ECG & Stethoscope Doctor-Signed Box
-  if (input.ecg || input.stethoscope) {
-    doc.sectionHeading("Smart Diagnostics (Doctor Reviewed & Signed)");
-    const diagLines: Array<{ text: string; bold?: boolean }> = [];
-    if (input.ecg) {
-      diagLines.push({
-        text: `Smart Lead-II ECG: HR ${input.ecg.heartRate ? `${Math.round(input.ecg.heartRate)} bpm` : "N/A"}  |  Rhythm: ${input.ecg.rhythm || "Reviewed by Doctor"}`,
-        bold: true,
-      });
-      if (input.ecg.interpretation) {
-        wrapLines(`ECG Interpretation: ${input.ecg.interpretation}`, 86).forEach((ln) => diagLines.push({ text: ln }));
-      }
-    }
-    if (input.stethoscope) {
-      const stethText = input.stethoscope.doctorInterpretation || input.stethoscope.findings || "Reviewed by Doctor";
-      wrapLines(`Digital Stethoscope: ${stethText}`, 86).forEach((ln, idx) =>
-        diagLines.push({ text: ln, bold: idx === 0 }),
-      );
-    }
-    const boxH = diagLines.length * 12 + 12;
-    doc.ensureSpace(boxH + 8);
-    const boxBottom = doc.y - boxH + 10;
-    doc.fillStrokeRect(MARGIN_X, boxBottom, CONTENT_W, boxH, COLOR.aqua, COLOR.border, 0.6);
-    doc.fillRect(MARGIN_X, boxBottom, 3, boxH, COLOR.teal);
-    diagLines.forEach((ln, idx) => {
-      doc.text(MARGIN_X + 10, boxBottom + boxH - 14 - idx * 12, ln.text, {
-        font: ln.bold ? "F2" : "F1",
-        size: 8.4,
-        color: COLOR.ink,
+        doc.y -= LINE.body;
       });
     });
-    doc.y = boxBottom - 10;
   }
+  if (!sameText(soap.assessment, input.diagnosis)) notesRow("Assessment", soap.assessment);
 
   // -------------------------------------------------------------------------
-  // 5. Clinical Assessment & Diagnosis (SOAP)
+  // Medicines
   // -------------------------------------------------------------------------
-  doc.sectionHeading("Clinical Assessment & Diagnosis");
-  const icdTag = input.icd10Codes?.length ? `  [ICD-10: ${input.icd10Codes.join(", ")}]` : "";
-  doc.paragraph(`Primary Diagnosis: ${input.diagnosis}${icdTag}`, { bold: true, size: 9.8, color: COLOR.tealDark, gapAfter: 4 });
-  if (input.summary) doc.paragraph(input.summary, { size: 8.8, gapAfter: 4 });
-  if (input.soap?.chiefComplaint) doc.paragraph(`Chief Complaint: ${input.soap.chiefComplaint}`, { indent: 8, size: 8.4, color: COLOR.muted, gapAfter: 2 });
-  if (input.soap?.hpi) doc.paragraph(`History (HPI): ${input.soap.hpi}`, { indent: 8, size: 8.4, color: COLOR.muted, gapAfter: 2 });
-  if (input.soap?.examFindings) doc.paragraph(`Bedside Examination: ${input.soap.examFindings}`, { indent: 8, size: 8.4, color: COLOR.muted, gapAfter: 2 });
-  if (input.soap?.assessment) doc.paragraph(`Assessment: ${input.soap.assessment}`, { indent: 8, size: 8.4, color: COLOR.muted, gapAfter: 2 });
-  if (input.soap?.plan) doc.paragraph(`Clinical Plan: ${input.soap.plan}`, { indent: 8, size: 8.4, color: COLOR.muted, gapAfter: 4 });
-
-  // -------------------------------------------------------------------------
-  // 6. Patient-Friendly Rx Prescription Table (UPPERCASE Drug Names + M-A-N)
-  // -------------------------------------------------------------------------
-  doc.sectionHeading("Rx - Medications Prescribed (Morning - Afternoon - Night)");
-  if (!input.prescription.length) {
-    doc.paragraph("No medications prescribed during this consultation.", { color: COLOR.muted, gapAfter: 6 });
+  const meds = input.prescription.filter((rx) => clean(rx.medicine));
+  doc.y -= 6;
+  if (meds.length) {
+    doc.ensure(60);
+    doc.text(MARGIN_X, doc.y, "Rx", { font: "F2", size: SIZE.brand - 3, color: COLOR.teal });
+    doc.y -= 20;
+    drawRxTable(doc, meds);
+    doc.y -= 10;
   } else {
-    // Table column coordinates inside [MARGIN_X .. MARGIN_X + CONTENT_W]
-    const colNo = MARGIN_X + 6;
-    const colMed = MARGIN_X + 24;
-    const colDose = MARGIN_X + 224;
-    const colSched = MARGIN_X + 286;
-    const colTiming = MARGIN_X + 368;
-    const colDur = MARGIN_X + 444;
+    notesRow("Medicines", "No medicines prescribed.", { color: COLOR.muted });
+    doc.y -= 2;
+  }
 
-    const drawRxHeader = () => {
-      doc.ensureSpace(44);
-      const hBottom = doc.y - 16;
-      doc.fillRect(MARGIN_X, hBottom, CONTENT_W, 20, COLOR.teal);
-      doc.text(colNo, hBottom + 6, "#", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.text(colMed, hBottom + 6, "MEDICINE (UPPERCASE) & GENERIC", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.text(colDose, hBottom + 6, "DOSE", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.text(colSched, hBottom + 6, "M - A - N", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.text(colTiming, hBottom + 6, "TIMING / ROUTE", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.text(colDur, hBottom + 6, "DURATION", { font: "F2", size: 7.5, color: COLOR.white });
-      doc.y = hBottom - 2;
-    };
+  // -------------------------------------------------------------------------
+  // Tests, nursing orders, advice, notes, follow-up: each only when present.
+  // -------------------------------------------------------------------------
+  const tests = (input.diagnosticOrders ?? []).filter((o) => clean(o.test));
+  if (tests.length) {
+    doc.labelledRow("Tests advised", LINE.body, () =>
+      doc.flowItems(
+        VALUE_X,
+        VALUE_W,
+        tests.map((o) => {
+          const note = clean(o.notes);
+          const runs: Run[] = [{ text: clean(o.test), font: o.priority === "urgent" ? "F2" : "F1" }];
+          if (o.priority === "urgent") runs.push({ text: " (urgent)", font: "F2" });
+          if (note) runs.push({ text: ` - ${note}`, color: COLOR.muted });
+          return runs;
+        }),
+      ),
+    );
+  }
 
-    drawRxHeader();
-
-    input.prescription.forEach((rx, idx) => {
-      const upperMed = rx.medicine.toUpperCase();
-      const medLines = wrapLines(upperMed, 32);
-      const subParts = [
-        rx.genericName ? rx.genericName : "",
-        rx.schedule ? `[${rx.schedule.toUpperCase()}]` : "",
-      ].filter(Boolean);
-      const subLine = subParts.join(" ");
-      const noteLines = rx.notes ? wrapLines(`Note: ${rx.notes}`, 80) : [];
-      const sched = formatDosageSchedule(rx.frequency);
-      const timingRoute = [rx.timing, rx.route].filter(Boolean).join(" / ") || "Oral";
-
-      const rowH = Math.max(26, medLines.length * 11 + (subLine ? 10 : 0) + noteLines.length * 10 + 10);
-      if (doc.y - rowH < BOTTOM_Y) {
-        doc.newPage();
-        drawRxHeader();
-      }
-      const rBottom = doc.y - rowH;
-      if (idx % 2 === 1) {
-        doc.fillRect(MARGIN_X, rBottom, CONTENT_W, rowH, COLOR.mist);
-      }
-      doc.line(MARGIN_X, rBottom, PAGE_W - MARGIN_X, rBottom, COLOR.border, 0.5);
-
-      const topTextY = doc.y - 12;
-      doc.text(colNo, topTextY, `${idx + 1}.`, { font: "F2", size: 8.5, color: COLOR.teal });
-      medLines.forEach((ml, i) => {
-        doc.text(colMed, topTextY - i * 11, ml, { font: "F2", size: 8.6, color: COLOR.ink });
+  const rnOrders = (input.rnOrders ?? []).filter((o) => clean(o.instruction));
+  if (rnOrders.length) {
+    doc.labelledRow("Nursing orders", LINE.body * Math.min(2, rnOrders.length), () => {
+      rnOrders.forEach((o, i) => {
+        const instruction = clean(o.instruction);
+        const dose = clean(o.dose);
+        const rawRoute = (o.route ?? "").trim();
+        const routeInText = rawRoute && new RegExp(`\\b${rawRoute.replace(/[^a-z0-9]/gi, "")}\\b`, "i").test(instruction);
+        const route = routeInText ? "" : patientRouteText(o.route);
+        const parts = [
+          instruction,
+          dose && !instruction.toLowerCase().includes(dose.toLowerCase()) ? dose : "",
+          route,
+          o.postDoseObsMin ? `observe ${o.postDoseObsMin} min after the dose` : "",
+        ].filter(Boolean);
+        const lines = wrapText(parts.join(" · "), VALUE_W - 14, "F1", SIZE.body);
+        lines.forEach((ln, li) => {
+          doc.ensure(LINE.body);
+          if (li === 0) doc.text(VALUE_X, doc.y, `${i + 1}.`, { color: COLOR.muted });
+          doc.text(VALUE_X + 14, doc.y, ln);
+          doc.y -= LINE.body;
+        });
       });
-      let cursorBelowMed = topTextY - medLines.length * 11;
-      if (subLine) {
-        doc.text(colMed, cursorBelowMed, subLine.slice(0, 38), { font: "F1", size: 7.4, color: COLOR.muted });
-        cursorBelowMed -= 10;
-      }
-
-      doc.text(colDose, topTextY, (rx.dosage || "-").slice(0, 14), { font: "F1", size: 8.3, color: COLOR.ink });
-      doc.text(colSched, topTextY, sched.pattern.slice(0, 15), { font: "F2", size: 8.8, color: COLOR.tealDark });
-      doc.text(colSched, topTextY - 10, sched.label.slice(0, 18), { font: "F1", size: 6.8, color: COLOR.muted });
-      doc.text(colTiming, topTextY, timingRoute.slice(0, 16), { font: "F1", size: 8, color: COLOR.ink });
-      doc.text(colDur, topTextY, (rx.duration || "-").slice(0, 14), { font: "F2", size: 8.2, color: COLOR.ink });
-
-      noteLines.forEach((nl, i) => {
-        doc.text(colMed, cursorBelowMed - i * 10, nl, { font: "F1", size: 7.5, color: COLOR.muted });
-      });
-
-      doc.y = rBottom;
     });
+  }
+
+  const advice = input.advice.map((a) => clean(a)).filter(Boolean);
+  if (advice.length) {
+    doc.labelledRow("Advice", LINE.body * Math.min(2, advice.length), () => {
+      for (const a of advice) {
+        wrapText(a, VALUE_W - 12, "F1", SIZE.body).forEach((ln, li) => {
+          doc.ensure(LINE.body);
+          if (li === 0) doc.text(VALUE_X + 1, doc.y, "•", { color: COLOR.teal });
+          doc.text(VALUE_X + 12, doc.y, ln);
+          doc.y -= LINE.body;
+        });
+      }
+    });
+  }
+
+  const summary = clean(input.summary);
+  if (summary && !isPlaceholderSummary(summary) && !sameText(summary, input.diagnosis)) notesRow("Notes", summary);
+  if (!sameText(soap.plan, input.summary) && !sameText(soap.plan, input.diagnosis)) notesRow("Plan", soap.plan);
+
+  notesRow("Follow-up", input.followUp, { font: "F2" });
+
+  // -------------------------------------------------------------------------
+  // Signature block, bottom-right of the last page (nurse credit bottom-left).
+  // -------------------------------------------------------------------------
+  {
+    const small = (text: string, color: string = COLOR.muted) => ({ text, opts: { size: SIZE.small, color } as TextOpts });
+    const sigLines: Array<{ text: string; opts: TextOpts }> = [
+      { text: doctorName, opts: { font: "F2", size: SIZE.body, color: COLOR.ink } },
+      ...wrapText(clean(input.doctor.qualifications), 300, "F1", SIZE.small).map((ln) => small(ln)),
+      ...(input.doctor.registrationNo?.trim()
+        ? [small(`Reg. No. ${clean(input.doctor.registrationNo)}`)]
+        : []),
+      small(`Digitally signed · ${formatIstDateTime(input.signedAt)}`, COLOR.teal),
+    ];
+    const blockH = 14 + LINE.body + (sigLines.length - 1) * LINE.small;
     doc.y -= 8;
-  }
-
-  // -------------------------------------------------------------------------
-  // 7. Care Plan, Diagnostic Orders, RN Orders, Advice & Follow-Up
-  // -------------------------------------------------------------------------
-  if (input.diagnosticOrders?.length) {
-    doc.sectionHeading("Recommended Tests & Diagnostic Orders");
-    input.diagnosticOrders.forEach((o, i) => {
-      const urgentTag = o.priority === "urgent" ? " [URGENT]" : "";
-      doc.paragraph(`${i + 1}. ${o.test}${urgentTag}${o.notes ? ` - ${o.notes}` : ""}`, {
-        indent: 6,
-        bold: o.priority === "urgent",
-        color: o.priority === "urgent" ? COLOR.redAccent : COLOR.ink,
-        gapAfter: 2,
-      });
+    doc.ensure(blockH + 6);
+    // Sit on the bottom margin of the page rather than floating mid-page.
+    const ruleTop = BOTTOM_Y + blockH;
+    const sigW = Math.max(170, ...sigLines.map((l) => textWidth(clean(l.text), l.opts.font ?? "F1", l.opts.size ?? SIZE.body)));
+    doc.line(RIGHT_X - sigW, ruleTop, RIGHT_X, ruleTop, COLOR.rule, 0.6);
+    let sy = ruleTop - 14;
+    let lastBaseline = sy;
+    sigLines.forEach((l, i) => {
+      if (i === 1) sy -= LINE.body - LINE.small;
+      doc.textRight(RIGHT_X, sy, l.text, l.opts);
+      lastBaseline = sy;
+      sy -= LINE.small;
     });
-    doc.y -= 4;
-  }
 
-  if (input.rnOrders?.length) {
-    doc.sectionHeading("Bedside Nursing Orders (TPG Sec 4.3)");
-    input.rnOrders.forEach((o, i) => {
-      doc.paragraph(
-        `${i + 1}. ${o.instruction}${o.dose ? ` (${o.dose})` : ""}${o.route ? ` via ${o.route}` : ""}${o.postDoseObsMin ? ` | Observe ${o.postDoseObsMin} min post-dose` : ""}`,
-        { indent: 6, gapAfter: 2 },
-      );
-    });
-    doc.y -= 4;
-  }
-
-  if (input.advice.length || input.followUp) {
-    doc.sectionHeading("Care Advice & Follow-Up Plan");
-    input.advice.forEach((a) => doc.paragraph(`- ${a}`, { indent: 6, gapAfter: 2 }));
-    if (input.followUp) {
-      const fuLines = wrapLines(`Next Follow-Up: ${input.followUp}`, 86);
-      const fuH = fuLines.length * 12 + 12;
-      doc.ensureSpace(fuH + 8);
-      const fuBottom = doc.y - fuH + 8;
-      doc.fillStrokeRect(MARGIN_X, fuBottom, CONTENT_W, fuH, COLOR.aqua, COLOR.border, 0.6);
-      doc.fillRect(MARGIN_X, fuBottom, 3.5, fuH, COLOR.teal);
-      fuLines.forEach((ln, i) => {
-        doc.text(MARGIN_X + 10, fuBottom + fuH - 14 - i * 12, ln, { font: "F2", size: 8.6, color: COLOR.tealDark });
-      });
-      doc.y = fuBottom - 8;
-    }
-  }
-
-  // Highlighted ER Return-Precaution Warning Box (Always included for clinical safety)
-  {
-    const warnText =
-      "WHEN TO SEEK EMERGENCY CARE (Call 108 / 112): Please visit the nearest Emergency Room immediately if you experience chest pain or tightness, severe breathlessness, fainting, sudden weakness or slurred speech, uncontrolled bleeding, or rapidly worsening symptoms.";
-    const warnLines = wrapLines(warnText, 88);
-    const warnH = warnLines.length * 11 + 14;
-    doc.ensureSpace(warnH + 10);
-    const warnBottom = doc.y - warnH + 8;
-    doc.fillStrokeRect(MARGIN_X, warnBottom, CONTENT_W, warnH, COLOR.amberBg, COLOR.amberBorder, 0.7);
-    doc.fillRect(MARGIN_X, warnBottom, 3.5, warnH, COLOR.amberAccent);
-    warnLines.forEach((ln, i) => {
-      doc.text(MARGIN_X + 10, warnBottom + warnH - 13 - i * 11, ln, {
-        font: i === 0 ? "F2" : "F1",
-        size: 8,
-        color: COLOR.ink,
-      });
-    });
-    doc.y = warnBottom - 12;
+    const nurse = input.nurse?.name?.trim()
+      ? `Home visit nurse: ${clean(input.nurse.name)}${input.nurse.qualifications ? ` (${clean(input.nurse.qualifications)})` : ""}`
+      : "";
+    if (nurse) doc.text(MARGIN_X, lastBaseline, nurse, { size: SIZE.small, color: COLOR.muted });
+    doc.y = BOTTOM_Y;
   }
 
   // -------------------------------------------------------------------------
-  // 8. RMP Signature & Quiet Footer Authenticity Seal
-  // -------------------------------------------------------------------------
-  {
-    const sigH = 66;
-    doc.ensureSpace(sigH + 6);
-    const sigBottom = doc.y - sigH + 8;
-    doc.fillStrokeRect(MARGIN_X, sigBottom, CONTENT_W, sigH, COLOR.mist, COLOR.border, 0.6);
-    doc.text(MARGIN_X + 10, sigBottom + 50, `Electronically Signed by ${input.doctor.name} (${input.doctor.qualifications})`, {
-      font: "F2",
-      size: 8.8,
-      color: COLOR.tealDark,
-    });
-    doc.text(
-      MARGIN_X + 10,
-      sigBottom + 37,
-      `RMP Reg. No.: ${input.doctor.registrationNo}  |  ${input.doctor.councilName}  |  Signed: ${input.signedAt}`,
-      { font: "F1", size: 7.8, color: COLOR.muted },
-    );
-    doc.text(
-      MARGIN_X + 10,
-      sigBottom + 23,
-      `Digitally Signed Clinical Record  |  Seal ID: ${sealId}  |  Tamper-Evident TPG 2020 Record`,
-      { font: "F2", size: 7.2, color: COLOR.teal },
-    );
-    doc.text(
-      MARGIN_X + 10,
-      sigBottom + 10,
-      `SHA-256: ${input.contentSha256}`,
-      { font: "F1", size: 6.5, color: COLOR.muted },
-    );
-    doc.y = sigBottom - 6;
-  }
-
-  // -------------------------------------------------------------------------
-  // Build valid PDF 1.4 object table & xref
+  // Build valid PDF 1.4 object table & xref (WinAnsi text, so bytes are latin1)
   // -------------------------------------------------------------------------
   const objects: string[] = [];
   const addObj = (body: string): number => {
@@ -802,24 +945,18 @@ export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
     return objects.length;
   };
 
-  const fontRegularId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-  const fontBoldId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
+  const fontRegularId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const fontBoldId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
 
   const pageIds: number[] = [];
   const pagesPlaceholderId = addObj("");
 
   doc.pages.forEach((cmds, pageIndex) => {
-    // Quiet hairline footer on every page
-    cmds.push(
-      `q 0.5 w ${COLOR.border} RG ${MARGIN_X} 44 m ${PAGE_W - MARGIN_X} 44 l S Q`,
-    );
-    cmds.push(
-      `q ${COLOR.muted} rg BT /F1 7.5 Tf ${MARGIN_X} 30 Td (${pdfEscape(
-        `Nivar Health Clinical Record | ${input.reportCode} | Seal ID: ${sealId} | Page ${pageIndex + 1} of ${doc.pages.length}`,
-      )}) Tj ET Q`,
-    );
+    const footer = toWinAnsi(`Nivar Health  ·  Seal ${sealId}  ·  Page ${pageIndex + 1} of ${doc.pages.length}`);
+    const fx = (PAGE_W - textWidth(footer, "F1", 7.5)) / 2;
+    cmds.push(`q ${COLOR.faint} rg BT /F1 7.5 Tf ${fx.toFixed(1)} ${FOOTER_Y} Td (${pdfString(footer)}) Tj ET Q`);
     const content = cmds.join("\n");
-    const contentId = addObj(`<< /Length ${Buffer.byteLength(content, "utf8")} >>\nstream\n${content}\nendstream`);
+    const contentId = addObj(`<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`);
     const pageId = addObj(
       `<< /Type /Page /Parent ${pagesPlaceholderId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`,
     );
@@ -829,15 +966,33 @@ export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
   objects[pagesPlaceholderId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
   const catalogId = addObj(`<< /Type /Catalog /Pages ${pagesPlaceholderId} 0 R >>`);
 
+  // Metadata keeps the full tamper-evidence digest without printing it on the page.
+  const created = pdfDate(input.signedAt);
+  const infoId = addObj(
+    [
+      "<<",
+      `/Title (${pdfString(toWinAnsi(`Prescription ${reportCode} - ${patientName}`))})`,
+      `/Author (${pdfString(doctorName)})`,
+      "/Creator (Nivar Health)",
+      "/Producer (Nivar Health)",
+      `/Subject (${pdfString(toWinAnsi(`Seal ${sealId}`))})`,
+      `/Keywords (${pdfString(toWinAnsi(`sha256:${clean(input.contentSha256)}`))})`,
+      created ? `/CreationDate (${created})` : "",
+      ">>",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+
   const chunks: string[] = ["%PDF-1.4\n"];
   const offsets: number[] = [0];
-  let bytePos = Buffer.byteLength(chunks[0], "utf8");
+  let bytePos = Buffer.byteLength(chunks[0], "latin1");
 
   objects.forEach((body, idx) => {
     offsets.push(bytePos);
     const entry = `${idx + 1} 0 obj\n${body}\nendobj\n`;
     chunks.push(entry);
-    bytePos += Buffer.byteLength(entry, "utf8");
+    bytePos += Buffer.byteLength(entry, "latin1");
   });
 
   const xrefPos = bytePos;
@@ -845,8 +1000,8 @@ export function generateClinicalReportPdf(input: PdfReportInput): Buffer {
   for (let i = 1; i <= objects.length; i++) {
     xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
   }
-  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R /Info ${infoId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
   chunks.push(...xrefLines, trailer);
 
-  return Buffer.from(chunks.join(""), "utf8");
+  return Buffer.from(chunks.join(""), "latin1");
 }

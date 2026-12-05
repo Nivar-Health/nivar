@@ -25,9 +25,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Siren,
-  Sparkles,
   Stethoscope,
-  Trash2,
   Wand2,
   X,
 } from "lucide-react";
@@ -35,7 +33,6 @@ import { toast } from "sonner";
 import { LogoMark } from "@/components/brand/logo";
 import {
   AveragedVitalsStrip,
-  PrescriptionTimetable,
   ReturnPrecautionsBox,
   VerifiedRecordPill,
 } from "@/components/doctor/prescription-blocks";
@@ -60,41 +57,21 @@ import { populated, type Booking, type TelemedConsent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   ADVICE_TEMPLATES,
-  DIAGNOSIS_PICKS,
   DIAGNOSTIC_ORDER_CHIPS,
   FOLLOW_UP_PICKS,
   ICD10_CATALOG,
-  MEDICINES,
   RN_ORDER_CHIPS,
-  ROUTES,
   SOAP_TEMPLATES,
-  frequencyLabel,
-  suggestedDiagnoses,
   type SoapTemplate,
 } from "./clinical";
 import { useNow } from "./hooks";
+import { MedicineCombobox } from "./medicine-combobox";
+import { MedicineRowEditor, NEW_MEDICINE_DOSING } from "./medicine-row";
+import { PrescribedMedicineList, medicineScheduleLine } from "./prescribed-medicines";
 import { newRow, type ReportDraft, type RxRow, type SaveState } from "./use-report-draft";
 import { vitalRows } from "./vitals";
 
 export type ClinicalTab = "soap" | "erx" | "orders";
-
-// ---------------------------------------------------------------------------
-// Quick-Pick Constants for Fast Indian e-Rx Entry
-// ---------------------------------------------------------------------------
-
-const INDIAN_SCHEDULE_PILLS = [
-  { value: "BD", pattern: "1-0-1", sub: "BD" },
-  { value: "OD", pattern: "1-0-0", sub: "OD" },
-  { value: "HS", pattern: "0-0-1", sub: "HS" },
-  { value: "TDS", pattern: "1-1-1", sub: "TDS" },
-  { value: "SOS", pattern: "SOS", sub: "As needed" },
-  { value: "STAT", pattern: "STAT", sub: "Now" },
-  { value: "Once a week", pattern: "1/wk", sub: "Weekly" },
-] as const;
-
-const MEAL_TIMING_PILLS = ["After food", "Before food", "Empty stomach", "At bedtime"] as const;
-
-const DURATION_QUICK_CHIPS = ["3 days", "5 days", "7 days", "14 days", "30 days"] as const;
 
 // ---------------------------------------------------------------------------
 // Small UI Helpers
@@ -124,12 +101,10 @@ function FieldLabel({
 
 function Chip({
   active,
-  suggested,
   onClick,
   children,
 }: {
   active?: boolean;
-  suggested?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -139,15 +114,12 @@ function Chip({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors outline-none focus-ring",
+        "nv-touch inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors outline-none focus-ring",
         active
           ? "border-primary bg-primary text-white"
-          : suggested
-            ? "border-primary/40 bg-[#E6F4F3]/70 text-[#014C5E] hover:bg-[#E6F4F3]"
-            : "border-border bg-background text-foreground/80 hover:border-foreground/40 hover:bg-muted hover:text-foreground",
+          : "border-border bg-background text-foreground/80 hover:border-foreground/40 hover:bg-muted hover:text-foreground",
       )}
     >
-      {suggested && !active && <Sparkles className="size-3 text-primary" aria-hidden />}
       {active && <Check className="size-3" />}
       {children}
     </button>
@@ -187,10 +159,8 @@ function SaveIndicator({ state, restoredLocal }: { state: SaveState; restoredLoc
   }
 }
 
-const selectClass =
-  "h-8 w-full min-w-0 appearance-none rounded-lg border border-input bg-card pr-6 pl-2 text-xs outline-none focus-visible:border-ring focus-ring";
-
-const inputClass = "h-8 bg-card text-xs";
+// 16px text on phones (no iOS zoom on focus); the dense 12px from md up.
+const inputClass = "h-11 bg-card md:h-8 md:text-xs";
 
 // ---------------------------------------------------------------------------
 // Auto-insert findings helper (includes multi-reading averages provenance!)
@@ -269,12 +239,10 @@ function TpgBadge({ schedule }: { schedule: ReturnType<typeof classifyPrescripti
 function RxBuilder({
   rows,
   onChange,
-  listId,
   hasBedsideRn,
 }: {
   rows: RxRow[];
   onChange: (rows: RxRow[]) => void;
-  listId: string;
   hasBedsideRn: boolean;
 }) {
   const [quickMed, setQuickMed] = useState("");
@@ -284,31 +252,15 @@ function RxBuilder({
     onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const remove = (key: string) => onChange(rows.filter((r) => r.key !== key));
 
+  // New rows read "twice a day after food for 5 days" until the doctor changes them; no route.
   const addQuickMedicine = (medName?: string) => {
     const raw = (medName ?? quickMed).trim();
-    const isInj = /^inj\.?\s/i.test(raw);
-    onChange([
-      ...rows,
-      newRow({
-        medicine: raw,
-        dosage: isInj ? "1 amp" : "1 tab",
-        route: isInj ? "IV" : "PO",
-        frequency: isInj ? "STAT" : "BD",
-        timing: isInj ? "" : "After food",
-        duration: isInj ? "Single dose" : "5 days",
-      }),
-    ]);
+    onChange([...rows, newRow({ medicine: raw, ...NEW_MEDICINE_DOSING })]);
     setQuickMed("");
   };
 
   return (
     <div className="flex flex-col gap-3">
-      <datalist id={listId}>
-        {MEDICINES.map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
-
       {/* Section Header + Compact TPG Guardrail Info Toggle */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
@@ -320,7 +272,7 @@ function RxBuilder({
         <button
           type="button"
           onClick={() => setShowTpgInfo((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="nv-touch inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Info className="size-3" aria-hidden />
           TPG 2020 Rules
@@ -335,29 +287,30 @@ function RxBuilder({
         </div>
       )}
 
-      {/* Fast Quick-Add Medicine Bar */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          addQuickMedicine();
-        }}
-        className="flex gap-1.5"
-      >
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            list={listId}
-            value={quickMed}
-            onChange={(e) => setQuickMed(e.target.value)}
-            placeholder="Quick-add medicine (e.g. Paracetamol 650 mg, Amlodipine 5 mg)..."
+      {/* Fast Quick-Add Medicine Bar: pick a suggestion (or press Enter) to add a row */}
+      <div className="flex gap-1.5">
+        <div className="min-w-0 flex-1">
+          <MedicineCombobox
             aria-label="Quick-add medicine"
-            className="h-9 bg-card pl-8 text-xs"
+            value={quickMed}
+            onChange={setQuickMed}
+            onPick={(item) => addQuickMedicine(item.label)}
+            onEnter={(v) => {
+              if (v.trim()) addQuickMedicine(v);
+            }}
+            placeholder="Add a medicine"
           />
         </div>
-        <Button type="submit" size="sm" variant="outline" className="h-9 shrink-0 px-3 text-xs font-semibold">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-11 shrink-0 px-3 text-sm font-semibold md:h-9 md:text-xs"
+          onClick={() => addQuickMedicine()}
+        >
           <Plus className="size-3.5" /> Add
         </Button>
-      </form>
+      </div>
 
       {/* Medicine Cards */}
       {rows.length === 0 ? (
@@ -370,7 +323,7 @@ function RxBuilder({
             variant="outline"
             size="sm"
             onClick={() => addQuickMedicine("")}
-            className="mt-2.5 h-8 text-xs"
+            className="mt-2.5 h-11 text-sm md:h-8 md:text-xs"
           >
             <Plus className="size-3.5" /> Add blank medication row
           </Button>
@@ -381,197 +334,59 @@ function RxBuilder({
             const hasText = Boolean(r.medicine.trim() || r.genericName.trim());
             const cls = hasText ? classifyPrescriptionItem(r) : null;
             return (
-              <li
-                key={r.key}
-                className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border p-3",
-                  cls?.blocked
-                    ? "border-2 border-[#DC2626] bg-[#FDE8E8]/55"
-                    : cls?.requiresRnAttestation
-                      ? "border-[#D97706]/60 bg-[#FEF3C7]/25"
-                      : "border-border bg-card shadow-2xs",
-                )}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-[#014C5E]">Rx #{i + 1}</span>
-                  <div className="flex items-center gap-1.5">
-                    {cls && <TpgBadge schedule={cls.schedule} />}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove medicine ${i + 1}`}
-                      onClick={() => remove(r.key)}
-                      className="size-7 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Medicine Name + Generic + Dose + Route */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <Input
-                    aria-label={`Medicine ${i + 1}`}
-                    list={listId}
-                    value={r.medicine}
-                    autoFocus={!r.medicine && i === rows.length - 1}
-                    placeholder="Medicine / Brand (e.g. Paracetamol 650 mg)"
-                    onChange={(e) => update(r.key, { medicine: e.target.value })}
-                    className={cn(inputClass, "font-semibold")}
-                  />
-                  <Input
-                    aria-label="Generic name"
-                    value={r.genericName}
-                    placeholder="Generic salt (TPG recommended)"
-                    onChange={(e) => update(r.key, { genericName: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-
-                {/* 1-Tap Indian Dosage Schedule Pills (1-0-1, 1-0-0, 0-0-1, 1-1-1, SOS) */}
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[10.5px] font-semibold text-muted-foreground">
-                    Dosage Schedule (Morning – Afternoon – Night)
-                  </span>
-                  <div className="flex flex-wrap gap-1">
-                    {INDIAN_SCHEDULE_PILLS.map((sched) => {
-                      const active = r.frequency === sched.value;
-                      return (
-                        <button
-                          key={sched.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => update(r.key, { frequency: sched.value })}
-                          className={cn(
-                            "inline-flex h-7 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] font-bold transition-colors outline-none focus-ring",
-                            active
-                              ? "border-primary bg-primary text-white"
-                              : "border-border bg-background text-foreground hover:border-primary/40 hover:bg-[#E6F4F3]/60",
-                          )}
-                        >
-                          <span>{sched.pattern}</span>
-                          <span className={cn("font-sans text-[10px] font-medium", active ? "text-white/80" : "text-muted-foreground")}>
-                            {sched.sub}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Meal Timing Pills + Dose / Route / Duration */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {MEAL_TIMING_PILLS.map((t) => {
-                    const active = r.timing === t;
-                    return (
-                      <button
-                        key={t}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => update(r.key, { timing: active ? "" : t })}
-                        className={cn(
-                          "inline-flex h-6 items-center rounded-full border px-2 text-[10.5px] font-medium transition-colors",
-                          active
-                            ? "border-[#147A74] bg-[#E6F4F3] font-semibold text-[#014C5E]"
-                            : "border-border bg-background text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <Input
-                    aria-label="Dosage"
-                    value={r.dosage}
-                    placeholder="Dose (1 tab)"
-                    onChange={(e) => update(r.key, { dosage: e.target.value })}
-                    className={inputClass}
-                  />
-                  <div className="relative">
-                    <select
-                      aria-label="Route"
-                      value={r.route}
-                      onChange={(e) => update(r.key, { route: e.target.value })}
-                      className={selectClass}
-                    >
-                      {ROUTES.map((rt) => (
-                        <option key={rt} value={rt}>
-                          {rt}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3 -translate-y-1/2 text-muted-foreground" />
-                  </div>
-                  <Input
-                    aria-label="Duration"
-                    value={r.duration}
-                    placeholder="5 days"
-                    onChange={(e) => update(r.key, { duration: e.target.value })}
-                    className={inputClass}
-                  />
-                </div>
-
-                {/* Duration quick-chips */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-1 text-[10px] font-medium text-muted-foreground">Duration:</span>
-                  {DURATION_QUICK_CHIPS.map((dur) => (
-                    <button
-                      key={dur}
-                      type="button"
-                      onClick={() => update(r.key, { duration: dur })}
-                      className={cn(
-                        "rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                        r.duration === dur
-                          ? "border-primary bg-primary/10 font-semibold text-primary"
-                          : "border-border bg-background text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {dur}
-                    </button>
-                  ))}
-                </div>
-
-                <Input
-                  aria-label="Special instructions"
-                  value={r.notes}
-                  placeholder="Optional patient instructions (e.g. Take with warm water; stop if rash)"
-                  onChange={(e) => update(r.key, { notes: e.target.value })}
-                  className={inputClass}
-                />
-
-                {/* Regulatory Callouts */}
-                {cls?.blocked && (
-                  <div role="alert" className="flex items-start gap-2 rounded-lg bg-[#DC2626] px-2.5 py-2 text-[11px] font-medium text-white">
-                    <Ban className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    <span>
-                      <strong>Hard Blocked:</strong> {cls.reason} Remove this medication to publish.
-                    </span>
-                  </div>
-                )}
-
-                {cls && !cls.blocked && cls.requiresRnAttestation && (
-                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#D97706]/50 bg-white px-2.5 py-2 text-[11px] text-[#92400E]">
-                    <input
-                      type="checkbox"
-                      checked={r.rnAttested}
-                      onChange={(e) => update(r.key, { rnAttested: e.target.checked })}
-                      className="mt-0.5 size-3.5 rounded accent-[#D97706]"
+              <li key={r.key}>
+                <MedicineRowEditor
+                  index={i}
+                  value={r}
+                  onChange={(patch) => update(r.key, patch)}
+                  onRemove={() => remove(r.key)}
+                  autoFocusName={!r.medicine && i === rows.length - 1}
+                  headerExtra={cls ? <TpgBadge schedule={cls.schedule} /> : null}
+                  tone={cls?.blocked ? "blocked" : cls?.requiresRnAttestation ? "warning" : "default"}
+                >
+                  <div className="mt-3">
+                    <label className="text-xs font-semibold text-muted-foreground" htmlFor={`${r.key}-generic`}>
+                      Generic salt <span className="font-normal">(optional)</span>
+                    </label>
+                    <Input
+                      id={`${r.key}-generic`}
+                      value={r.genericName}
+                      placeholder="Generic salt"
+                      onChange={(e) => update(r.key, { genericName: e.target.value })}
+                      className={cn(inputClass, "mt-1")}
                     />
-                    <span>
-                      <strong>TPG 2020 §4.3 RN-Present Injectable Attestation:</strong> I confirm a qualified Nivar RN
-                      is at bedside ({hasBedsideRn ? "RN on-site" : "verify RN presence"}) with 15-min post-dose
-                      observation.
-                    </span>
-                  </label>
-                )}
+                  </div>
 
-                {cls && !cls.blocked && !cls.requiresRnAttestation && (cls.schedule === "list_a" || cls.schedule === "list_b") && (
-                  <p className="text-[11px] text-muted-foreground">{cls.reason}</p>
-                )}
+                  {/* Regulatory Callouts */}
+                  {cls?.blocked && (
+                    <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-[#DC2626] px-2.5 py-2 text-[11px] font-medium text-white">
+                      <Ban className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span>
+                        <strong>Hard Blocked:</strong> {cls.reason} Remove this medication to publish.
+                      </span>
+                    </div>
+                  )}
+
+                  {cls && !cls.blocked && cls.requiresRnAttestation && (
+                    <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-lg border border-[#D97706]/50 bg-white px-2.5 py-2 text-[11px] text-[#92400E]">
+                      <input
+                        type="checkbox"
+                        checked={r.rnAttested}
+                        onChange={(e) => update(r.key, { rnAttested: e.target.checked })}
+                        className="mt-0.5 size-5 rounded accent-[#D97706] md:size-3.5"
+                      />
+                      <span>
+                        <strong>TPG 2020 §4.3 RN-Present Injectable Attestation:</strong> I confirm a qualified Nivar RN
+                        is at bedside ({hasBedsideRn ? "RN on-site" : "verify RN presence"}) with 15-min post-dose
+                        observation.
+                      </span>
+                    </label>
+                  )}
+
+                  {cls && !cls.blocked && !cls.requiresRnAttestation && (cls.schedule === "list_a" || cls.schedule === "list_b") && (
+                    <p className="mt-2 text-[11px] text-muted-foreground">{cls.reason}</p>
+                  )}
+                </MedicineRowEditor>
               </li>
             );
           })}
@@ -681,7 +496,6 @@ export function ReportEditor({
   const { draft, setDraft, saveState, restoredLocal, canDraft, canPublish, flush, publish, busy } = report;
 
   // Progressive disclosure toggles (keeps form lean & uncluttered!)
-  const [showMoreDx, setShowMoreDx] = useState(false);
   const [icdOpen, setIcdOpen] = useState(false);
   const [icdQuery, setIcdQuery] = useState("");
   const [detailedSoapOpen, setDetailedSoapOpen] = useState(() =>
@@ -708,20 +522,11 @@ export function ReportEditor({
     plan: useId(),
     followUp: useId(),
     advice: useId(),
-    rx: useId(),
   };
 
-  const suggestions = useMemo(() => suggestedDiagnoses(booking), [booking]);
   const customer = populated(booking.customer);
   const nurse = populated(booking.nurse);
   const hasBedsideRn = Boolean(booking.nurse && ["arrived", "testing", "consult"].includes(booking.status));
-
-  // Prioritize vitals-suggested diagnoses in top 4 chips
-  const orderedDxPicks = useMemo(() => {
-    const sug = DIAGNOSIS_PICKS.filter((d) => suggestions.has(d));
-    const rest = DIAGNOSIS_PICKS.filter((d) => !suggestions.has(d));
-    return [...sug, ...rest];
-  }, [suggestions]);
 
   const medicines = useMemo(() => draft.prescription.filter((r) => r.medicine.trim()), [draft.prescription]);
   const rxValidation = useMemo(
@@ -761,9 +566,10 @@ export function ReportEditor({
   if (!diagnosisReady) publishBlockers.push("Diagnosis is required before signing");
   if (!rxSafe) publishBlockers.push("Prohibited Schedule X / NDPS medication must be removed");
 
+  // ICD-10 codes are only listed once the doctor types a search: no default suggestions.
   const filteredIcd = useMemo(() => {
     const q = icdQuery.trim().toLowerCase();
-    if (!q) return ICD10_CATALOG.slice(0, 6);
+    if (!q) return [];
     return ICD10_CATALOG.filter(
       (c) => c.code.toLowerCase().includes(q) || c.label.toLowerCase().includes(q),
     ).slice(0, 8);
@@ -1055,12 +861,12 @@ export function ReportEditor({
                   const v = e.target.value;
                   setDraft((d) => ({ ...d, soap: { ...d.soap, chiefComplaint: v } }));
                 }}
-                placeholder="Primary presenting symptom & duration (e.g. Fever with cough for 2 days)..."
-                className="min-h-[58px] bg-card text-xs leading-relaxed"
+                placeholder="Symptoms, duration, relevant history"
+                className="min-h-[58px] bg-card leading-relaxed md:text-xs"
               />
             </div>
 
-            {/* Primary Diagnosis + Top 4 Chips + Collapsible ICD-10 */}
+            {/* Diagnosis (plain free text) + optional ICD-10 search */}
             <div>
               <FieldLabel htmlFor={ids.diagnosis} hint="Required to publish">
                 Diagnosis
@@ -1070,43 +876,19 @@ export function ReportEditor({
                 ref={diagnosisRef}
                 value={draft.diagnosis}
                 aria-invalid={diagnosisError || undefined}
-                placeholder="e.g. Stage 1 hypertension / Acute viral fever"
+                placeholder="Diagnosis"
                 onChange={(e) => {
                   setDiagnosisError(false);
                   const value = e.target.value;
                   setDraft((d) => ({ ...d, diagnosis: value }));
                 }}
-                className="h-9 bg-card text-sm font-semibold"
+                className="h-11 bg-card font-semibold md:h-9 md:text-sm"
               />
               {diagnosisError && (
                 <p className="mt-1 flex items-center gap-1 text-xs text-destructive">
                   <AlertCircle className="size-3.5" /> Enter a provisional or confirmed diagnosis before publishing.
                 </p>
               )}
-
-              {/* Top 4 Vitals-Smart Chips + More Toggle */}
-              <div className="mt-2 flex flex-wrap items-center gap-1">
-                {(showMoreDx ? orderedDxPicks : orderedDxPicks.slice(0, 4)).map((d) => (
-                  <Chip
-                    key={d}
-                    active={draft.diagnosis === d}
-                    suggested={suggestions.has(d)}
-                    onClick={() => {
-                      setDiagnosisError(false);
-                      setDraft((x) => ({ ...x, diagnosis: x.diagnosis === d ? "" : d }));
-                    }}
-                  >
-                    {d}
-                  </Chip>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setShowMoreDx((v) => !v)}
-                  className="inline-flex h-7 items-center rounded-full px-2 text-[11px] font-semibold text-primary hover:bg-muted"
-                >
-                  {showMoreDx ? "Less" : `+${orderedDxPicks.length - 4} more`}
-                </button>
-              </div>
 
               {/* Collapsible Searchable ICD-10 Picker */}
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -1115,7 +897,8 @@ export function ReportEditor({
                     key={code}
                     type="button"
                     onClick={() => toggleIcd(code)}
-                    className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 font-mono text-[10.5px] font-semibold text-white"
+                    aria-label={`Remove ICD-10 code ${code}`}
+                    className="nv-touch inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 font-mono text-[10.5px] font-semibold text-white"
                   >
                     {code} <X className="size-2.5" />
                   </button>
@@ -1123,7 +906,8 @@ export function ReportEditor({
                 <button
                   type="button"
                   onClick={() => setIcdOpen((v) => !v)}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-border bg-muted/40 px-2 text-[11px] font-medium text-foreground hover:bg-muted"
+                  aria-expanded={icdOpen}
+                  className="nv-touch inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-border bg-muted/40 px-2 text-[11px] font-medium text-foreground hover:bg-muted"
                 >
                   <Plus className="size-3" /> {icdOpen ? "Hide ICD-10" : "Add ICD-10 code"}
                 </button>
@@ -1136,11 +920,12 @@ export function ReportEditor({
                     <Input
                       value={icdQuery}
                       onChange={(e) => setIcdQuery(e.target.value)}
-                      placeholder="Search ICD-10 (e.g. I10, diabetes, fever, chest pain)..."
-                      className="h-8 bg-card pl-8 text-xs"
+                      aria-label="Search ICD-10 codes"
+                      placeholder="Search ICD-10 by code or name"
+                      className="h-11 bg-card pl-8 md:h-8 md:text-xs"
                     />
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1">
+                  <div className={cn("flex flex-wrap gap-1", filteredIcd.length > 0 && "mt-2")}>
                     {filteredIcd.map((entry) => {
                       const active = draft.icd10Codes.includes(entry.code);
                       return (
@@ -1150,7 +935,7 @@ export function ReportEditor({
                           onClick={() => toggleIcd(entry.code)}
                           title={entry.label}
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                            "nv-touch inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors",
                             active
                               ? "border-primary bg-primary text-white"
                               : "border-border bg-card text-foreground hover:bg-muted",
@@ -1318,7 +1103,6 @@ export function ReportEditor({
             {/* Hero: e-Rx Builder with 1-Tap Indian Dosage Schedule Pills */}
             <RxBuilder
               rows={draft.prescription}
-              listId={ids.rx}
               hasBedsideRn={hasBedsideRn}
               onChange={(prescription) => setDraft((d) => ({ ...d, prescription }))}
             />
@@ -1851,19 +1635,7 @@ export function ReportEditor({
                     <span className="font-display text-base leading-none normal-case italic">℞</span>
                     Prescription ({medicines.length})
                   </p>
-                  <PrescriptionTimetable
-                    compact
-                    items={medicines.map((r) => ({
-                      medicine: r.medicine,
-                      genericName: r.genericName || undefined,
-                      dosage: r.dosage,
-                      frequency: r.frequency,
-                      duration: r.duration,
-                      route: r.route || undefined,
-                      timing: r.timing || undefined,
-                      notes: r.notes || undefined,
-                    }))}
-                  />
+                  <PrescribedMedicineList items={medicines} />
                 </div>
 
                 {/* Labs & Advice */}
@@ -2046,13 +1818,12 @@ export function ReportEditor({
               {medicines.length > 0 ? (
                 <ul className="mt-1 flex flex-col gap-1">
                   {medicines.map((r) => (
-                    <li key={r.key} className="text-foreground">
-                      <strong>{r.medicine.toUpperCase()}</strong>
-                      {r.genericName ? ` (${r.genericName})` : ""}
-                      {[r.dosage, r.route, r.frequency ? frequencyLabel(r.frequency) : "", r.timing, r.duration]
-                        .filter(Boolean)
-                        .map((part) => ` · ${part}`)
-                        .join("")}
+                    <li key={r.key} className="break-words text-foreground">
+                      <strong>{r.medicine.trim()}</strong>
+                      {r.genericName.trim() && r.genericName.trim().toLowerCase() !== r.medicine.trim().toLowerCase()
+                        ? ` (${r.genericName.trim()})`
+                        : ""}
+                      {medicineScheduleLine(r) ? ` — ${medicineScheduleLine(r)}` : ""}
                     </li>
                   ))}
                 </ul>

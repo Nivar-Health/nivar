@@ -292,7 +292,7 @@ export function CallbackNriFlow({
                 id={`${uid}-phone`}
                 type="tel"
                 inputMode="numeric"
-                placeholder="98765 43210"
+                placeholder="10-digit mobile number"
                 value={groupDigits(phone)}
                 onChange={(e) => {
                   setPhone(phoneDigits(e.target.value));
@@ -316,7 +316,7 @@ export function CallbackNriFlow({
                 setOverseasContact(e.target.value);
                 setError(null);
               }}
-              placeholder="e.g. +1 (415) 555-0192 or +44 7700 900123 / name@email.com"
+              placeholder="Phone with country code, or email"
               className={inputClass}
             />
             <p className="text-caption text-muted-foreground">
@@ -334,7 +334,7 @@ export function CallbackNriFlow({
               id={`${uid}-need`}
               value={need}
               onChange={(e) => setNeed(e.target.value)}
-              placeholder="e.g. Heart Check, Monthly parent vitals, ECG"
+              placeholder="What do you need help with?"
               className={inputClass}
             />
           </div>
@@ -367,7 +367,7 @@ export function CallbackNriFlow({
               id={`${uid}-area`}
               value={area}
               onChange={(e) => setArea(e.target.value)}
-              placeholder="e.g. HSR Sector 3, Prestige Ferns"
+              placeholder="Society or area"
               className={inputClass}
             />
           </div>
@@ -381,7 +381,7 @@ export function CallbackNriFlow({
               maxLength={6}
               value={pincode}
               onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="560102"
+              placeholder="6-digit pincode"
               className={cn(inputClass, "tabular")}
             />
           </div>

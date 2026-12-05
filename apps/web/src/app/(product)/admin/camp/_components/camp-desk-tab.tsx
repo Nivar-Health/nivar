@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Clock,
   Droplets,
-  ExternalLink,
   FileText,
   HeartPulse,
   IndianRupee,
@@ -28,7 +27,6 @@ import {
   Upload,
   UserCheck,
   UserPlus,
-  Video,
   X,
   XCircle,
 } from "lucide-react";
@@ -71,6 +69,7 @@ import {
   type CampSlotDto,
 } from "@/lib/camp-types";
 import { useSocketEvent } from "@/lib/socket";
+import { type CampDoctorOption, DoctorAssignPicker, DoctorChoiceList, type DoctorLoad, saveDoctorAssignment } from "./doctor-assign";
 import type { Gender, SugarType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -79,12 +78,6 @@ interface CampDeskTabProps {
   role: "admin" | "nurse" | "doctor";
   initialRegistrationId?: string | null;
   onStatsMutated?: () => void;
-}
-
-interface CampDoctorOption {
-  id: string;
-  name: string;
-  specialization: string | null;
 }
 
 interface RegistrationsResponse {
@@ -232,6 +225,29 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
     const reportsReady = active.filter((r) => r.status === "report_ready" || r.status === "completed").length;
     return { total: active.length, checkedIn, waitingDoctor, bloodDrawn, reportsReady };
   }, [registrations]);
+
+  // Each doctor's active patients, shown beside their name wherever a doctor is picked.
+  const doctorLoad = useMemo<DoctorLoad>(() => {
+    const load: DoctorLoad = {};
+    for (const r of registrations) {
+      if (r.status === "cancelled" || !r.assignedDoctorId) continue;
+      load[r.assignedDoctorId] = (load[r.assignedDoctorId] ?? 0) + 1;
+    }
+    return load;
+  }, [registrations]);
+  const unassignedCount = useMemo(
+    () => registrations.filter((r) => r.status !== "cancelled" && !r.assignedDoctorId).length,
+    [registrations],
+  );
+
+  /** Optimistic doctor change on one queue row (the server refresh follows). */
+  const setRowDoctor = (registrationId: string, doctorId: string | null, doctorName: string | null) => {
+    setRegistrations((prev) =>
+      prev.map((r) =>
+        r.id === registrationId ? { ...r, assignedDoctorId: doctorId, assignedDoctorName: doctorName } : r,
+      ),
+    );
+  };
 
   const handleOmniLookup = async (raw: string) => {
     const q = raw.trim();
@@ -385,7 +401,12 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
                 onClick={() => setBulkAssignOpen(true)}
               >
                 <Stethoscope className="size-4 text-indigo-700" />
-                Assign Doctor
+                Assign doctor
+                {unassignedCount > 0 && (
+                  <span className="ml-0.5 rounded-full bg-indigo-700 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white tabular-nums">
+                    {unassignedCount}
+                  </span>
+                )}
               </Button>
             )}
 
@@ -611,10 +632,24 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
                         )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1">
-                        {reg.assignedDoctorName && (
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-900 ring-1 ring-indigo-200">
-                            {reg.assignedDoctorName}
-                          </span>
+                        {role === "admin" && reg.status !== "cancelled" ? (
+                          <DoctorAssignPicker
+                            campId={campId}
+                            registrationId={reg.id}
+                            patientName={reg.patientName}
+                            assignedDoctorId={reg.assignedDoctorId ?? null}
+                            assignedDoctorName={reg.assignedDoctorName ?? null}
+                            doctors={doctors}
+                            load={doctorLoad}
+                            onChange={(id, name) => setRowDoctor(reg.id, id, name)}
+                            onSaved={() => void refreshAfterMutation()}
+                          />
+                        ) : (
+                          reg.assignedDoctorName && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-900 ring-1 ring-indigo-200">
+                              {reg.assignedDoctorName}
+                            </span>
+                          )
                         )}
                         {(reg.prescriptions?.length ?? 0) > 0 && (
                           <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
@@ -720,7 +755,8 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
           campId={campId}
           camp={camp}
           doctors={doctors}
-          unassignedCount={registrations.filter((r) => r.status !== "cancelled" && !r.assignedDoctorId).length}
+          load={doctorLoad}
+          unassignedCount={unassignedCount}
           onAssigned={() => void refreshAfterMutation()}
         />
       )}
@@ -732,6 +768,7 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
         camp={camp}
         role={role}
         doctors={doctors}
+        doctorLoad={doctorLoad}
         registration={selectedReg}
         qrVerified={Boolean(selectedReg && qrVerifiedId === selectedReg.id)}
         catalog={catalog}
@@ -1053,11 +1090,11 @@ function WalkInModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="wi-name" className="text-xs">Resident Full Name *</Label>
-              <Input id="wi-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Suresh Rao" className="mt-1" />
+              <Input id="wi-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" className="mt-1" />
             </div>
             <div>
               <Label htmlFor="wi-phone" className="text-xs">10-Digit Mobile *</Label>
-              <Input id="wi-phone" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98450 12345" className="mt-1" />
+              <Input id="wi-phone" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="10-digit mobile number" className="mt-1" />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -1086,7 +1123,7 @@ function WalkInModal({
                   list="wi-towers-list"
                   value={tower}
                   onChange={(e) => setTower(e.target.value)}
-                  placeholder="Tower A"
+                  placeholder="Tower"
                   className="mt-1"
                 />
                 <datalist id="wi-towers-list">
@@ -1097,7 +1134,7 @@ function WalkInModal({
               </div>
               <div>
                 <Label htmlFor="wi-flat" className="text-xs">Flat No.</Label>
-                <Input id="wi-flat" value={flat} onChange={(e) => setFlat(e.target.value)} placeholder="A-402" className="mt-1" />
+                <Input id="wi-flat" value={flat} onChange={(e) => setFlat(e.target.value)} placeholder="Flat no." className="mt-1" />
               </div>
             </div>
           </div>
@@ -1105,7 +1142,7 @@ function WalkInModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="wi-email" className="text-xs">Email (optional, link-only report)</Label>
-              <Input id="wi-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="resident@email.com" className="mt-1" />
+              <Input id="wi-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email (optional)" className="mt-1" />
             </div>
             <div>
               <Label htmlFor="wi-fasting" className="text-xs">Fasting Status</Label>
@@ -1335,6 +1372,7 @@ function BulkAssignDoctorDialog({
   campId,
   camp,
   doctors,
+  load,
   unassignedCount,
   onAssigned,
 }: {
@@ -1343,38 +1381,37 @@ function BulkAssignDoctorDialog({
   campId: string;
   camp: CampPublicDto | null;
   doctors: CampDoctorOption[];
+  load: DoctorLoad;
   unassignedCount: number;
   onAssigned: () => void;
 }) {
-  const [doctorId, setDoctorId] = useState(() => camp?.defaultDoctorId ?? doctors[0]?.id ?? "");
-  const [meetUrl, setMeetUrl] = useState(() => camp?.defaultMeetUrl ?? "");
+  const [doctorId, setDoctorId] = useState<string | null>(
+    () => camp?.defaultDoctorId ?? (doctors.length === 1 ? doctors[0]!.id : null),
+  );
   const [busy, setBusy] = useState(false);
+  const doctor = doctors.find((d) => d.id === doctorId) ?? null;
 
   const handleBulkAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!doctorId) {
-      toast.error("Select a doctor to assign");
+      toast.error("Pick a doctor first");
       return;
     }
     setBusy(true);
     try {
       const res = await api.post<{ updatedCount: number; doctorName: string }>(
         `/admin/camps/${campId}/registrations/assign-doctor`,
-        {
-          doctorId,
-          assignUnassigned: true,
-          ...(meetUrl.trim() ? { consultMeetUrl: meetUrl.trim() } : {}),
-        },
+        { doctorId, assignUnassigned: true },
       );
       toast.success(
         res.updatedCount > 0
-          ? `Assigned ${res.updatedCount} unassigned resident(s) to ${res.doctorName}`
-          : "All active camp residents already have an assigned doctor",
+          ? `${res.updatedCount} patient${res.updatedCount === 1 ? "" : "s"} assigned to ${res.doctorName}`
+          : "Everyone already has a doctor",
       );
       onOpenChange(false);
       onAssigned();
     } catch (err) {
-      toast.error("Could not bulk-assign doctor", { description: errorMessage(err) });
+      toast.error("Could not assign doctor", { description: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -1382,54 +1419,41 @@ function BulkAssignDoctorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Stethoscope className="size-4 text-indigo-700" />
-            Assign Camp Doctor to Unassigned Residents
+            Assign a doctor
           </DialogTitle>
           <DialogDescription>
-            {unassignedCount} visible active resident{unassignedCount === 1 ? "" : "s"} currently have no doctor assigned. You can also assign or override per patient inside any station drawer.
+            {unassignedCount > 0
+              ? `${unassignedCount} patient${unassignedCount === 1 ? " has" : "s have"} no doctor yet. Pick one doctor for all of them. To change one patient, tap their doctor in the queue.`
+              : "Everyone in the queue has a doctor. To change one patient, tap their doctor in the queue."}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={(e) => void handleBulkAssign(e)} className="space-y-4">
-          <div>
-            <Label className="text-xs">Doctor *</Label>
-            <select
-              required
-              value={doctorId}
-              onChange={(e) => setDoctorId(e.target.value)}
-              className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
-            >
-              <option value="">Select a doctor...</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {d.specialization ? ` · ${d.specialization}` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <Label className="text-xs">Google Meet Live Consult URL (optional)</Label>
-            <Input
-              type="url"
-              value={meetUrl}
-              onChange={(e) => setMeetUrl(e.target.value)}
-              placeholder="https://meet.google.com/abc-defg-hij"
-              className="mt-1 h-9 text-xs"
-            />
-          </div>
+          <DoctorChoiceList
+            name="Doctor"
+            doctors={doctors}
+            load={load}
+            selectedId={doctorId}
+            onSelect={(d) => setDoctorId(d.id)}
+          />
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className="h-11" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !doctorId} className="bg-[#014C5E] text-white hover:bg-[#013A48]">
+            <Button
+              type="submit"
+              disabled={busy || !doctorId || unassignedCount === 0}
+              className="h-11 bg-[#014C5E] text-white hover:bg-[#013A48]"
+            >
               {busy && <Loader2 className="mr-1.5 size-4 animate-spin" />}
-              Assign All Unassigned
+              {doctor && unassignedCount > 0
+                ? `Assign ${unassignedCount} to ${doctor.name}`
+                : "Assign unassigned patients"}
             </Button>
           </DialogFooter>
         </form>
@@ -1446,6 +1470,7 @@ function PatientStationSheet({
   camp,
   role,
   doctors,
+  doctorLoad,
   registration,
   qrVerified,
   catalog,
@@ -1456,6 +1481,7 @@ function PatientStationSheet({
   camp: CampPublicDto | null;
   role: "admin" | "nurse" | "doctor";
   doctors: CampDoctorOption[];
+  doctorLoad: DoctorLoad;
   registration: AdminCampRegistrationDto | null;
   qrVerified: boolean;
   catalog: CampCatalogItemDto[];
@@ -1539,9 +1565,9 @@ function PatientStationSheet({
     () => (registration?.labSample?.tubeTypes?.length ? registration.labSample.tubeTypes : ["EDTA"]),
   );
 
-  // Admin: Doctor Assignment & Google Meet + Separate 12-Lead ECG Upload
-  const [assignedDocId, setAssignedDocId] = useState(() => registration?.assignedDoctorId ?? "");
-  const [customMeetUrl, setCustomMeetUrl] = useState(() => registration?.consultMeetUrl ?? "");
+  // Admin: doctor assignment (saves on tap) + separate 12-lead ECG upload
+  const [assignedDocId, setAssignedDocId] = useState<string | null>(() => registration?.assignedDoctorId ?? null);
+  const [assigningDocId, setAssigningDocId] = useState<string | null>(null);
   const [ecgFile, setEcgFile] = useState<File | null>(null);
   const [ecgHr, setEcgHr] = useState(() =>
     registration?.latestEcg?.heartRateBpm != null ? String(registration.latestEcg.heartRateBpm) : "",
@@ -1854,7 +1880,7 @@ function PatientStationSheet({
                         id="ed-reason"
                         value={editReason}
                         onChange={(e) => setEditReason(e.target.value)}
-                        placeholder="e.g. name misheard at the desk"
+                        placeholder="Reason for the change"
                         className="mt-1 h-9 text-sm"
                       />
                     </div>
@@ -2215,7 +2241,7 @@ function PatientStationSheet({
                     <Input
                       value={overrideReason}
                       onChange={(e) => setOverrideReason(e.target.value)}
-                      placeholder="e.g. Senior resident courtesy discount / RWA waiver"
+                      placeholder="Reason for the waiver"
                       className="mt-1 h-8 bg-white text-xs"
                     />
                   </div>
@@ -2510,39 +2536,39 @@ function PatientStationSheet({
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <div>
                 <Label className="text-[11px]">SpO₂ (%)</Label>
-                <Input type="number" min={50} max={100} value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="98" className="mt-1 h-8 text-xs" />
+                <Input type="number" min={50} max={100} value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="%" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">Weight (kg)</Label>
-                <Input type="number" step="0.1" value={weightKg} onChange={(e) => setWeightKg(e.target.value)} placeholder="68.5" className="mt-1 h-8 text-xs" />
+                <Input type="number" step="0.1" value={weightKg} onChange={(e) => setWeightKg(e.target.value)} placeholder="kg" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">Height (cm)</Label>
-                <Input type="number" step="0.5" min={40} max={250} value={heightCm} onChange={(e) => setHeightCm(e.target.value)} placeholder="170" className="mt-1 h-8 text-xs" />
+                <Input type="number" step="0.5" min={40} max={250} value={heightCm} onChange={(e) => setHeightCm(e.target.value)} placeholder="cm" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">BP Systolic</Label>
-                <Input type="number" value={bpSys} onChange={(e) => setBpSys(e.target.value)} placeholder="122" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={bpSys} onChange={(e) => setBpSys(e.target.value)} placeholder="mmHg" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">BP Diastolic</Label>
-                <Input type="number" value={bpDia} onChange={(e) => setBpDia(e.target.value)} placeholder="78" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={bpDia} onChange={(e) => setBpDia(e.target.value)} placeholder="mmHg" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">Instant Sugar (mg/dL)</Label>
-                <Input type="number" value={sugar} onChange={(e) => setSugar(e.target.value)} placeholder="104" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={sugar} onChange={(e) => setSugar(e.target.value)} placeholder="mg/dL" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">BP Reading #2 Sys (opt)</Label>
-                <Input type="number" value={bpSys2} onChange={(e) => setBpSys2(e.target.value)} placeholder="Avg w/ #1" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={bpSys2} onChange={(e) => setBpSys2(e.target.value)} placeholder="Optional" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">BP Reading #2 Dia (opt)</Label>
-                <Input type="number" value={bpDia2} onChange={(e) => setBpDia2(e.target.value)} placeholder="Avg w/ #1" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={bpDia2} onChange={(e) => setBpDia2(e.target.value)} placeholder="Optional" className="mt-1 h-8 text-xs" />
               </div>
               <div>
                 <Label className="text-[11px]">Pulse (bpm, opt)</Label>
-                <Input type="number" value={pulse} onChange={(e) => setPulse(e.target.value)} placeholder="74" className="mt-1 h-8 text-xs" />
+                <Input type="number" value={pulse} onChange={(e) => setPulse(e.target.value)} placeholder="bpm" className="mt-1 h-8 text-xs" />
               </div>
             </div>
 
@@ -2581,11 +2607,11 @@ function PatientStationSheet({
             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <Label className="text-[11px]">Temp (°F, opt)</Label>
-                <Input type="number" step="0.1" value={tempF} onChange={(e) => setTempF(e.target.value)} placeholder="98.4" className="mt-1 h-8 text-xs" />
+                <Input type="number" step="0.1" value={tempF} onChange={(e) => setTempF(e.target.value)} placeholder="°F" className="mt-1 h-8 text-xs" />
               </div>
               <div className="sm:col-span-2">
                 <Label className="text-[11px]">Nurse Vitals Notes (optional)</Label>
-                <Input value={nurseNotes} onChange={(e) => setNurseNotes(e.target.value)} placeholder="e.g. Rested 5 mins, sterile lancet used" className="mt-1 h-8 text-xs" />
+                <Input value={nurseNotes} onChange={(e) => setNurseNotes(e.target.value)} placeholder="Optional" className="mt-1 h-8 text-xs" />
               </div>
             </div>
 
@@ -2655,7 +2681,7 @@ function PatientStationSheet({
                   <Input
                     value={chiefComplaints}
                     onChange={(e) => setChiefComplaints(e.target.value)}
-                    placeholder="e.g. Fatigue, family history of diabetes"
+                    placeholder="Symptoms or history (optional)"
                     className="mt-1 h-8 text-xs"
                   />
                 </div>
@@ -2674,7 +2700,7 @@ function PatientStationSheet({
                   <Input
                     value={fastingGuidance}
                     onChange={(e) => setFastingGuidance(e.target.value)}
-                    placeholder="e.g. Non-fasting HbA1c & Thyroid cleared for single draw"
+                    placeholder="Note for the lab (optional)"
                     className="mt-1 h-8 text-xs"
                   />
                 </div>
@@ -2813,7 +2839,7 @@ function PatientStationSheet({
                   <Input
                     value={tubeId}
                     onChange={(e) => setTubeId(e.target.value)}
-                    placeholder="SS-TUBE-014"
+                    placeholder="Tube ID"
                     className="mt-1 h-9 bg-white font-mono text-xs"
                   />
                 </div>
@@ -2914,83 +2940,74 @@ function PatientStationSheet({
             </section>
           )}
 
-          {/* ADMIN: Doctor Assignment & Google Meet Link */}
+          {/* ADMIN: consulting doctor (tap a doctor to assign; saves at once) */}
           {role === "admin" && registration.status !== "cancelled" && (
             <section className="rounded-xl border border-indigo-200 bg-indigo-50/35 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-indigo-950">
-                  <Video className="size-4 text-indigo-700" />
-                  Doctor Assignment &amp; Google Meet
+                  <Stethoscope className="size-4 text-indigo-700" />
+                  Consulting doctor
                 </h3>
                 {(registration.prescriptions?.length ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
                     <FileText className="size-3" />
-                    {registration.prescriptions!.length} Rx Signed
+                    {registration.prescriptions!.length} Rx signed
                   </span>
                 )}
               </div>
+              <p className="mt-1 text-xs text-indigo-950/70">Tap a doctor to assign. It saves straight away.</p>
 
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <Label className="text-[11px]">Assigned Consulting Doctor</Label>
-                  <select
-                    value={assignedDocId}
-                    onChange={(e) => setAssignedDocId(e.target.value)}
-                    className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs"
-                  >
-                    <option value="">Unassigned</option>
-                    {doctors.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                        {d.specialization ? ` · ${d.specialization}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <Label className="text-[11px]">Google Meet URL (overrides camp default)</Label>
-                  <Input
-                    type="url"
-                    value={customMeetUrl}
-                    onChange={(e) => setCustomMeetUrl(e.target.value)}
-                    placeholder={camp?.defaultMeetUrl || "https://meet.google.com/abc-defg-hij"}
-                    className="mt-1 h-8 bg-white text-xs"
-                  />
-                </div>
+              <div className="mt-3">
+                <DoctorChoiceList
+                  name="Consulting doctor"
+                  doctors={doctors}
+                  load={doctorLoad}
+                  selectedId={assignedDocId}
+                  busyId={assigningDocId}
+                  onSelect={(d) => {
+                    if (d.id === assignedDocId) return;
+                    const prev = assignedDocId;
+                    setAssignedDocId(d.id);
+                    setAssigningDocId(d.id);
+                    void saveDoctorAssignment(campId, registration.id, d.id)
+                      .then(() => {
+                        toast.success(`${registration.patientName} → ${d.name}`);
+                        onMutated();
+                      })
+                      .catch((err) => {
+                        setAssignedDocId(prev);
+                        toast.error("Could not assign doctor", { description: errorMessage(err) });
+                      })
+                      .finally(() => setAssigningDocId(null));
+                  }}
+                />
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button
+              {assignedDocId && (
+                <button
                   type="button"
-                  size="sm"
-                  disabled={busyStep !== null}
-                  className="h-8 bg-indigo-700 text-xs text-white hover:bg-indigo-800"
-                  onClick={() =>
-                    void runAction("assign-doctor", async () => {
-                      await api.patch(`/admin/camps/${campId}/registrations/${registration.id}/assign-doctor`, {
-                        doctorId: assignedDocId || null,
-                        consultMeetUrl: customMeetUrl.trim() || null,
-                      });
-                      toast.success("Doctor assignment & Meet link updated");
-                    })
-                  }
+                  disabled={assigningDocId !== null}
+                  onClick={() => {
+                    const prev = assignedDocId;
+                    setAssignedDocId(null);
+                    setAssigningDocId("none");
+                    void saveDoctorAssignment(campId, registration.id, null)
+                      .then(() => {
+                        toast.success("Doctor removed");
+                        onMutated();
+                      })
+                      .catch((err) => {
+                        setAssignedDocId(prev);
+                        toast.error("Could not remove doctor", { description: errorMessage(err) });
+                      })
+                      .finally(() => setAssigningDocId(null));
+                  }}
+                  className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-white hover:text-foreground focus-ring"
                 >
-                  {busyStep === "assign-doctor" && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
-                  Save Doctor Assignment
-                </Button>
-                {registration.consultMeetUrl && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 gap-1 bg-white text-xs"
-                    onClick={() => window.open(registration.consultMeetUrl!, "_blank", "noopener,noreferrer")}
-                  >
-                    <ExternalLink className="size-3" />
-                    Open Meet
-                  </Button>
-                )}
-              </div>
+                  <X className="size-3.5" aria-hidden />
+                  Remove doctor
+                </button>
+              )}
             </section>
           )}
 
@@ -3055,7 +3072,7 @@ function PatientStationSheet({
                     max={260}
                     value={ecgHr}
                     onChange={(e) => setEcgHr(e.target.value)}
-                    placeholder="74"
+                    placeholder="bpm"
                     className="mt-1 h-8 bg-white text-xs"
                   />
                 </div>
@@ -3064,7 +3081,7 @@ function PatientStationSheet({
                   <Input
                     value={ecgRhythm}
                     onChange={(e) => setEcgRhythm(e.target.value)}
-                    placeholder="e.g. Normal Sinus Rhythm"
+                    placeholder="ECG impression"
                     className="mt-1 h-8 bg-white text-xs"
                   />
                 </div>

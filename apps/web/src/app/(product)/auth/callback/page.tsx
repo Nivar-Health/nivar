@@ -204,15 +204,13 @@ function OAuthCallbackInner() {
       </div>
 
       <h1 className="mt-4 font-display text-[1.75rem] leading-tight font-semibold text-foreground">
-        Add your 10-digit mobile for nurse arrival &amp; WhatsApp updates
+        Add your mobile number
       </h1>
-      <p className="mt-2 text-small text-muted-foreground">
-        Your KSNC nurse uses this number for apartment gate approval, live arrival ETA, and doctor call backup.
-      </p>
+      <p className="mt-2 text-small text-muted-foreground">For your camp pass and WhatsApp updates.</p>
 
       <form method="post" onSubmit={handleSavePhone} className="mt-6 flex flex-col gap-4" noValidate>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="callback-phone">Bengaluru / Indian mobile number</Label>
+          <Label htmlFor="callback-phone">Mobile number</Label>
           <div
             className={cn(
               "flex h-13 items-center overflow-hidden rounded-xl border border-input bg-card transition-colors focus-within:border-ring focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:h-12",
@@ -228,7 +226,7 @@ function OAuthCallbackInner() {
               inputMode="numeric"
               autoComplete="tel-national"
               autoFocus
-              placeholder="98765 43210"
+              placeholder="10-digit mobile number"
               value={groupDigits(phone)}
               onChange={(e) => {
                 setPhone(phoneDigits(e.target.value));

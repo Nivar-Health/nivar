@@ -12,7 +12,8 @@ import {
   Sun,
 } from "lucide-react";
 import { SUGAR_TYPE_LABEL, VITAL_INFO, sugarNormalRange, vitalAssessment } from "@/lib/format";
-import { formatDosageSchedule, formatSealId } from "@/lib/pdf-report";
+import { formatSealId } from "@/lib/pdf-report";
+import { DOSE_SLOTS, doseScheduleText, dosePattern, parseDoseSlots, patientRouteText } from "@/lib/rx-dosing";
 import type { PrescriptionItem, Vitals } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -51,7 +52,7 @@ export function VerifiedRecordPill({
 }
 
 // ---------------------------------------------------------------------------
-// Visual Indian Morning · Afternoon · Night (1 — 0 — 1) Dosage Timetable Chips
+// Morning · Afternoon · Evening · Night (1-0-0-1) dose chips, from rx-dosing
 // ---------------------------------------------------------------------------
 
 export function DosageScheduleChips({
@@ -61,54 +62,57 @@ export function DosageScheduleChips({
   frequency?: string | null;
   compact?: boolean;
 }) {
-  const sched = formatDosageSchedule(frequency);
-  const hasSlots = sched.morning !== "-" || sched.afternoon !== "-" || sched.night !== "-";
+  const slots = parseDoseSlots(frequency);
+  const pattern = dosePattern(frequency);
+  const words = doseScheduleText(frequency);
 
-  if (!hasSlots) {
+  if (!slots) {
     return (
       <div className="flex flex-col gap-0.5">
         <span className="inline-flex w-fit items-center rounded-md border border-[#147A74]/35 bg-[#E6F4F3] px-2 py-0.5 font-mono text-[11px] font-bold text-[#014C5E]">
-          {sched.pattern}
+          {pattern}
         </span>
-        {!compact && <span className="text-[11px] text-muted-foreground">{sched.label}</span>}
+        {!compact && words !== pattern && <span className="text-[11px] text-muted-foreground">{words}</span>}
       </div>
     );
   }
 
-  const slots = [
-    { key: "M", title: "Morning", val: sched.morning, icon: Sun, activeCls: "border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E]" },
-    { key: "A", title: "Afternoon", val: sched.afternoon, icon: CloudSun, activeCls: "border-[#147A74]/40 bg-[#E6F4F3] text-[#014C5E]" },
-    { key: "N", title: "Night", val: sched.night, icon: Moon, activeCls: "border-[#3B82F6]/35 bg-[#EFF6FF] text-[#1E40AF]" },
+  const meta = [
+    { key: "M", icon: Sun, activeCls: "border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E]" },
+    { key: "A", icon: CloudSun, activeCls: "border-[#147A74]/40 bg-[#E6F4F3] text-[#014C5E]" },
+    { key: "E", icon: CloudSun, activeCls: "border-[#7C3AED]/30 bg-[#F3EEFF] text-[#5B21B6]" },
+    { key: "N", icon: Moon, activeCls: "border-[#3B82F6]/35 bg-[#EFF6FF] text-[#1E40AF]" },
   ] as const;
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="inline-flex flex-wrap items-center gap-1" aria-label={`Schedule ${sched.pattern}: ${sched.label}`}>
-        {slots.map((s) => {
-          const Icon = s.icon;
-          const active = s.val !== "0" && s.val !== "-";
+      <div className="inline-flex flex-wrap items-center gap-1" aria-label={`${pattern}: ${words}`}>
+        {meta.map((m, i) => {
+          const Icon = m.icon;
+          const val = slots[i];
+          const active = val !== "0" && val !== "";
           return (
             <span
-              key={s.key}
-              title={`${s.title}: ${s.val}`}
+              key={m.key}
+              title={`${DOSE_SLOTS[i]}: ${val}`}
               className={cn(
                 "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums",
-                active ? s.activeCls : "border-border/70 bg-muted/40 text-muted-foreground/65",
+                active ? m.activeCls : "border-border/70 bg-muted/40 text-muted-foreground/65",
               )}
             >
               <Icon className="size-3 shrink-0" aria-hidden />
-              <span>{s.val}</span>
+              <span>{val}</span>
             </span>
           );
         })}
       </div>
-      {!compact && <span className="text-[11px] text-muted-foreground">{sched.label}</span>}
+      {!compact && <span className="text-[11px] text-muted-foreground">{words}</span>}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Hospital-Grade Rx Table (UPPERCASE Medicine Names + Visual M-A-N Chips)
+// Rx table: plain medicine names + M-A-E-N dose chips (no route codes)
 // ---------------------------------------------------------------------------
 
 export function PrescriptionTimetable({
@@ -134,7 +138,7 @@ export function PrescriptionTimetable({
               <div className="min-w-0">
                 <p className="font-bold tracking-[0.01em] text-ink">
                   <span className="mr-1 font-mono text-muted-foreground">{idx + 1}.</span>
-                  {rx.medicine.toUpperCase()}
+                  {rx.medicine}
                 </p>
                 {rx.genericName && (
                   <p className="mt-0.5 text-[11px] text-muted-foreground">{rx.genericName}</p>
@@ -146,9 +150,9 @@ export function PrescriptionTimetable({
                     {rx.dosage}
                   </span>
                 )}
-                {rx.route && (
+                {patientRouteText(rx.route) && (
                   <span className="rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-                    {rx.route}
+                    {patientRouteText(rx.route)}
                   </span>
                 )}
               </div>
@@ -184,9 +188,9 @@ export function PrescriptionTimetable({
             <tr className="border-b border-border bg-[#F6FAFB] text-xs font-semibold text-[#014C5E] uppercase">
               <th className="w-9 py-2.5 pl-3.5">#</th>
               <th className="px-2.5 py-2.5">Medicine &amp; Composition</th>
-              <th className="px-2.5 py-2.5">Dose / Route</th>
-              <th className="px-2.5 py-2.5">Schedule (M · A · N)</th>
-              <th className="px-2.5 py-2.5">Timing</th>
+              <th className="px-2.5 py-2.5">Dose</th>
+              <th className="px-2.5 py-2.5">When (M · A · E · N)</th>
+              <th className="px-2.5 py-2.5">Food</th>
               <th className="py-2.5 pr-3.5 pl-2.5 text-right">Duration</th>
             </tr>
           </thead>
@@ -197,7 +201,7 @@ export function PrescriptionTimetable({
                   {idx + 1}
                 </td>
                 <td className="px-2.5 py-3">
-                  <p className="font-bold tracking-[0.015em] text-ink">{rx.medicine.toUpperCase()}</p>
+                  <p className="font-bold tracking-[0.015em] text-ink">{rx.medicine}</p>
                   {rx.genericName && (
                     <p className="mt-0.5 text-xs text-muted-foreground">{rx.genericName}</p>
                   )}
@@ -207,9 +211,9 @@ export function PrescriptionTimetable({
                 </td>
                 <td className="px-2.5 py-3 whitespace-nowrap">
                   <span className="font-medium text-foreground">{rx.dosage || "—"}</span>
-                  {rx.route && (
+                  {patientRouteText(rx.route) && (
                     <span className="ml-1.5 inline-flex rounded border border-border bg-muted/60 px-1.5 py-px font-mono text-[10px] font-semibold text-muted-foreground">
-                      {rx.route}
+                      {patientRouteText(rx.route)}
                     </span>
                   )}
                 </td>
@@ -242,13 +246,13 @@ export function PrescriptionTimetable({
               <div className="min-w-0">
                 <p className="text-sm font-bold tracking-[0.01em] text-ink">
                   <span className="mr-1.5 font-mono text-muted-foreground">{idx + 1}.</span>
-                  {rx.medicine.toUpperCase()}
+                  {rx.medicine}
                 </p>
                 {rx.genericName && <p className="mt-0.5 text-xs text-muted-foreground">{rx.genericName}</p>}
               </div>
-              {rx.route && (
+              {patientRouteText(rx.route) && (
                 <span className="shrink-0 rounded border border-border bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-                  {rx.route}
+                  {patientRouteText(rx.route)}
                 </span>
               )}
             </div>

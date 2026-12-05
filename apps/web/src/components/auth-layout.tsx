@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * Split sign-in layout. Desktop: dark brand panel on faint ECG paper with a single
- * trace on the left, form on the right. Mobile: single column with a slim dark brand header.
+ * trace on the left, form on the right. Mobile: a dark brand header with the logo centred, then the
+ * form on a rounded sheet.
  */
 export function AuthLayout({
   eyebrow,
@@ -75,27 +76,33 @@ export function AuthLayout({
         )}
       </aside>
 
-      {/* Mobile brand header */}
-      <header className="theme-pine relative overflow-hidden px-5 pt-5 pb-20 lg:hidden">
-        <div className="relative flex items-center justify-between">
+      {/* Mobile brand header: the logo centred on the dark ECG paper, one quiet line beneath. */}
+      <header className="theme-pine relative flex min-h-[clamp(15rem,34dvh,19rem)] flex-col justify-center overflow-hidden px-5 pt-[max(2rem,calc(env(safe-area-inset-top)+1rem))] pb-16 lg:hidden">
+        <div aria-hidden className="absolute inset-0 bg-ecg-grid-dark opacity-70" />
+        <div
+          aria-hidden
+          className="absolute -top-28 left-1/2 size-80 -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(95_214_166/0.2),transparent)]"
+        />
+        <div className="relative flex flex-col items-center text-center">
           {/* The hit area reaches 44px without moving the logo. */}
-          <Link href="/" className="relative rounded-md focus-ring before:absolute before:-inset-x-1 before:-inset-y-1.5">
-            <Logo size="sm" variant="light" />
+          <Link href="/" className="relative rounded-lg focus-ring before:absolute before:-inset-2">
+            <Logo size="lg" variant="light" />
           </Link>
-          <span className="text-sm font-medium text-muted-foreground">{eyebrow}</span>
+          <p className="mt-2.5 text-sm font-medium text-on-pine-2">{eyebrow}</p>
         </div>
         <EcgLine
           beats={3}
-          className="absolute inset-x-0 bottom-5 h-12"
-          strokeClassName="stroke-white/40"
+          className="absolute inset-x-0 bottom-6 h-12"
+          strokeClassName="stroke-white/35"
           glowClassName="stroke-signal"
           thin
         />
       </header>
 
       {/* Form column. From tablet width the form sits in the middle of the space below the header. */}
-      <main className="relative -mt-6 flex flex-1 flex-col rounded-t-3xl bg-background px-5 pt-8 pb-10 sm:px-8 md:justify-center lg:mt-0 lg:items-center lg:rounded-none lg:px-12">
-        <div className="mx-auto w-full max-w-[400px] animate-fade-up">{children}</div>
+      <main className="relative -mt-7 flex flex-1 flex-col rounded-t-[1.75rem] bg-background px-6 pt-9 pb-[max(2rem,calc(env(safe-area-inset-bottom)+1rem))] shadow-[0_-12px_32px_-20px_rgb(1_43_54/0.5)] sm:px-8 md:justify-center lg:mt-0 lg:items-center lg:rounded-none lg:px-12 lg:pb-10 lg:shadow-none">
+        {/* Phones: the column fills the sheet so a form can pin its footer to the bottom. */}
+        <div className="mx-auto flex w-full max-w-[400px] flex-1 animate-fade-up flex-col md:flex-none">{children}</div>
       </main>
     </div>
   );

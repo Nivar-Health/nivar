@@ -245,7 +245,7 @@ export function EditStaffDialog({
                     id="es-reg"
                     value={registrationNo}
                     onChange={(e) => setRegistrationNo(e.target.value)}
-                    placeholder="KMC-91402"
+                    placeholder="Registration number"
                     className="h-9 font-mono text-xs"
                   />
                 </div>
@@ -255,7 +255,7 @@ export function EditStaffDialog({
                     id="es-council"
                     value={councilName}
                     onChange={(e) => setCouncilName(e.target.value)}
-                    placeholder="Karnataka Medical Council"
+                    placeholder="Council name"
                     className="h-9"
                   />
                 </div>

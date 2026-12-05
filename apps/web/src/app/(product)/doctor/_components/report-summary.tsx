@@ -22,7 +22,6 @@ import { LogoMark } from "@/components/brand/logo";
 import { openAuthenticatedFile } from "@/components/doctor/auth-file";
 import {
   AveragedVitalsStrip,
-  PrescriptionTimetable,
   QuietSealFooter,
   ReturnPrecautionsBox,
   VerifiedRecordPill,
@@ -43,6 +42,7 @@ import { api, errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { populated, type Booking, type ClinicalReport, type Report } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PrescribedMedicineList } from "./prescribed-medicines";
 
 interface ShareResponse {
   token: string;
@@ -354,13 +354,13 @@ export function ReportSummary({
           </section>
         )}
 
-        {/* Prescription (UPPERCASE Medicine Names + Visual M · A · N Chips) */}
+        {/* Prescription: 0-1 pattern plus plain words (no route codes) */}
         <section>
           <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-[#014C5E] uppercase">
             <span className="font-display text-base leading-none normal-case italic">℞</span>
             Prescription ({report.prescription?.length ?? 0})
           </h4>
-          <PrescriptionTimetable items={report.prescription ?? []} compact />
+          <PrescribedMedicineList items={report.prescription ?? []} />
         </section>
 
         {/* Diagnostic & RN Orders */}

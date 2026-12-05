@@ -279,7 +279,7 @@ export function InlineOtp({
                 type="tel"
                 inputMode="numeric"
                 autoComplete="tel-national"
-                placeholder="98765 43210"
+                placeholder="10-digit mobile number"
                 aria-label="10-digit Indian mobile number"
                 value={groupDigits(phone)}
                 onChange={(e) => {

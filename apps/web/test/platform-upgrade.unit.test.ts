@@ -346,7 +346,7 @@ test("Decision D6: 2-tier Admin PHI masking & 15-minute Break-Glass token verifi
   assert.equal(verifyBreakGlassToken(`${unlockToken}tampered`, { adminId: "admin-1", bookingId: "booking-123", now }), false);
 });
 
-test("PDF report generator & SHA-256 canonical sealing produce valid TPG 2020 Annexure-2 PDF", () => {
+test("PDF report generator & SHA-256 canonical sealing produce a valid, uncluttered prescription PDF", () => {
   const hash1 = sha256Canonical({ b: 2, a: 1 });
   const hash2 = sha256Canonical({ a: 1, b: 2 });
   assert.equal(hash1, hash2);
@@ -377,18 +377,84 @@ test("PDF report generator & SHA-256 canonical sealing produce valid TPG 2020 An
     followUp: "Review in 4 weeks",
   });
 
-  const text = pdf.toString("utf8");
+  // WinAnsi text: one byte per character, so latin1 decoding reads "·" and "½" back exactly.
+  const text = pdf.toString("latin1");
   assert.ok(text.startsWith("%PDF-1.4\n"));
   assert.ok(text.trimEnd().endsWith("%%EOF"));
-  assert.ok(text.includes("NIVAR HEALTH"));
-  assert.ok(text.includes("Dr. Vikram Shetty \\(MBBS\\)"));
-  assert.ok(!text.includes("\\\\\\("), "parentheses must not be double-escaped in PDF stream");
-  assert.ok(text.includes("KMC-91402"));
+  assert.ok(text.includes("/Encoding /WinAnsiEncoding"));
+  assert.ok(text.includes("(Nivar Health)"));
+  assert.ok(text.includes("(Dr. Vikram Shetty)"));
+  assert.ok(text.includes("Reg. No. KMC-91402"));
   assert.ok(text.includes("Karnataka Medical Council"));
-  assert.ok(text.includes("TELMISARTAN 40 MG"), "TPG 2020 requires UPPERCASE medicine names");
-  assert.ok(text.includes("1 - 0 - 0"), "dosage timetable should render Morning-Afternoon-Night schedule");
-  assert.ok(text.includes(`Seal ID: ${formatSealId(hash1)}`), "quiet Seal ID must appear in footer");
-  assert.ok(text.includes(hash1));
+  assert.ok(text.includes("Sugar \\(fasting\\)"), "parentheses are escaped once in the PDF stream");
+  assert.ok(!text.includes("\\\\\\("), "parentheses must not be double-escaped in PDF stream");
+  assert.ok(text.includes("(Telmisartan 40 mg)"), "medicine names keep their normal case");
+  assert.ok(!text.includes("TELMISARTAN"));
+  assert.ok(text.includes("(1-0-0-0)"), "legacy 'Once daily' reads as the four-slot pattern");
+  assert.ok(text.includes("(Morning)"), "plain-words schedule sits under the pattern");
+  assert.ok(text.includes("1-0-0-1 = Morning · Afternoon · Evening · Night"), "one legend under the table");
+  assert.ok(text.includes(`Seal ${formatSealId(hash1)}`), "quiet Seal ID must appear in footer");
+  assert.ok(text.includes(`sha256:${hash1}`), "full digest is kept in the document metadata");
+  assert.ok(text.includes("Home visit nurse: Kavya Reddy"));
+  for (const clutter of ["TPG", "Annexure", "WHEN TO SEEK EMERGENCY CARE", "Consent", "list_b", "LIST_B", "Urgent:"]) {
+    assert.ok(!text.includes(clutter), `prescription must not print "${clutter}"`);
+  }
+});
+
+test("Prescription PDF: emergency line, SOS / legacy BD dosing, hidden PO route and repeated table header on page 2", () => {
+  const base = {
+    reportCode: "SHC-4K7Q2-RX2",
+    version: 2,
+    isAddendum: true,
+    addendumReason: "Post-Test Review Rx",
+    signedAt: "2026-12-06T05:12:00.000Z",
+    contentSha256: "9f4c2a1b8e7d6c5a00112233445566778899aabbccddeeff001122334f1b2e3d",
+    doctor: { name: "Dr. Ananya Nair", qualifications: "MBBS, MD", registrationNo: "KMC-82419", councilName: "State Medical Council" },
+    patient: { name: "Sunita Gupta", age: 62, gender: "female" },
+    visit: { scheduledDate: "2026-12-06", slot: "Society Health Camp", addressSummary: "Prestige Lakeside, Bengaluru" },
+    soap: { chiefComplaint: "Headache for 2 weeks", assessment: "Essential hypertension", plan: "Start BP tablet." },
+    diagnosis: "Essential hypertension",
+    summary: "Post-Test Review Rx issued during Prestige Lakeside Health Camp.",
+    advice: [],
+  };
+
+  const one = generateClinicalReportPdf({
+    ...base,
+    emergencyReferral: true,
+    prescription: [
+      { medicine: "Metformin 500 mg", dosage: "1 tablet", frequency: "BD", timing: "With food", duration: "1 month", route: "PO" },
+      { medicine: "Paracetamol 650 mg", dosage: "1 tablet", frequency: "SOS", timing: "After food", duration: "5 days" },
+      { medicine: "Spironolactone 25 mg", dosage: "1 tablet", frequency: "1/2-0-0-1/2", duration: "30 days" },
+    ],
+  }).toString("latin1");
+  assert.ok(one.includes("Urgent: go to the nearest hospital emergency now. Call 108 or 112."));
+  assert.ok(one.includes("(1-0-0-1)") && one.includes("(Morning and night)"), "legacy BD reads as 1-0-0-1, morning and night");
+  assert.ok(one.includes("(SOS)") && one.includes("(Only when needed)"));
+  assert.ok(one.includes("(½-0-0-½)"), "half doses print as the WinAnsi one-half glyph");
+  assert.ok(one.includes("(With food)") && one.includes("(1 month)"));
+  assert.ok(!/\(PO\)|\bPO\b/.test(one), "route codes are never printed");
+  assert.ok(one.includes("(Post-Test Review)"), "camp Rx stage shows under the Rx number");
+  assert.ok(!one.includes("issued during"), "generated camp placeholder summary is not printed");
+  assert.ok(!one.includes("State Medical Council"), "generic council fallback is not printed");
+  assert.ok(one.includes("(Start BP tablet.)"), "a distinct plan is kept");
+  assert.equal((one.match(/\(Diagnosis\)/g) ?? []).length, 1);
+  assert.ok(!one.includes("(Assessment)"), "assessment equal to the diagnosis is not repeated");
+  assert.ok(one.includes("/Count 1"));
+
+  const many = generateClinicalReportPdf({
+    ...base,
+    prescription: Array.from({ length: 16 }, (_, i) => ({
+      medicine: `Medicine number ${i + 1} with a fairly long brand and strength name 500 mg`,
+      dosage: "1 tablet",
+      frequency: i % 2 ? "1-0-0-1" : "0-0-0-1",
+      timing: "After food",
+      duration: "30 days",
+    })),
+  }).toString("latin1");
+  assert.ok(many.includes("/Count 2"), "many medicines flow onto a second page");
+  assert.equal((many.match(/\(Medicine\)/g) ?? []).length, 2, "table header repeats on the continuation page");
+  assert.ok(many.includes("Page 2 of 2"));
+  assert.ok(many.includes("Sunita Gupta · SHC-4K7Q2-RX2 · continued"));
 });
 
 test("Tweak #3: Rx upload MIME/size validation, rate limiter, and 15-min slot hold TTL exclusion", () => {
@@ -810,7 +876,7 @@ test("V2 #15A & #15B: India Post DIGIPIN codec, Bengaluru maps fallback & video 
   assert.equal(classifyNetworkQuality({ rttMs: 110, packetLossPct: 9.5 }), "poor");
 });
 
-test("V2 #5 & #6: Branded PDF renders UPPERCASE Rx, 1-0-1 timetable, averaged vitals breakdown & quiet Seal ID", () => {
+test("V2 #5 & #6: prescription PDF renders plain four-slot dosing, averaged vitals & quiet Seal ID", () => {
   assert.equal(formatDosageSchedule("BD").pattern, "1 - 0 - 1");
   assert.equal(formatDosageSchedule("TDS").pattern, "1 - 1 - 1");
   assert.equal(formatDosageSchedule("OD").pattern, "1 - 0 - 0");
@@ -865,16 +931,19 @@ test("V2 #5 & #6: Branded PDF renders UPPERCASE Rx, 1-0-1 timetable, averaged vi
     followUp: "Review in 4 weeks",
   });
 
-  const raw = pdf.toString("utf8");
+  const raw = pdf.toString("latin1");
   assert.ok(raw.startsWith("%PDF-1.4\n"));
   assert.ok(raw.trimEnd().endsWith("%%EOF"));
-  assert.ok(raw.includes("0.004 0.298 0.369 rg"), "Deep Nivar Teal vector RGB fill must be present");
-  assert.ok(raw.includes("METFORMIN 500 MG"), "Medicine name must be UPPERCASE");
-  assert.ok(raw.includes("1 - 0 - 1"), "Morning-Afternoon-Night timetable must be rendered");
-  assert.ok(raw.includes("135/85 mmHg"), "Averaged BP must be rendered");
-  assert.ok(raw.includes("avg of 3: 138/88, 134/84, 132/82"), "Multi-reading BP provenance must appear");
-  assert.ok(raw.includes("Seal ID: NV-9F4C-2E3D"), "Quiet Seal ID must appear in footer");
-  assert.ok(raw.includes("WHEN TO SEEK EMERGENCY CARE"), "ER return precaution box must be present");
+  assert.ok(raw.includes("0.004 0.298 0.369 rg"), "Nivar teal is used for headings");
+  assert.ok(raw.includes("(Metformin 500 mg)"), "medicine name keeps its normal case");
+  assert.ok(raw.includes("(Metformin Hydrochloride)"), "generic name sits under the brand");
+  assert.ok(raw.includes("(1-0-0-1)"), "legacy BD renders as the four-slot pattern");
+  assert.ok(raw.includes("(Morning and night)"), "plain words sit under the pattern");
+  assert.ok(raw.includes("(After food)"));
+  assert.ok(!raw.includes("Oral"), "oral route is implied, never printed");
+  assert.ok(raw.includes("135/85 mmHg \\(avg of 3\\)"), "averaged BP with its reading count");
+  assert.ok(raw.includes("Seal NV-9F4C-2E3D"), "quiet Seal ID in the footer");
+  assert.ok(!raw.includes("WHEN TO SEEK EMERGENCY CARE"), "no guideline block at the bottom");
 });
 
 test("V2 #1: notification priority inference, role-aware hrefs, and STAT-first clinical sorting", () => {

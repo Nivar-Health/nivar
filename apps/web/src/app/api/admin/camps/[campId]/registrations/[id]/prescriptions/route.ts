@@ -33,7 +33,7 @@ const medicationSchema = z.object({
   medicine: z.string().trim().min(1, "Enter medicine name").max(160),
   genericName: z.string().trim().max(160).optional(),
   dosage: z.string().trim().max(80).optional().default(""),
-  frequency: z.string().trim().max(80).optional().default("OD"),
+  frequency: z.string().trim().max(80).optional().default("1-0-0-1"),
   duration: z.string().trim().max(80).optional().default("5 days"),
   route: z.string().trim().max(60).optional(),
   timing: z.string().trim().max(80).optional(),

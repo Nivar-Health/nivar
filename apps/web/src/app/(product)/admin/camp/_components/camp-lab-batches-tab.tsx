@@ -512,7 +512,7 @@ export function CampLabBatchesTab({
               </div>
               <div>
                 <Label htmlFor="batch-phone" className="text-xs">Courier Mobile</Label>
-                <Input id="batch-phone" value={courierPhone} onChange={(e) => setCourierPhone(e.target.value)} placeholder="98XXXXXXXX" className="mt-1" />
+                <Input id="batch-phone" value={courierPhone} onChange={(e) => setCourierPhone(e.target.value)} placeholder="10-digit mobile number" className="mt-1" />
               </div>
             </div>
             <div>

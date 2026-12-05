@@ -382,7 +382,7 @@ export function RxQuoteFlow({
                   setName(e.target.value);
                   setError(null);
                 }}
-                placeholder="e.g. Ananya Rao"
+                placeholder="Full name"
                 autoComplete="name"
                 className={inputClass}
               />
@@ -401,7 +401,7 @@ export function RxQuoteFlow({
                   type="tel"
                   inputMode="numeric"
                   autoComplete="tel-national"
-                  placeholder="98765 43210"
+                  placeholder="10-digit mobile number"
                   value={groupDigits(phone)}
                   onChange={(e) => {
                     setPhone(phoneDigits(e.target.value));
@@ -422,7 +422,7 @@ export function RxQuoteFlow({
                 id={`${uid}-area`}
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
-                placeholder="e.g. HSR Sector 2 / Koramangala 3rd Block"
+                placeholder="Area or locality"
                 className={inputClass}
               />
             </div>
@@ -436,7 +436,7 @@ export function RxQuoteFlow({
                 maxLength={6}
                 value={pincode}
                 onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="560102"
+                placeholder="6-digit pincode"
                 className={cn(inputClass, "tabular")}
               />
             </div>
@@ -452,7 +452,7 @@ export function RxQuoteFlow({
               maxLength={600}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="E.g. medicine is already at home, booking for my father (age 68)"
+              placeholder="Anything we should know (optional)"
               className="rounded-xl bg-card px-3.5 py-2.5 text-base md:text-base"
             />
           </div>

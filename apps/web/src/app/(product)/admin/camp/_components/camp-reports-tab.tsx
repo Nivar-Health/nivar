@@ -617,7 +617,7 @@ export function CampReportsTab({
                     rows={2}
                     value={reviewNote}
                     onChange={(e) => setReviewNote(e.target.value)}
-                    placeholder="e.g. All CBC parameters within normal range."
+                    placeholder="Summary (optional)"
                     className="mt-1 text-xs"
                   />
                 </div>
@@ -716,7 +716,7 @@ export function CampReportsTab({
                     max={260}
                     value={ecgHr}
                     onChange={(e) => setEcgHr(e.target.value)}
-                    placeholder="e.g. 74"
+                    placeholder="bpm"
                     className="mt-1 h-9 text-xs"
                   />
                 </div>
@@ -725,7 +725,7 @@ export function CampReportsTab({
                   <Input
                     value={ecgRhythm}
                     onChange={(e) => setEcgRhythm(e.target.value)}
-                    placeholder="e.g. Normal Sinus Rhythm"
+                    placeholder="ECG impression"
                     className="mt-1 h-9 text-xs"
                   />
                 </div>
@@ -737,7 +737,7 @@ export function CampReportsTab({
                   rows={2}
                   value={ecgNotes}
                   onChange={(e) => setEcgNotes(e.target.value)}
-                  placeholder="e.g. 12-lead ECG captured during afternoon session."
+                  placeholder="Notes (optional)"
                   className="mt-1 text-xs"
                 />
               </div>

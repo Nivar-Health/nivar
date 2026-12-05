@@ -389,7 +389,7 @@ export function CampSelector() {
                         setSocietyName(e.target.value);
                         setRwaError(null);
                       }}
-                      placeholder="e.g. Prestige Ferns"
+                      placeholder="Society or apartment name"
                       className={inputClass}
                     />
                   </div>
@@ -401,7 +401,7 @@ export function CampSelector() {
                       id={`${uid}-loc`}
                       value={locality}
                       onChange={(e) => setLocality(e.target.value)}
-                      placeholder="e.g. Sarjapur / HSR Layout"
+                      placeholder="Area or locality"
                       className={inputClass}
                     />
                   </div>
@@ -432,7 +432,7 @@ export function CampSelector() {
                         id={`${uid}-phone`}
                         type="tel"
                         inputMode="numeric"
-                        placeholder="98765 43210"
+                        placeholder="10-digit mobile number"
                         value={groupDigits(contactPhone)}
                         onChange={(e) => {
                           setContactPhone(phoneDigits(e.target.value));

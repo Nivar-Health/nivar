@@ -255,7 +255,7 @@ export function NewBookingDialog({
                   inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="98450 12345"
+                  placeholder="10-digit mobile number"
                   className="h-9"
                 />
               </div>
@@ -265,7 +265,7 @@ export function NewBookingDialog({
                   id="nb-cname"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Priya Nair"
+                  placeholder="Full name"
                   className="h-9"
                 />
               </div>
@@ -287,7 +287,7 @@ export function NewBookingDialog({
                       id="nb-pname"
                       value={patientName}
                       onChange={(e) => setPatientName(e.target.value)}
-                      placeholder="Ramesh Nair"
+                      placeholder="Full name"
                       className="h-8 bg-card"
                     />
                   </div>
@@ -343,7 +343,7 @@ export function NewBookingDialog({
                   id="nb-line1"
                   value={line1}
                   onChange={(e) => setLine1(e.target.value)}
-                  placeholder="Flat 402, Purva Fountain Square, 27th Main"
+                  placeholder="Flat / house no., building, street"
                   className="h-9"
                 />
               </div>
@@ -353,7 +353,7 @@ export function NewBookingDialog({
                   id="nb-area"
                   value={area}
                   onChange={(e) => setArea(e.target.value)}
-                  placeholder="HSR Layout Sector 2"
+                  placeholder="Area or locality"
                   className="h-9"
                 />
               </div>
@@ -365,7 +365,7 @@ export function NewBookingDialog({
                   maxLength={6}
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="560102"
+                  placeholder="6-digit pincode"
                   className="h-9 font-mono"
                 />
               </div>

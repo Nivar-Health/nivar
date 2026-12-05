@@ -1284,7 +1284,7 @@ export function WhatsAppConsole() {
           <Input
             value={newPhone}
             onChange={(e) => setNewPhone(e.target.value)}
-            placeholder="e.g. 9845012345"
+            placeholder="10-digit mobile number"
             inputMode="tel"
             onKeyDown={(e) => {
               if (e.key === "Enter") handleStartNewThread();

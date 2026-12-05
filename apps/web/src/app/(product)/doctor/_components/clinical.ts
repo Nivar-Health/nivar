@@ -1,20 +1,5 @@
-import { testName, vitalAssessment } from "@/lib/format";
-import type { Booking, DiagnosticOrder, Patient, RnOrder, ServiceCode, SoapNotes } from "@/lib/types";
-
-export const DIAGNOSIS_PICKS = [
-  "Normal health check",
-  "Acute viral fever / URI",
-  "Stage 1 hypertension",
-  "Stage 2 hypertension",
-  "Hypertensive urgency",
-  "Type 2 diabetes, uncontrolled",
-  "Prediabetes",
-  "Non-cardiac chest pain — rule out ACS",
-  "Sinus tachycardia",
-  "Sinus bradycardia",
-  "Suspected arrhythmia, refer cardiology",
-  "Post-operative wound follow-up",
-] as const;
+import { testName } from "@/lib/format";
+import type { DiagnosticOrder, Patient, RnOrder, ServiceCode, SoapNotes } from "@/lib/types";
 
 export interface Icd10Entry {
   code: string;
@@ -246,67 +231,6 @@ export const SOAP_TEMPLATES: SoapTemplate[] = [
   },
 ];
 
-/** Common Indian generics with familiar brands, covering List O, List A, List B, and RN-present injectables. */
-export const MEDICINES = [
-  "Paracetamol 650 mg (Dolo 650)",
-  "Pantoprazole 40 mg (Pan 40)",
-  "Cetirizine 10 mg (Okacet)",
-  "ORS Powder (Electral)",
-  "Vitamin D3 60,000 IU (Uprise-D3)",
-  "Methylcobalamin 1500 mcg (Nurokind)",
-  "Iron + Folic acid (Livogen)",
-  "Amlodipine 5 mg (Amlong)",
-  "Telmisartan 40 mg (Telma)",
-  "Telmisartan 40 mg + Amlodipine 5 mg (Telma-AM)",
-  "Losartan 50 mg (Losar)",
-  "Metoprolol succinate 25 mg (Met XL)",
-  "Metformin 500 mg (Glycomet)",
-  "Metformin SR 1000 mg (Glycomet SR)",
-  "Glimepiride 1 mg (Amaryl)",
-  "Sitagliptin 100 mg (Januvia)",
-  "Atorvastatin 10 mg (Atorva)",
-  "Rosuvastatin 10 mg (Rosuvas)",
-  "Aspirin 75 mg (Ecosprin)",
-  "Clopidogrel 75 mg (Clopilet)",
-  "Amoxicillin + Clavulanate 625 mg (Augmentin)",
-  "Azithromycin 500 mg (Azee)",
-  "Ondansetron 4 mg (Emeset)",
-  "Aceclofenac 100 mg + Paracetamol 325 mg (Zerodol-P)",
-  "Inj. Ondansetron 4 mg IV (Emeset)",
-  "Inj. Pantoprazole 40 mg IV (Pan IV)",
-  "Inj. Diclofenac 75 mg IM (Dynapar AQ)",
-] as const;
-
-export const ROUTES = ["PO", "IV", "IM", "SC", "SL", "Topical", "Inhaled"] as const;
-
-export const TIMINGS = [
-  "After food",
-  "Before food",
-  "Empty stomach",
-  "With food",
-  "At bedtime",
-  "Any time",
-] as const;
-
-/**
- * The stored value stays the short code doctors write (the patient's report spells it out); the
- * picker shows the words first so nobody has to decode it.
- */
-export const FREQUENCIES = [
-  { value: "OD", label: "Once a day (OD)" },
-  { value: "BD", label: "Twice a day (BD)" },
-  { value: "TDS", label: "Three times a day (TDS)" },
-  { value: "HS", label: "At bedtime (HS)" },
-  { value: "SOS", label: "When needed (SOS)" },
-  { value: "STAT", label: "Single dose now (STAT)" },
-  { value: "Once a week", label: "Once a week" },
-] as const;
-
-/** "Once a day (OD)" for a stored "OD"; anything else as written. */
-export function frequencyLabel(value: string): string {
-  return FREQUENCIES.find((f) => f.value === value)?.label ?? value;
-}
-
 export const ADVICE_TEMPLATES = [
   "Reduce salt intake to under 5 g a day",
   "30 min brisk walk daily",
@@ -363,34 +287,4 @@ export const GENDER_SHORT: Record<Patient["gender"], string> = {
 
 export function genderLabel(g: Patient["gender"]): string {
   return g === "male" ? "Male" : g === "female" ? "Female" : "Other";
-}
-
-/** Diagnoses the vitals point to, so the matching quick-pick can be flagged. */
-export function suggestedDiagnoses(booking: Booking): Set<string> {
-  const out = new Set<string>();
-  const v = booking.vitals;
-  const hr = booking.ecg?.heartRate ?? v?.heartRate;
-  if (v?.bpSystolic && v?.bpDiastolic) {
-    if (v.bpSystolic >= 180 || v.bpDiastolic >= 120) out.add("Hypertensive urgency");
-    else if (v.bpSystolic >= 140 || v.bpDiastolic >= 90) out.add("Stage 2 hypertension");
-    else if (v.bpSystolic >= 130 || v.bpDiastolic >= 80) out.add("Stage 1 hypertension");
-  }
-  if (typeof v?.sugar === "number") {
-    const a = vitalAssessment("sugar", v.sugar, { sugarType: v.sugarType });
-    if (a.level === "high") {
-      const severe = v.sugarType === "fasting" ? v.sugar >= 126 : v.sugar >= 200;
-      out.add(severe ? "Type 2 diabetes, uncontrolled" : "Prediabetes");
-    }
-  }
-  if (typeof hr === "number") {
-    if (hr > 100) out.add("Sinus tachycardia");
-    else if (hr < 60) out.add("Sinus bradycardia");
-  }
-  if (typeof v?.temperatureF === "number" && v.temperatureF >= 100.4) {
-    out.add("Acute viral fever / URI");
-  }
-  const rhythm = booking.ecg?.rhythm?.toLowerCase() ?? "";
-  if (rhythm && !rhythm.includes("sinus")) out.add("Suspected arrhythmia, refer cardiology");
-  if (out.size === 0 && v && (v.bpSystolic || v.heartRate || v.sugar)) out.add("Normal health check");
-  return out;
 }

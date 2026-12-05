@@ -337,7 +337,7 @@ export function ZoneChecker({
             maxLength={6}
             value={value.pincode}
             onChange={(e) => handlePincodeChange(e.target.value)}
-            placeholder="Enter 6-digit pincode (e.g. 560102)"
+            placeholder="Enter 6-digit pincode"
             aria-invalid={Boolean(problem)}
             aria-describedby={problem ? `${uid}-problem` : undefined}
             className={cn(inputClass, "tabular pr-10")}
@@ -525,7 +525,7 @@ export function ZoneChecker({
                     id={`${uid}-w-area`}
                     value={waitArea}
                     onChange={(e) => setWaitArea(e.target.value)}
-                    placeholder="e.g. Indiranagar / Panathur"
+                    placeholder="Area or locality"
                     className={inputClass}
                   />
                 </div>
@@ -558,7 +558,7 @@ export function ZoneChecker({
                       setWaitPhone(phoneDigits(e.target.value));
                       setWaitError(null);
                     }}
-                    placeholder="98765 43210"
+                    placeholder="10-digit mobile number"
                     autoComplete="tel-national"
                     className={cn(inputClass, "tabular")}
                   />

@@ -78,19 +78,19 @@ function sanitizePatientText(text: string | null | undefined): string {
   return text.replace(/\bqxl\b/gi, "NABL partner lab");
 }
 
-/** Validate a Google Meet / live consultation HTTPS URL (rejects non-HTTPS, credentials, or control chars). */
+/** Validate a legacy consultation HTTPS URL (rejects non-HTTPS, credentials, or control chars). */
 export function validateSafeMeetUrl(raw: string | null | undefined): string | null {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return null;
   if (/[\r\n\u0000-\u001f\u007f]/.test(trimmed)) {
-    throw badRequest("Google Meet link contains invalid characters.", "invalid_meet_url");
+    throw badRequest("Consultation link contains invalid characters.", "invalid_meet_url");
   }
   const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
     parsed = new URL(normalized);
   } catch {
-    throw badRequest("Enter a valid Google Meet link (e.g. https://meet.google.com/abc-defg-hij).", "invalid_meet_url");
+    throw badRequest("Enter a valid https:// consultation link.", "invalid_meet_url");
   }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
     throw badRequest("Consultation link must be a valid https:// URL.", "invalid_meet_url");

@@ -1,15 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   ClipboardPlus,
-  Copy,
   Download,
-  ExternalLink,
   Eye,
   FileText,
   FlaskConical,
@@ -22,24 +21,19 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
-  Trash2,
   UserCheck,
   Users,
-  Video,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   ADVICE_TEMPLATES,
-  DIAGNOSIS_PICKS,
   DIAGNOSTIC_ORDER_CHIPS,
   FOLLOW_UP_PICKS,
-  FREQUENCIES,
-  MEDICINES,
-  ROUTES,
-  TIMINGS,
 } from "@/app/(product)/doctor/_components/clinical";
-import { PrescriptionTimetable, VerifiedRecordPill } from "@/components/doctor/prescription-blocks";
+import { MedicineRowEditor, NEW_MEDICINE_DOSING, hasNoDoseTime } from "@/app/(product)/doctor/_components/medicine-row";
+import { PrescribedMedicineList, normalizeDosing } from "@/app/(product)/doctor/_components/prescribed-medicines";
+import { VerifiedRecordPill } from "@/components/doctor/prescription-blocks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -90,7 +84,8 @@ const BMI_BADGE_CLASS: Record<CampBmiRiskBucket, string> = {
   obese: "border-rose-300 bg-rose-50 text-rose-800",
 };
 
-const DURATION_CHIPS = ["3 days", "5 days", "7 days", "14 days", "1 month", "3 months", "SOS"] as const;
+/** Phones: 44px tap targets. Desktop keeps the denser chip sizes. */
+const TAP_CHIP = "min-h-11 px-3.5 text-sm md:min-h-0 md:px-2.5 md:text-[11px]";
 
 async function freshAccessToken(): Promise<string | null> {
   try {
@@ -124,17 +119,38 @@ async function openAuthenticatedBlob(path: string, downloadFilename?: string): P
   }
 }
 
-function emptyMed(): PrescriptionItem {
+/** A medicine row in the composer; `key` keeps each row's local state attached to it. */
+type MedDraft = PrescriptionItem & { key: string };
+
+let medSeq = 0;
+const nextMedKey = () => `med-${(medSeq += 1)}`;
+
+/** New rows: no route (never asked), twice a day after food for 5 days. */
+function emptyMed(key: string): MedDraft {
   return {
+    key,
     medicine: "",
     genericName: "",
     dosage: "",
-    frequency: "OD",
-    duration: "5 days",
-    route: "PO",
-    timing: "After food",
+    ...NEW_MEDICINE_DOSING,
     notes: "",
   };
+}
+
+/** The API payload for one row (drops the local key and empty optional fields). */
+function toPrescriptionItem(m: MedDraft): PrescriptionItem {
+  const item: PrescriptionItem = {
+    medicine: m.medicine.trim(),
+    dosage: (m.dosage ?? "").trim(),
+    frequency: (m.frequency ?? "").trim(),
+    duration: (m.duration ?? "").trim(),
+  };
+  if (m.genericName?.trim()) item.genericName = m.genericName.trim();
+  if (m.route?.trim()) item.route = m.route.trim();
+  if (m.timing?.trim()) item.timing = m.timing.trim();
+  if (m.notes?.trim()) item.notes = m.notes.trim();
+  if (m.rnAttested) item.rnAttested = true;
+  return item;
 }
 
 function needsSecondPrescription(reg: AdminCampRegistrationDto): boolean {
@@ -155,7 +171,6 @@ export function CampDoctorWorkspace() {
   const [selectedCampId, setSelectedCampId] = useState<string>("");
   const [campsLoading, setCampsLoading] = useState(true);
 
-  const [camp, setCamp] = useState<CampPublicDto | null>(null);
   const [catalog, setCatalog] = useState<CampCatalogItemDto[]>([]);
   const [registrations, setRegistrations] = useState<AdminCampRegistrationDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -232,7 +247,6 @@ export function CampDoctorWorkspace() {
 
         const activeRows = (res.registrations ?? []).filter((r) => r.status !== "cancelled");
         setRegistrations(activeRows);
-        if (res.camp) setCamp(res.camp);
         if (res.catalog) setCatalog(res.catalog);
 
         // On first load, default to "Assigned to Me" if any patients are assigned to this doctor
@@ -361,22 +375,22 @@ export function CampDoctorWorkspace() {
   return (
     <div className="mx-auto max-w-[1440px] space-y-4">
       {/* Top Workspace Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-soft lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-[#014C5E] text-white">
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3 shadow-soft sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#014C5E] text-white">
             <Stethoscope className="size-5" />
           </div>
-          <div>
-            <h1 className="font-display text-lg font-semibold text-[#013A48]">
-              Health Camp Consultation &amp; e-Rx Funnel
+          <div className="min-w-0">
+            <h1 className="font-display text-base font-semibold text-[#013A48] sm:text-lg">
+              Health Camp Consultations
             </h1>
-            <p className="text-xs text-muted-foreground">
-              Review nurse vitals, ECGs &amp; lab reports, join Google Meet consults, and sign Rx #1 &amp; follow-up Rx #2+.
+            <p className="hidden text-xs text-muted-foreground sm:block">
+              Review nurse vitals, ECGs &amp; lab reports, then sign Rx #1 and any follow-up prescriptions.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {camps.length > 1 && (
             <select
               aria-label="Select health camp"
@@ -386,7 +400,7 @@ export function CampDoctorWorkspace() {
                 setSelectedId(null);
                 setScopeInitialized(false);
               }}
-              className="h-9 rounded-lg border border-border bg-background px-3 text-xs font-medium"
+              className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-base font-medium md:h-9 md:text-xs lg:max-w-xs"
             >
               {camps.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -396,26 +410,13 @@ export function CampDoctorWorkspace() {
             </select>
           )}
 
-          {camp?.defaultMeetUrl && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-9 gap-1.5 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100"
-              onClick={() => window.open(camp.defaultMeetUrl!, "_blank", "noopener,noreferrer")}
-            >
-              <Video className="size-3.5 text-emerald-700" />
-              Camp Google Meet Room
-              <ExternalLink className="size-3" />
-            </Button>
-          )}
-
           <Button
             type="button"
-            size="sm"
+            size="icon"
             variant="ghost"
-            className="h-9 px-2.5"
+            className="ml-auto size-11 shrink-0 md:size-9"
             onClick={() => void loadRegistrations(false)}
+            aria-label="Refresh patient list"
             title="Refresh patient list"
           >
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />
@@ -434,7 +435,7 @@ export function CampDoctorWorkspace() {
         {/* LEFT PANE: Patient Queue & Search */}
         <aside
           className={cn(
-            "flex flex-col rounded-2xl border border-border bg-card shadow-soft lg:col-span-4 xl:col-span-4",
+            "flex min-w-0 flex-col rounded-2xl border border-border bg-card shadow-soft lg:col-span-4 xl:col-span-4",
             mobileShowChart && "hidden lg:flex",
           )}
         >
@@ -444,47 +445,58 @@ export function CampDoctorWorkspace() {
               <button
                 type="button"
                 onClick={() => setScopeFilter("assigned")}
+                aria-pressed={scopeFilter === "assigned"}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                  "flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-semibold transition-colors md:min-h-0 md:px-2.5 md:text-xs",
                   scopeFilter === "assigned"
                     ? "bg-[#014C5E] text-white shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <UserCheck className="size-3.5" />
-                Assigned to Me ({counts.assignedCount})
+                <UserCheck className="size-3.5 shrink-0" />
+                <span>
+                  <span className="sm:hidden">Mine</span>
+                  <span className="hidden sm:inline">Assigned to Me</span> ({counts.assignedCount})
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setScopeFilter("all")}
+                aria-pressed={scopeFilter === "all"}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors",
+                  "flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-semibold transition-colors md:min-h-0 md:px-2.5 md:text-xs",
                   scopeFilter === "all"
                     ? "bg-[#014C5E] text-white shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Users className="size-3.5" />
-                All Camp Users ({counts.allCount})
+                <Users className="size-3.5 shrink-0" />
+                <span>
+                  <span className="sm:hidden">All</span>
+                  <span className="hidden sm:inline">All Camp Users</span> ({counts.allCount})
+                </span>
               </button>
             </div>
 
             {/* Instant Search */}
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground md:size-3.5" />
               <Input
+                type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search patient name, mobile, Booking ID, flat..."
-                className="h-9 pl-8 pr-8 text-xs"
+                placeholder="Name, mobile, booking ID, flat"
+                aria-label="Search patients"
+                className="h-11 pr-11 pl-9 md:h-9 md:pr-8 md:pl-8 md:text-xs"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch("")}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:bg-muted"
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-0.5 flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted md:right-1 md:size-7"
                 >
-                  <X className="size-3.5" />
+                  <X className="size-4 md:size-3.5" />
                 </button>
               )}
             </div>
@@ -503,8 +515,10 @@ export function CampDoctorWorkspace() {
                   key={tab.key}
                   type="button"
                   onClick={() => setQueueFilter(tab.key)}
+                  aria-pressed={queueFilter === tab.key}
                   className={cn(
-                    "rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    "rounded-full border px-2.5 py-1 font-medium transition-colors",
+                    TAP_CHIP,
                     queueFilter === tab.key
                       ? "border-[#014C5E] bg-[#E4EFF2] text-[#013A48] font-semibold"
                       : "border-border bg-background text-muted-foreground hover:bg-muted",
@@ -517,7 +531,7 @@ export function CampDoctorWorkspace() {
           </div>
 
           {/* Scrollable Patient Cards */}
-          <div className="max-h-[calc(100vh-280px)] divide-y divide-border/70 overflow-y-auto">
+          <div className="divide-y divide-border/70 lg:max-h-[calc(100vh-280px)] lg:overflow-y-auto">
             {loading ? (
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -530,7 +544,7 @@ export function CampDoctorWorkspace() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="mt-3 text-xs"
+                    className="mt-3 h-11 text-sm md:h-8 md:text-xs"
                     onClick={() => setScopeFilter("all")}
                   >
                     Browse All {counts.allCount} Camp Users
@@ -553,7 +567,7 @@ export function CampDoctorWorkspace() {
                       setMobileShowChart(true);
                     }}
                     className={cn(
-                      "w-full px-3.5 py-3 text-left transition-colors hover:bg-muted/35",
+                      "w-full min-w-0 px-3.5 py-3 text-left transition-colors hover:bg-muted/35",
                       isSelected && "border-l-4 border-l-[#014C5E] bg-[#F6FAFB]",
                     )}
                   >
@@ -639,10 +653,10 @@ export function CampDoctorWorkspace() {
           </div>
         </aside>
 
-        {/* RIGHT PANE: Patient Clinical Chart + Live Google Meet + Multi-Rx Funnel */}
+        {/* RIGHT PANE: Patient Clinical Chart + Multi-Rx Funnel */}
         <section
           className={cn(
-            "lg:col-span-8 xl:col-span-8",
+            "min-w-0 lg:col-span-8 xl:col-span-8",
             !mobileShowChart && "hidden lg:block",
           )}
         >
@@ -661,7 +675,7 @@ export function CampDoctorWorkspace() {
               <Stethoscope className="size-10 text-muted-foreground/60" />
               <h2 className="mt-3 font-display text-base font-semibold">Select a patient from the queue</h2>
               <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                Inspect recorded vitals, review uploaded ECGs &amp; lab reports, launch Google Meet, and write Rx #1 or follow-up Rx #2.
+                Review recorded vitals, uploaded ECGs &amp; lab reports, and write Rx #1 or a follow-up prescription.
               </p>
             </div>
           )}
@@ -670,19 +684,19 @@ export function CampDoctorWorkspace() {
 
       {/* Inline Authenticated Preview Modal (ECG image/PDF or Lab PDF) */}
       <Dialog open={Boolean(docPreview)} onOpenChange={(open) => !open && setDocPreview(null)}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <FileText className="size-4 text-[#014C5E]" />
               {docPreview?.title}
             </DialogTitle>
-            <DialogDescription className="text-xs">{docPreview?.subtitle}</DialogDescription>
+            <DialogDescription className="text-xs break-words">{docPreview?.subtitle}</DialogDescription>
           </DialogHeader>
 
           {docPreview && (
             <div className="space-y-3">
               {!activePreviewState ? (
-                <div className="flex h-[62vh] items-center justify-center rounded-xl border border-border bg-muted/20">
+                <div className="flex h-[50vh] items-center justify-center rounded-xl border border-border bg-muted/20 sm:h-[62vh]">
                   <Loader2 className="size-6 animate-spin text-[#014C5E]" />
                 </div>
               ) : activePreviewState.error ? (
@@ -702,15 +716,16 @@ export function CampDoctorWorkspace() {
                 <iframe
                   title={docPreview.title}
                   src={activePreviewState.url ?? ""}
-                  className="h-[65vh] w-full rounded-xl border border-border bg-white"
+                  className="h-[60vh] w-full rounded-xl border border-border bg-white sm:h-[65vh]"
                 />
               )}
 
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
+                  className="h-11 min-w-0 md:h-8"
                   onClick={() =>
                     void openAuthenticatedBlob(`${docPreview.apiPath}?download=1`, docPreview.filename).catch((err) =>
                       toast.error("Download failed", { description: errorMessage(err) }),
@@ -718,9 +733,9 @@ export function CampDoctorWorkspace() {
                   }
                 >
                   <Download className="mr-1.5 size-3.5" />
-                  Download ({docPreview.filename})
+                  <span className="truncate">Download ({docPreview.filename})</span>
                 </Button>
-                <Button type="button" size="sm" onClick={() => setDocPreview(null)}>
+                <Button type="button" size="sm" className="h-11 md:h-8" onClick={() => setDocPreview(null)}>
                   Close
                 </Button>
               </div>
@@ -733,8 +748,51 @@ export function CampDoctorWorkspace() {
 }
 
 // ---------------------------------------------------------------------------
-// Right-Pane Patient Clinical Chart + Google Meet + Multi-Rx Funnel
+// Right-Pane Patient Clinical Chart + Multi-Rx Funnel
 // ---------------------------------------------------------------------------
+
+/** A card whose body can be folded away (handy on a phone, where panels stack). Open by default. */
+function CollapsiblePanel({
+  title,
+  icon,
+  meta,
+  className,
+  children,
+}: {
+  title: string;
+  icon: ReactNode;
+  meta?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const contentId = useId();
+  return (
+    <section className={cn("min-w-0 rounded-2xl border border-border bg-card p-3 shadow-soft sm:p-4", className)}>
+      <h3 className="text-sm font-semibold text-[#013A48]">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => setOpen((v) => !v)}
+          className="-my-1.5 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg text-left outline-none focus-ring md:min-h-8"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            {icon}
+            {title}
+          </span>
+          <span className="flex shrink-0 items-center gap-2 text-[11px] font-normal text-muted-foreground">
+            {meta}
+            <ChevronDown aria-hidden className={cn("size-4 transition-transform", open && "rotate-180")} />
+          </span>
+        </button>
+      </h3>
+      <div id={contentId} hidden={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
 
 function CampPatientClinicalChart({
   campId,
@@ -763,6 +821,8 @@ function CampPatientClinicalChart({
   );
   const nextVersion = existingRx.length + 1;
   const dueForRx2 = needsSecondPrescription(registration);
+  const ccId = useId();
+  const dxId = useId();
 
   // Show composer immediately if Rx #1 has not been written yet; otherwise let doctor click "+ Write Rx #2"
   const [composerOpen, setComposerOpen] = useState<boolean>(() => existingRx.length === 0);
@@ -771,12 +831,12 @@ function CampPatientClinicalChart({
   const [rxStage, setRxStage] = useState<CampPrescriptionStage>(() =>
     existingRx.length === 0 ? "initial" : "post_test",
   );
+  // Typed by camp staff at the desk's consult step (stored '' by default, never seeded).
   const [chiefComplaints, setChiefComplaints] = useState(
     () => registration.consultation?.chiefComplaints ?? "",
   );
-  const [clinicalFindings, setClinicalFindings] = useState("");
   const [diagnosisText, setDiagnosisText] = useState("");
-  const [medications, setMedications] = useState<PrescriptionItem[]>([emptyMed()]);
+  const [medications, setMedications] = useState<MedDraft[]>(() => [emptyMed("med-0")]);
   const [recommendedTests, setRecommendedTests] = useState<string[]>([]);
   const [customTestInput, setCustomTestInput] = useState("");
   const [recommendedCatalogIds, setRecommendedCatalogIds] = useState<string[]>([]);
@@ -794,24 +854,6 @@ function CampPatientClinicalChart({
     [catalog],
   );
 
-  const buildVitalsSnippet = () => {
-    const v = registration.vitals;
-    if (!v) return "Vitals not recorded yet.";
-    const parts: string[] = [];
-    if (v.bpSystolic && v.bpDiastolic) parts.push(`BP ${v.bpSystolic}/${v.bpDiastolic} mmHg`);
-    if (v.heartRateBpm) parts.push(`PR ${v.heartRateBpm} bpm`);
-    if (v.spo2) parts.push(`SpO2 ${v.spo2}%`);
-    if (v.sugarMgDl) parts.push(`Glucose ${v.sugarMgDl} mg/dL (${v.sugarType ?? "random"})`);
-    if (v.temperatureF) parts.push(`Temp ${v.temperatureF}°F`);
-    if (v.bmi) parts.push(`BMI ${v.bmi} (${v.weightKg}kg / ${v.heightCm}cm)`);
-    if (registration.latestEcg) {
-      parts.push(
-        `ECG: ${registration.latestEcg.rhythmNote || "On file"}${registration.latestEcg.heartRateBpm ? ` (${registration.latestEcg.heartRateBpm} bpm)` : ""}`,
-      );
-    }
-    return parts.join(" · ");
-  };
-
   const carryForwardFromLatestRx = () => {
     const prev = existingRx[existingRx.length - 1];
     if (!prev) return;
@@ -819,17 +861,22 @@ function CampPatientClinicalChart({
     if (prev.chiefComplaints) setChiefComplaints(prev.chiefComplaints);
     if (prev.diagnosisText) setDiagnosisText(prev.diagnosisText);
     if (prev.medications.length > 0) {
-      setMedications(prev.medications.map((m) => ({ ...m })));
+      // Older rows (OD / BD / "1-0-1", route PO) come across in today's dosing language.
+      setMedications(prev.medications.map((m) => ({ ...normalizeDosing(m), key: nextMedKey() })));
     }
     if (prev.advice.length > 0) setAdvice([...prev.advice]);
     setComposerOpen(true);
     toast.info(`Carried forward diagnosis & meds from Rx #${prev.version}`);
   };
 
+  const updateMed = (key: string, patch: Partial<PrescriptionItem>) =>
+    setMedications((prev) => prev.map((m) => (m.key === key ? { ...m, ...patch } : m)));
+
   const activeMeds = medications.filter((m) => m.medicine.trim().length > 0);
   const blockedMeds = activeMeds
     .map((m) => ({ med: m.medicine, cls: classifyPrescriptionItem(m) }))
     .filter((x) => x.cls.blocked);
+  const untimedMeds = activeMeds.filter((m) => hasNoDoseTime(m.frequency));
 
   const handleAddCustomTest = () => {
     const val = customTestInput.trim();
@@ -850,11 +897,16 @@ function CampPatientClinicalChart({
   const handleSignPrescription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (diagnosisText.trim().length < 2) {
-      toast.error("Please enter a clinical diagnosis before signing.");
+      toast.error("Please enter a diagnosis before signing.");
+      document.getElementById(dxId)?.focus();
       return;
     }
     if (blockedMeds.length > 0) {
       toast.error("Remove prohibited Schedule X / NDPS medications before signing.");
+      return;
+    }
+    if (untimedMeds.length > 0) {
+      toast.error(`Choose when to take ${untimedMeds[0].medicine.trim()}, or pick "Only when needed (SOS)".`);
       return;
     }
 
@@ -865,11 +917,11 @@ function CampPatientClinicalChart({
         addedTestsCount: number;
       }>(`/admin/camps/${campId}/registrations/${registration.id}/prescriptions`, {
         rxStage,
-        meetUrl: registration.consultMeetUrl ?? null,
         chiefComplaints: chiefComplaints.trim(),
-        clinicalFindings: clinicalFindings.trim(),
+        // The form asks for complaints and diagnosis only; the API still accepts findings.
+        clinicalFindings: "",
         diagnosisText: diagnosisText.trim(),
-        medications: activeMeds,
+        medications: activeMeds.map(toPrescriptionItem),
         recommendedTests,
         recommendedCatalogItemIds: recommendedCatalogIds,
         addCatalogItemIds: addCatalogToPass ? recommendedCatalogIds : [],
@@ -881,7 +933,7 @@ function CampPatientClinicalChart({
       });
 
       const seal = formatSealId(res.prescription.contentSha256);
-      toast.success(`Prescription #${res.prescription.version} signed & published · Seal ${seal}`, {
+      toast.success(`Prescription #${res.prescription.version} signed & issued · Seal ${seal}`, {
         description:
           res.addedTestsCount > 0
             ? `${res.addedTestsCount} recommended camp test(s) were also added to the resident's pass.`
@@ -903,78 +955,41 @@ function CampPatientClinicalChart({
 
   return (
     <div className="space-y-4">
-      {/* Patient Identity + Google Meet Live Consult Banner */}
-      <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-8 px-2 lg:hidden"
-              onClick={onBackMobile}
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-semibold text-[#013A48]">
-                  {registration.patientName}
-                </h2>
-                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium">
-                  {registration.patientAge}y · {registration.patientGender}
-                </span>
-                <span className="rounded-full bg-[#E4EFF2] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#014C5E]">
-                  {registration.bookingCode}
-                </span>
-                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  {CAMP_STATUS_LABELS[registration.status]}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                +91 {registration.phone}
-                {registration.towerBlock || registration.flatNumber
-                  ? ` · ${[registration.towerBlock, registration.flatNumber].filter(Boolean).join(" · ")}`
-                  : ""}
-                {registration.bookedSlot ? ` · Slot: ${registration.bookedSlot.label}` : ""}
-                {registration.assignedDoctorName ? ` · Assigned: ${registration.assignedDoctorName}` : ""}
-              </p>
-            </div>
-          </div>
-
-          {/* Google Meet Live Consultation Action */}
+      {/* Patient Identity */}
+      <div className="rounded-2xl border border-border bg-card p-3 shadow-soft sm:p-4">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="-mt-1 -ml-2 mb-1 h-11 gap-1.5 px-2 text-sm lg:hidden"
+          onClick={onBackMobile}
+        >
+          <ArrowLeft className="size-4" />
+          All patients
+        </Button>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            {registration.consultMeetUrl ? (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-9 gap-1.5 bg-[#1E9563] text-white hover:bg-[#17784f]"
-                  onClick={() => window.open(registration.consultMeetUrl!, "_blank", "noopener,noreferrer")}
-                >
-                  <Video className="size-4" />
-                  Join Google Meet
-                  <ExternalLink className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-9 px-2.5 text-xs"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(registration.consultMeetUrl!);
-                    toast.success("Google Meet link copied");
-                  }}
-                >
-                  <Copy className="size-3.5" />
-                </Button>
-              </>
-            ) : (
-              <span className="rounded-lg border border-dashed border-border bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
-                No Google Meet link set yet (Admin can configure in Camp Settings)
-              </span>
-            )}
+            <h2 className="min-w-0 font-display text-lg font-semibold break-words text-[#013A48]">
+              {registration.patientName}
+            </h2>
+            <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium">
+              {registration.patientAge}y · {registration.patientGender}
+            </span>
+            <span className="rounded-full bg-[#E4EFF2] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#014C5E]">
+              {registration.bookingCode}
+            </span>
+            <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {CAMP_STATUS_LABELS[registration.status]}
+            </span>
           </div>
+          <p className="mt-1 text-xs break-words text-muted-foreground">
+            +91 {registration.phone}
+            {registration.towerBlock || registration.flatNumber
+              ? ` · ${[registration.towerBlock, registration.flatNumber].filter(Boolean).join(" · ")}`
+              : ""}
+            {registration.bookedSlot ? ` · Slot: ${registration.bookedSlot.label}` : ""}
+            {registration.assignedDoctorName ? ` · Assigned: ${registration.assignedDoctorName}` : ""}
+          </p>
         </div>
 
         {/* Selected Camp Items Strip */}
@@ -985,7 +1000,7 @@ function CampPatientClinicalChart({
               <span
                 key={item.id}
                 className={cn(
-                  "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                  "rounded-full border px-2 py-0.5 text-[11px] font-medium break-words",
                   item.code === "FREE_ECG"
                     ? "border-emerald-300 bg-emerald-50 text-emerald-900"
                     : item.code === "CAMP_IV_THERAPY" || item.code === "CAMP_WOUND_CARE"
@@ -1006,27 +1021,26 @@ function CampPatientClinicalChart({
       {/* Recorded Vitals + Uploaded ECG & Lab Report Grid */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         {/* Vitals Card */}
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-soft xl:col-span-7">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#013A48]">
-              <Activity className="size-4 text-[#0B6E75]" />
-              Recorded Camp Vitals
-            </h3>
-            {vitals && (
-              <span className="text-[11px] text-muted-foreground">
+        <CollapsiblePanel
+          className="xl:col-span-7"
+          title="Recorded Camp Vitals"
+          icon={<Activity className="size-4 shrink-0 text-[#0B6E75]" />}
+          meta={
+            vitals ? (
+              <span>
                 {new Date(vitals.recordedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}
               </span>
-            )}
-          </div>
-
+            ) : null
+          }
+        >
           {vitals ? (
             <>
               {vitals.hasRedFlag && (
                 <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-danger/40 bg-danger-bg px-3 py-2 text-xs text-danger">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-bold">Critical Vitals Red Flag</p>
-                    <p className="text-[11px]">{vitals.redFlagCodes.join(" · ") || "Immediate physician review required"}</p>
+                    <p className="text-[11px] break-words">{vitals.redFlagCodes.join(" · ") || "Immediate physician review required"}</p>
                   </div>
                 </div>
               )}
@@ -1060,7 +1074,7 @@ function CampPatientClinicalChart({
                   value={vitals.temperatureF != null ? `${vitals.temperatureF}` : "—"}
                   unit="°F"
                 />
-                <div className="rounded-xl border border-border bg-muted/20 p-2.5">
+                <div className="min-w-0 rounded-xl border border-border bg-muted/20 p-2.5">
                   <div className="text-[10px] font-medium text-muted-foreground uppercase">Weight / BMI</div>
                   <div className="mt-0.5 font-mono text-sm font-bold text-foreground tabular-nums">
                     {vitals.bmi != null ? `BMI ${vitals.bmi}` : vitals.weightKg != null ? `${vitals.weightKg} kg` : "—"}
@@ -1084,7 +1098,7 @@ function CampPatientClinicalChart({
               </div>
 
               {vitals.nurseNotes && (
-                <p className="mt-2.5 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <p className="mt-2.5 rounded-lg bg-muted/40 px-3 py-2 text-xs break-words text-muted-foreground">
                   <strong className="text-foreground">Nurse note:</strong> {vitals.nurseNotes}
                 </p>
               )}
@@ -1094,156 +1108,157 @@ function CampPatientClinicalChart({
               Vitals have not been recorded at the canopy desk yet.
             </p>
           )}
-        </div>
+        </CollapsiblePanel>
 
         {/* Uploaded ECG & Lab Report Attachments */}
-        <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft xl:col-span-5">
-          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#013A48]">
-            <FlaskConical className="size-4 text-[#0B6E75]" />
-            ECG &amp; Lab Reports
-          </h3>
-
-          {/* Separate 12-Lead ECG Card */}
-          <div className="rounded-xl border border-border bg-[#F6FAFB] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <HeartPulse className="size-4 text-rose-600" />
-                <span className="text-xs font-semibold text-foreground">12-Lead Smart ECG</span>
-              </div>
-              {registration.latestEcg ? (
-                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                  v{registration.latestEcg.version} Ready
-                </span>
-              ) : (
-                <span className="text-[11px] text-muted-foreground">Not uploaded</span>
-              )}
-            </div>
-
-            {registration.latestEcg && (
-              <div className="mt-2 space-y-2">
-                <div className="text-[11px] text-muted-foreground">
-                  {registration.latestEcg.heartRateBpm ? `HR ${registration.latestEcg.heartRateBpm} bpm · ` : ""}
-                  {registration.latestEcg.rhythmNote || registration.latestEcg.displayFilename}
+        <CollapsiblePanel
+          className="xl:col-span-5"
+          title="ECG & Lab Reports"
+          icon={<FlaskConical className="size-4 shrink-0 text-[#0B6E75]" />}
+        >
+          <div className="mt-3 space-y-3">
+            {/* Separate 12-Lead ECG Card */}
+            <div className="rounded-xl border border-border bg-[#F6FAFB] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <HeartPulse className="size-4 shrink-0 text-rose-600" />
+                  <span className="text-xs font-semibold text-foreground">12-Lead Smart ECG</span>
                 </div>
-                {registration.latestEcg.adminNotes && (
-                  <p className="text-[11px] text-foreground">{registration.latestEcg.adminNotes}</p>
+                {registration.latestEcg ? (
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                    v{registration.latestEcg.version} Ready
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-muted-foreground">Not uploaded</span>
                 )}
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 bg-white text-[11px]"
-                    onClick={() =>
-                      onPreviewDocument({
-                        title: `12-Lead ECG · ${registration.patientName}`,
-                        subtitle: `${registration.bookingCode} · ${registration.latestEcg!.displayFilename}`,
-                        apiPath: `/camp/registrations/${registration.id}/ecg`,
-                        mimeType: registration.latestEcg!.mimeType,
-                        filename: registration.latestEcg!.displayFilename,
-                      })
-                    }
-                  >
-                    <Eye className="size-3" />
-                    Preview ECG
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 gap-1 text-[11px]"
-                    onClick={() =>
-                      void openAuthenticatedBlob(
-                        `/camp/registrations/${registration.id}/ecg?download=1`,
-                        registration.latestEcg!.displayFilename,
-                      ).catch((err) => toast.error("ECG download failed", { description: errorMessage(err) }))
-                    }
-                  >
-                    <Download className="size-3" />
-                    Download
-                  </Button>
-                </div>
               </div>
-            )}
-          </div>
 
-          {/* Lab Report PDF Card */}
-          <div className="rounded-xl border border-border bg-[#F6FAFB] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FileText className="size-4 text-[#014C5E]" />
-                <span className="text-xs font-semibold text-foreground">Diagnostic Lab Report</span>
-              </div>
-              {registration.latestReport ? (
-                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-900">
-                  v{registration.latestReport.version} Ready
-                </span>
-              ) : (
-                <span className="text-[11px] text-muted-foreground">Pending upload</span>
+              {registration.latestEcg && (
+                <div className="mt-2 space-y-2">
+                  <div className="text-[11px] break-words text-muted-foreground">
+                    {registration.latestEcg.heartRateBpm ? `HR ${registration.latestEcg.heartRateBpm} bpm · ` : ""}
+                    {registration.latestEcg.rhythmNote || registration.latestEcg.displayFilename}
+                  </div>
+                  {registration.latestEcg.adminNotes && (
+                    <p className="text-[11px] break-words text-foreground">{registration.latestEcg.adminNotes}</p>
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-11 gap-1 bg-white text-sm md:h-7 md:text-[11px]"
+                      onClick={() =>
+                        onPreviewDocument({
+                          title: `12-Lead ECG · ${registration.patientName}`,
+                          subtitle: `${registration.bookingCode} · ${registration.latestEcg!.displayFilename}`,
+                          apiPath: `/camp/registrations/${registration.id}/ecg`,
+                          mimeType: registration.latestEcg!.mimeType,
+                          filename: registration.latestEcg!.displayFilename,
+                        })
+                      }
+                    >
+                      <Eye className="size-3.5 md:size-3" />
+                      Preview ECG
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-11 gap-1 text-sm md:h-7 md:text-[11px]"
+                      onClick={() =>
+                        void openAuthenticatedBlob(
+                          `/camp/registrations/${registration.id}/ecg?download=1`,
+                          registration.latestEcg!.displayFilename,
+                        ).catch((err) => toast.error("ECG download failed", { description: errorMessage(err) }))
+                      }
+                    >
+                      <Download className="size-3.5 md:size-3" />
+                      Download
+                    </Button>
+                  </div>
+                </div>
               )}
             </div>
 
-            {registration.latestReport && (
-              <div className="mt-2 space-y-2">
-                <div className="text-[11px] text-muted-foreground">
-                  {registration.latestReport.displayFilename} · {(registration.latestReport.sizeBytes / 1024).toFixed(0)} KB
+            {/* Lab Report PDF Card */}
+            <div className="rounded-xl border border-border bg-[#F6FAFB] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <FileText className="size-4 shrink-0 text-[#014C5E]" />
+                  <span className="text-xs font-semibold text-foreground">Diagnostic Lab Report</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 bg-white text-[11px]"
-                    onClick={() =>
-                      onPreviewDocument({
-                        title: `Lab Report PDF · ${registration.patientName}`,
-                        subtitle: `${registration.bookingCode} · ${registration.latestReport!.displayFilename}`,
-                        apiPath: `/camp/registrations/${registration.id}/report`,
-                        mimeType: "application/pdf",
-                        filename: registration.latestReport!.displayFilename,
-                      })
-                    }
-                  >
-                    <Eye className="size-3" />
-                    Preview Lab PDF
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 gap-1 text-[11px]"
-                    onClick={() =>
-                      void openAuthenticatedBlob(
-                        `/camp/registrations/${registration.id}/report?download=1`,
-                        registration.latestReport!.displayFilename,
-                      ).catch((err) => toast.error("Report download failed", { description: errorMessage(err) }))
-                    }
-                  >
-                    <Download className="size-3" />
-                    Download
-                  </Button>
-                </div>
+                {registration.latestReport ? (
+                  <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-900">
+                    v{registration.latestReport.version} Ready
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-muted-foreground">Pending upload</span>
+                )}
               </div>
-            )}
+
+              {registration.latestReport && (
+                <div className="mt-2 space-y-2">
+                  <div className="text-[11px] break-all text-muted-foreground">
+                    {registration.latestReport.displayFilename} · {(registration.latestReport.sizeBytes / 1024).toFixed(0)} KB
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-11 gap-1 bg-white text-sm md:h-7 md:text-[11px]"
+                      onClick={() =>
+                        onPreviewDocument({
+                          title: `Lab Report PDF · ${registration.patientName}`,
+                          subtitle: `${registration.bookingCode} · ${registration.latestReport!.displayFilename}`,
+                          apiPath: `/camp/registrations/${registration.id}/report`,
+                          mimeType: "application/pdf",
+                          filename: registration.latestReport!.displayFilename,
+                        })
+                      }
+                    >
+                      <Eye className="size-3.5 md:size-3" />
+                      Preview PDF
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-11 gap-1 text-sm md:h-7 md:text-[11px]"
+                      onClick={() =>
+                        void openAuthenticatedBlob(
+                          `/camp/registrations/${registration.id}/report?download=1`,
+                          registration.latestReport!.displayFilename,
+                        ).catch((err) => toast.error("Report download failed", { description: errorMessage(err) }))
+                      }
+                    >
+                      <Download className="size-3.5 md:size-3" />
+                      Download
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        </CollapsiblePanel>
       </div>
 
       {/* Signed Prescriptions History (Rx #1, Rx #2, ...) */}
       {existingRx.length > 0 && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-[#013A48]">
               <ShieldCheck className="size-4 text-[#1E9563]" />
               Signed Prescriptions ({existingRx.length})
             </h3>
             {!composerOpen && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-8 text-xs"
+                  className="h-11 text-sm md:h-8 md:text-xs"
                   onClick={carryForwardFromLatestRx}
                 >
                   <Sparkles className="mr-1.5 size-3.5 text-[#014C5E]" />
@@ -1252,21 +1267,21 @@ function CampPatientClinicalChart({
                 <Button
                   type="button"
                   size="sm"
-                  className="h-8 gap-1.5 bg-[#014C5E] text-xs text-white hover:bg-[#013A48]"
+                  className="h-11 gap-1.5 bg-[#014C5E] text-sm text-white hover:bg-[#013A48] md:h-8 md:text-xs"
                   onClick={() => {
                     setRxStage("post_test");
                     setComposerOpen(true);
                   }}
                 >
                   <ClipboardPlus className="size-3.5" />
-                  Write Prescription #{nextVersion} (Post-Test / Follow-Up)
+                  Write Prescription #{nextVersion}
                 </Button>
               </div>
             )}
           </div>
 
           {dueForRx2 && !composerOpen && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-950">
+            <div className="flex flex-col gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-950 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <span>
                 <strong>Ready for Rx #{nextVersion}:</strong>{" "}
                 {registration.latestReport || registration.latestEcg
@@ -1276,7 +1291,7 @@ function CampPatientClinicalChart({
               <Button
                 type="button"
                 size="sm"
-                className="h-7 bg-indigo-700 text-xs text-white hover:bg-indigo-800"
+                className="h-11 bg-indigo-700 text-sm text-white hover:bg-indigo-800 md:h-7 md:text-xs"
                 onClick={() => {
                   setRxStage("post_test");
                   setComposerOpen(true);
@@ -1290,10 +1305,10 @@ function CampPatientClinicalChart({
           {existingRx.map((rx) => (
             <div
               key={rx.id}
-              className="rounded-2xl border border-border bg-card p-4 shadow-soft"
+              className="min-w-0 rounded-2xl border border-border bg-card p-3 shadow-soft sm:p-4"
             >
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 pb-3">
-                <div>
+              <div className="flex flex-col gap-2 border-b border-border/70 pb-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-[#014C5E] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
                       Rx #{rx.version}
@@ -1301,9 +1316,9 @@ function CampPatientClinicalChart({
                     <span className="rounded-full bg-[#E4EFF2] px-2.5 py-0.5 text-[11px] font-semibold text-[#014C5E]">
                       {CAMP_PRESCRIPTION_STAGE_LABELS[rx.rxStage]}
                     </span>
-                    <VerifiedRecordPill version={rx.version} doctorName={rx.doctorName} />
+                    <VerifiedRecordPill version={rx.version} doctorName={rx.doctorName} className="max-w-full" />
                   </div>
-                  <p className="mt-1.5 text-sm font-semibold text-foreground">
+                  <p className="mt-1.5 text-sm font-semibold break-words text-foreground">
                     Diagnosis: {rx.diagnosisText}
                   </p>
                 </div>
@@ -1313,7 +1328,7 @@ function CampPatientClinicalChart({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-8 gap-1.5 text-xs"
+                    className="h-11 gap-1.5 text-sm md:h-8 md:text-xs"
                     onClick={() =>
                       void openAuthenticatedBlob(
                         `/camp/registrations/${registration.id}/prescriptions/${rx.id}/pdf?download=1`,
@@ -1330,14 +1345,15 @@ function CampPatientClinicalChart({
               {(rx.chiefComplaints || rx.clinicalFindings) && (
                 <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                   {rx.chiefComplaints && (
-                    <div className="rounded-lg bg-muted/35 p-2.5">
-                      <span className="font-semibold text-muted-foreground">Chief Complaints: </span>
+                    <div className="rounded-lg bg-muted/35 p-2.5 break-words">
+                      <span className="font-semibold text-muted-foreground">Chief complaints: </span>
                       <span className="text-foreground">{rx.chiefComplaints}</span>
                     </div>
                   )}
+                  {/* Older prescriptions may carry examination notes; new ones no longer ask for them. */}
                   {rx.clinicalFindings && (
-                    <div className="rounded-lg bg-muted/35 p-2.5">
-                      <span className="font-semibold text-muted-foreground">Clinical Findings: </span>
+                    <div className="rounded-lg bg-muted/35 p-2.5 break-words">
+                      <span className="font-semibold text-muted-foreground">Findings: </span>
                       <span className="text-foreground">{rx.clinicalFindings}</span>
                     </div>
                   )}
@@ -1346,7 +1362,7 @@ function CampPatientClinicalChart({
 
               {rx.medications.length > 0 && (
                 <div className="mt-3">
-                  <PrescriptionTimetable items={rx.medications} compact />
+                  <PrescribedMedicineList items={rx.medications} />
                 </div>
               )}
 
@@ -1356,7 +1372,7 @@ function CampPatientClinicalChart({
                   {rx.recommendedTests.map((t) => (
                     <span
                       key={t}
-                      className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-900"
+                      className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium break-words text-indigo-900"
                     >
                       {t}
                     </span>
@@ -1365,7 +1381,7 @@ function CampPatientClinicalChart({
               )}
 
               {rx.advice.length > 0 && (
-                <ul className="mt-3 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                <ul className="mt-3 list-disc space-y-0.5 pl-4 text-xs break-words text-muted-foreground">
                   {rx.advice.map((a, i) => (
                     <li key={i}>{a}</li>
                   ))}
@@ -1373,10 +1389,10 @@ function CampPatientClinicalChart({
               )}
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
-                <span>
+                <span className="break-words">
                   {rx.followUpText ? `Follow-up: ${rx.followUpText}` : "Signed & locked (immutable)"}
                 </span>
-                <span className="font-mono">
+                <span className="font-mono break-all">
                   Seal {formatSealId(rx.contentSha256)}
                   {rx.signedAt ? ` · ${new Date(rx.signedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ""}
                 </span>
@@ -1390,15 +1406,20 @@ function CampPatientClinicalChart({
       {composerOpen && (
         <form
           onSubmit={(e) => void handleSignPrescription(e)}
-          className="space-y-4 rounded-2xl border-2 border-[#014C5E]/30 bg-card p-5 shadow-soft"
+          onKeyDown={(e) => {
+            // Only the sign button submits: Enter in a single-line field must not issue the prescription.
+            const t = e.target as HTMLElement;
+            if (e.key === "Enter" && t instanceof HTMLInputElement && t.type !== "submit" && t.type !== "button") {
+              e.preventDefault();
+            }
+          }}
+          className="min-w-0 space-y-4 rounded-2xl border-2 border-[#014C5E]/30 bg-card p-3 shadow-soft sm:p-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-            <div>
+          <div className="flex flex-col gap-2 border-b border-border pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="min-w-0">
               <h3 className="flex items-center gap-2 font-display text-base font-semibold text-[#013A48]">
-                <ClipboardPlus className="size-4 text-[#014C5E]" />
-                {nextVersion === 1
-                  ? "Write Digital Prescription (Rx #1)"
-                  : `Write Prescription #${nextVersion} (Immutable Follow-Up / Post-Test Rx)`}
+                <ClipboardPlus className="size-4 shrink-0 text-[#014C5E]" />
+                {nextVersion === 1 ? "Write Prescription (Rx #1)" : `Write Prescription #${nextVersion}`}
               </h3>
               <p className="text-xs text-muted-foreground">
                 TPG 2020 compliant · Previous signed prescriptions stay untouched and verifiable.
@@ -1409,7 +1430,7 @@ function CampPatientClinicalChart({
                 aria-label="Prescription stage"
                 value={rxStage}
                 onChange={(e) => setRxStage(e.target.value as CampPrescriptionStage)}
-                className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs font-medium"
+                className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-base font-medium sm:flex-none md:h-8 md:text-xs"
               >
                 <option value="initial">Initial Consultation Rx</option>
                 <option value="post_test">Post-Test Review Rx</option>
@@ -1421,7 +1442,7 @@ function CampPatientClinicalChart({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-8 text-xs"
+                  className="h-11 text-sm md:h-8 md:text-xs"
                   onClick={() => setComposerOpen(false)}
                 >
                   Cancel
@@ -1430,278 +1451,103 @@ function CampPatientClinicalChart({
             </div>
           </div>
 
-          {/* Complaints & Clinical Findings */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <Label className="text-xs">Chief Complaints / History</Label>
+          {/* Chief complaints + Diagnosis: the only two clinical text fields */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="min-w-0">
+              <Label htmlFor={ccId} className="text-sm md:text-xs">
+                Chief complaints
+              </Label>
               <Textarea
-                rows={2}
+                id={ccId}
+                rows={3}
                 value={chiefComplaints}
                 onChange={(e) => setChiefComplaints(e.target.value)}
-                placeholder="e.g. Routine camp check-up, mild fatigue for 2 weeks, family history of diabetes"
-                className="mt-1 text-xs"
+                placeholder="Symptoms, duration, relevant history"
+                className="mt-1 bg-white"
               />
             </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">Clinical Findings / Vitals Summary</Label>
-                {vitals && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setClinicalFindings((prev) =>
-                        prev.trim() ? `${prev.trim()}\n${buildVitalsSnippet()}` : buildVitalsSnippet(),
-                      )
-                    }
-                    className="text-[11px] font-semibold text-[#014C5E] hover:underline"
-                  >
-                    + Insert Recorded Vitals
-                  </button>
-                )}
-              </div>
-              <Textarea
-                rows={2}
-                value={clinicalFindings}
-                onChange={(e) => setClinicalFindings(e.target.value)}
-                placeholder="e.g. Alert, oriented, BP 136/86 mmHg, SpO2 98%, chest clear"
-                className="mt-1 text-xs"
-              />
-            </div>
-          </div>
-
-          {/* Diagnosis + Quick Picks */}
-          <div>
-            <Label className="text-xs">Clinical Diagnosis *</Label>
-            <Input
-              required
-              value={diagnosisText}
-              onChange={(e) => setDiagnosisText(e.target.value)}
-              placeholder="Enter primary clinical impression / diagnosis..."
-              className="mt-1 h-9 text-xs"
-            />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {DIAGNOSIS_PICKS.slice(0, 8).map((pick) => (
-                <button
-                  key={pick}
-                  type="button"
-                  onClick={() => setDiagnosisText(pick)}
-                  className={cn(
-                    "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
-                    diagnosisText === pick
-                      ? "border-[#014C5E] bg-[#014C5E] text-white"
-                      : "border-border bg-muted/30 text-muted-foreground hover:bg-muted",
-                  )}
-                >
-                  {pick}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Medications Builder */}
-          <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label className="text-xs font-semibold text-[#013A48]">
-                Medications (Rx) · Morning-Afternoon-Night Timetable
+            <div className="min-w-0">
+              <Label htmlFor={dxId} className="text-sm md:text-xs">
+                Diagnosis <span className="text-danger">*</span>
               </Label>
+              <Textarea
+                id={dxId}
+                rows={3}
+                required
+                aria-required
+                value={diagnosisText}
+                onChange={(e) => setDiagnosisText(e.target.value)}
+                placeholder="Diagnosis"
+                className="mt-1 bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Medicines */}
+          <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-2.5 sm:p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-[#013A48]">Medicines</span>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1 bg-white text-xs"
-                onClick={() => setMedications((prev) => [...prev, emptyMed()])}
+                className="h-11 gap-1 bg-white text-sm md:h-8 md:text-xs"
+                onClick={() => setMedications((prev) => [...prev, emptyMed(nextMedKey())])}
               >
-                <Plus className="size-3.5" />
-                Add Medicine
+                <Plus className="size-4" />
+                Add medicine
               </Button>
             </div>
 
             {blockedMeds.length > 0 && (
-              <div className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-bg px-3 py-2 text-xs text-danger">
+              <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-bg px-3 py-2 text-xs text-danger">
                 <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                <span>
+                <span className="min-w-0 break-words">
                   <strong>TPG 2020 Block:</strong> Schedule X / NDPS substances cannot be prescribed over telemedicine (
                   {blockedMeds.map((b) => b.med).join(", ")}).
                 </span>
               </div>
             )}
 
-            <datalist id="nivar-camp-medicines-list">
-              {MEDICINES.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {medications.map((med, idx) => {
                 const cls = med.medicine.trim() ? classifyPrescriptionItem(med) : null;
                 return (
-                  <div
-                    key={idx}
-                    className={cn(
-                      "rounded-xl border bg-white p-3",
-                      cls?.blocked ? "border-danger bg-danger-bg/40" : "border-border",
-                    )}
+                  <MedicineRowEditor
+                    key={med.key}
+                    index={idx}
+                    value={med}
+                    onChange={(patch) => updateMed(med.key, patch)}
+                    onRemove={
+                      medications.length > 1
+                        ? () => setMedications((prev) => prev.filter((m) => m.key !== med.key))
+                        : undefined
+                    }
+                    autoFocusName={idx > 0 && idx === medications.length - 1 && !med.medicine}
+                    tone={cls?.blocked ? "blocked" : "default"}
                   >
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                      <div className="sm:col-span-5">
-                        <Label className="text-[10px] text-muted-foreground">Medicine Name (Generic / Brand)</Label>
-                        <Input
-                          list="nivar-camp-medicines-list"
-                          value={med.medicine}
-                          onChange={(e) =>
-                            setMedications((prev) =>
-                              prev.map((m, i) => (i === idx ? { ...m, medicine: e.target.value } : m)),
-                            )
-                          }
-                          placeholder="e.g. Paracetamol 650 mg (Dolo 650)"
-                          className="mt-0.5 h-8 text-xs"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <Label className="text-[10px] text-muted-foreground">Dose</Label>
-                        <Input
-                          value={med.dosage}
-                          onChange={(e) =>
-                            setMedications((prev) =>
-                              prev.map((m, i) => (i === idx ? { ...m, dosage: e.target.value } : m)),
-                            )
-                          }
-                          placeholder="1 tab"
-                          className="mt-0.5 h-8 text-xs"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <Label className="text-[10px] text-muted-foreground">Frequency</Label>
-                        <select
-                          value={med.frequency}
-                          onChange={(e) =>
-                            setMedications((prev) =>
-                              prev.map((m, i) => (i === idx ? { ...m, frequency: e.target.value } : m)),
-                            )
-                          }
-                          className="mt-0.5 h-8 w-full rounded-md border border-input bg-background px-1.5 text-xs"
-                        >
-                          {FREQUENCIES.map((f) => (
-                            <option key={f.value} value={f.value}>
-                              {f.value}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <Label className="text-[10px] text-muted-foreground">Duration</Label>
-                        <Input
-                          value={med.duration}
-                          onChange={(e) =>
-                            setMedications((prev) =>
-                              prev.map((m, i) => (i === idx ? { ...m, duration: e.target.value } : m)),
-                            )
-                          }
-                          placeholder="5 days"
-                          className="mt-0.5 h-8 text-xs"
-                        />
-                      </div>
-                      <div className="flex items-end justify-end sm:col-span-1">
-                        {medications.length > 1 && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0 text-muted-foreground hover:text-danger"
-                            onClick={() => setMedications((prev) => prev.filter((_, i) => i !== idx))}
-                            aria-label="Remove medicine"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="Route"
-                        value={med.route || "PO"}
-                        onChange={(e) =>
-                          setMedications((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, route: e.target.value } : m)),
-                          )
-                        }
-                        className="h-7 rounded border border-border bg-muted/30 px-2 text-[11px]"
-                      >
-                        {ROUTES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Timing"
-                        value={med.timing || "After food"}
-                        onChange={(e) =>
-                          setMedications((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, timing: e.target.value } : m)),
-                          )
-                        }
-                        className="h-7 rounded border border-border bg-muted/30 px-2 text-[11px]"
-                      >
-                        {TIMINGS.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex flex-wrap gap-1">
-                        {DURATION_CHIPS.slice(0, 5).map((d) => (
-                          <button
-                            key={d}
-                            type="button"
-                            onClick={() =>
-                              setMedications((prev) =>
-                                prev.map((m, i) => (i === idx ? { ...m, duration: d } : m)),
-                              )
-                            }
-                            className="rounded bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                          >
-                            {d}
-                          </button>
-                        ))}
-                      </div>
-                      <Input
-                        value={med.notes || ""}
-                        onChange={(e) =>
-                          setMedications((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, notes: e.target.value } : m)),
-                          )
-                        }
-                        placeholder="Special instruction (opt)"
-                        className="h-7 flex-1 min-w-[140px] text-[11px]"
-                      />
-                    </div>
-
                     {cls && (
-                      <div
+                      <p
                         className={cn(
-                          "mt-1.5 text-[10px]",
+                          "mt-2 text-xs break-words md:text-[11px]",
                           cls.blocked ? "font-bold text-danger" : "text-muted-foreground",
                         )}
                       >
                         TPG 2020: {cls.reason}
-                      </div>
+                      </p>
                     )}
-                  </div>
+                  </MedicineRowEditor>
                 );
               })}
             </div>
           </div>
 
           {/* Recommended Lab Tests (Enables Rx #2 Post-Test Workflow) */}
-          <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/35 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label className="text-xs font-semibold text-indigo-950">
-                Recommended Diagnostic Tests (if ordered, patient appears in &quot;Needs Rx #2&quot; queue)
-              </Label>
-            </div>
+          <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/35 p-3 sm:p-3.5">
+            <Label className="text-sm font-semibold text-indigo-950 md:text-xs">
+              Recommended tests{" "}
+              <span className="font-normal text-indigo-900/80">(if ordered, patient appears in &quot;Needs Rx #2&quot;)</span>
+            </Label>
 
             {/* Quick standard diagnostic chips */}
             <div className="flex flex-wrap gap-1.5">
@@ -1711,13 +1557,15 @@ function CampPatientClinicalChart({
                   <button
                     key={testName}
                     type="button"
+                    aria-pressed={picked}
                     onClick={() =>
                       setRecommendedTests((prev) =>
                         picked ? prev.filter((x) => x !== testName) : [...prev, testName],
                       )
                     }
                     className={cn(
-                      "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                      "rounded-full border px-2.5 py-0.5 font-medium transition-colors",
+                      TAP_CHIP,
                       picked
                         ? "border-indigo-700 bg-indigo-700 text-white"
                         : "border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-50",
@@ -1741,10 +1589,11 @@ function CampPatientClinicalChart({
                     handleAddCustomTest();
                   }
                 }}
-                placeholder="Add another recommended test (e.g. Vitamin B12, Chest X-Ray)..."
-                className="h-8 bg-white text-xs"
+                aria-label="Add another test"
+                placeholder="Add another test"
+                className="h-11 min-w-0 bg-white md:h-8 md:text-xs"
               />
-              <Button type="button" size="sm" variant="outline" className="h-8 bg-white text-xs" onClick={handleAddCustomTest}>
+              <Button type="button" size="sm" variant="outline" className="h-11 shrink-0 bg-white text-sm md:h-8 md:text-xs" onClick={handleAddCustomTest}>
                 Add Test
               </Button>
             </div>
@@ -1752,35 +1601,37 @@ function CampPatientClinicalChart({
             {/* Subsidized Camp Catalog Tests */}
             {paidCatalog.length > 0 && (
               <div className="border-t border-indigo-200/70 pt-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-indigo-900">
+                <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <span className="text-xs font-medium text-indigo-900 md:text-[11px]">
                     Or pick subsidized camp tests available on-site today:
                   </span>
-                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-950">
+                  <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-indigo-950 md:min-h-0 md:gap-1.5 md:text-[11px]">
                     <input
                       type="checkbox"
+                      className="size-5 md:size-auto"
                       checked={addCatalogToPass}
                       onChange={(e) => setAddCatalogToPass(e.target.checked)}
                     />
                     Also add picked tests to resident&apos;s Camp Pass
                   </label>
                 </div>
-                <div className="mt-1.5 grid max-h-32 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+                <div className="mt-1.5 grid grid-cols-1 gap-1 sm:grid-cols-2 md:max-h-32 md:overflow-y-auto">
                   {paidCatalog.map((item) => {
                     const checked = recommendedCatalogIds.includes(item.id);
                     return (
                       <label
                         key={item.id}
                         className={cn(
-                          "flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1 text-[11px]",
+                          "flex min-h-11 cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1 text-sm md:min-h-0 md:text-[11px]",
                           checked
                             ? "border-indigo-600 bg-indigo-100/70 font-semibold text-indigo-950"
                             : "border-indigo-200/70 bg-white",
                         )}
                       >
-                        <span className="flex items-center gap-1.5 truncate">
+                        <span className="flex min-w-0 items-center gap-2 md:gap-1.5">
                           <input
                             type="checkbox"
+                            className="size-5 shrink-0 md:size-auto"
                             checked={checked}
                             onChange={() =>
                               setRecommendedCatalogIds((prev) =>
@@ -1800,21 +1651,23 @@ function CampPatientClinicalChart({
           </div>
 
           {/* Advice & Follow-Up */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <Label className="text-xs">Patient Advice &amp; Lifestyle</Label>
-              <div className="mt-1.5 flex flex-wrap gap-1">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-3">
+            <div className="min-w-0">
+              <Label className="text-sm md:text-xs">Patient Advice &amp; Lifestyle</Label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5 md:gap-1">
                 {ADVICE_TEMPLATES.slice(0, 6).map((tip) => {
                   const picked = advice.includes(tip);
                   return (
                     <button
                       key={tip}
                       type="button"
+                      aria-pressed={picked}
                       onClick={() =>
                         setAdvice((prev) => (picked ? prev.filter((x) => x !== tip) : [...prev, tip]))
                       }
                       className={cn(
-                        "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                        "rounded-full border px-2 py-0.5 text-left transition-colors md:text-[10px]",
+                        TAP_CHIP,
                         picked
                           ? "border-[#014C5E] bg-[#014C5E] text-white"
                           : "border-border bg-muted/30 text-muted-foreground hover:bg-muted",
@@ -1835,24 +1688,26 @@ function CampPatientClinicalChart({
                       handleAddCustomAdvice();
                     }
                   }}
-                  placeholder="Custom advice..."
-                  className="h-8 text-xs"
+                  aria-label="Custom advice"
+                  placeholder="Custom advice"
+                  className="h-11 min-w-0 md:h-8 md:text-xs"
                 />
-                <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={handleAddCustomAdvice}>
+                <Button type="button" size="sm" variant="outline" className="h-11 shrink-0 text-sm md:h-8 md:text-xs" onClick={handleAddCustomAdvice}>
                   Add
                 </Button>
               </div>
               {advice.length > 0 && (
-                <ul className="mt-2 space-y-1 text-[11px]">
+                <ul className="mt-2 space-y-1 text-sm md:text-[11px]">
                   {advice.map((a, i) => (
-                    <li key={i} className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1">
-                      <span>{a}</span>
+                    <li key={i} className="flex items-center justify-between gap-2 rounded bg-muted/40 py-0.5 pr-0.5 pl-2 md:py-1 md:pr-2">
+                      <span className="min-w-0 break-words">{a}</span>
                       <button
                         type="button"
                         onClick={() => setAdvice((prev) => prev.filter((_, idx) => idx !== i))}
-                        className="text-muted-foreground hover:text-danger"
+                        aria-label={`Remove advice: ${a}`}
+                        className="flex size-11 shrink-0 items-center justify-center text-muted-foreground hover:text-danger md:size-auto"
                       >
-                        <X className="size-3" />
+                        <X className="size-4 md:size-3" />
                       </button>
                     </li>
                   ))}
@@ -1860,16 +1715,19 @@ function CampPatientClinicalChart({
               )}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="min-w-0 space-y-3 md:space-y-2.5">
               <div>
-                <Label className="text-xs">Follow-Up Plan</Label>
+                <Label htmlFor={`${ccId}-follow-up`} className="text-sm md:text-xs">
+                  Follow-Up Plan
+                </Label>
                 <Input
+                  id={`${ccId}-follow-up`}
                   value={followUpText}
                   onChange={(e) => setFollowUpText(e.target.value)}
-                  placeholder="e.g. Review after lab report / in 1 week"
-                  className="mt-1 h-8 text-xs"
+                  placeholder="Follow-up"
+                  className="mt-1 h-11 md:h-8 md:text-xs"
                 />
-                <div className="mt-1.5 flex flex-wrap gap-1">
+                <div className="mt-1.5 flex flex-wrap gap-1.5 md:gap-1">
                   {FOLLOW_UP_PICKS.slice(0, 4).map((fp) => (
                     <button
                       key={fp}
@@ -1878,7 +1736,10 @@ function CampPatientClinicalChart({
                         setFollowUpText(fp);
                         setFollowUpNeeded(true);
                       }}
-                      className="rounded-full border border-border bg-muted/30 px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
+                      className={cn(
+                        "rounded-full border border-border bg-muted/30 px-2 py-0.5 text-muted-foreground hover:bg-muted md:text-[10px]",
+                        TAP_CHIP,
+                      )}
                     >
                       {fp}
                     </button>
@@ -1887,28 +1748,33 @@ function CampPatientClinicalChart({
               </div>
 
               <div>
-                <Label className="text-xs">Notes for Patient (shown on Camp Pass &amp; PDF)</Label>
+                <Label htmlFor={`${ccId}-patient-notes`} className="text-sm md:text-xs">
+                  Notes for Patient (shown on Camp Pass &amp; PDF)
+                </Label>
                 <Textarea
+                  id={`${ccId}-patient-notes`}
                   rows={2}
                   value={notesForPatient}
                   onChange={(e) => setNotesForPatient(e.target.value)}
-                  placeholder="Plain-language reassurance or next steps..."
-                  className="mt-1 text-xs"
+                  placeholder="Plain-language next steps for the patient"
+                  className="mt-1"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-4 pt-1 text-xs">
-                <label className="flex items-center gap-1.5">
+              <div className="flex flex-col gap-1 pt-1 text-sm md:flex-row md:flex-wrap md:gap-4 md:text-xs">
+                <label className="flex min-h-11 items-center gap-2 md:min-h-0 md:gap-1.5">
                   <input
                     type="checkbox"
+                    className="size-5 shrink-0 md:size-auto"
                     checked={followUpNeeded}
                     onChange={(e) => setFollowUpNeeded(e.target.checked)}
                   />
                   <span>Follow-up consultation recommended</span>
                 </label>
-                <label className="flex items-center gap-1.5 text-danger">
+                <label className="flex min-h-11 items-center gap-2 text-danger md:min-h-0 md:gap-1.5">
                   <input
                     type="checkbox"
+                    className="size-5 shrink-0 md:size-auto"
                     checked={emergencyReferral}
                     onChange={(e) => setEmergencyReferral(e.target.checked)}
                   />
@@ -1918,17 +1784,22 @@ function CampPatientClinicalChart({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-            <span className="text-[11px] text-muted-foreground">
+          {/* Sign bar: sticks to the bottom of the screen on phones while the form is in view. */}
+          <div className="sticky bottom-0 z-30 -mx-3 -mb-3 flex flex-col gap-1.5 rounded-b-2xl border-t border-border bg-card/95 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:-mx-5 sm:-mb-5 sm:px-5 md:static md:mx-0 md:mb-0 md:flex-row md:flex-wrap md:items-center md:justify-between md:rounded-none md:bg-transparent md:px-0 md:pt-3 md:pb-0 md:backdrop-blur-none">
+            <span className="hidden text-[11px] text-muted-foreground md:inline">
               Generates a digitally sealed Nivar PDF prescription accessible immediately on the patient&apos;s pass.
             </span>
+            {blockedMeds.length > 0 && (
+              <span className="text-xs font-semibold text-danger md:hidden">Remove the blocked medicine to sign.</span>
+            )}
             <Button
               type="submit"
               disabled={signing || blockedMeds.length > 0}
-              className="gap-1.5 bg-[#014C5E] text-white hover:bg-[#013A48]"
+              className="h-12 w-full gap-1.5 bg-[#014C5E] text-base text-white hover:bg-[#013A48] md:h-9 md:w-auto md:text-sm"
             >
               {signing ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-              Sign &amp; Publish Prescription #{nextVersion}
+              Sign &amp; issue prescription
+              <span className="font-normal opacity-80">#{nextVersion}</span>
             </Button>
           </div>
         </form>

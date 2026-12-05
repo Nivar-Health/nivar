@@ -94,7 +94,6 @@ export function CampConfigTab({
   const [totalUnits, setTotalUnits] = useState("");
   const [rwaContactName, setRwaContactName] = useState("");
   const [rwaContactPhone, setRwaContactPhone] = useState("");
-  const [defaultMeetUrl, setDefaultMeetUrl] = useState("");
   const [defaultDoctorId, setDefaultDoctorId] = useState("");
   const [doctors, setDoctors] = useState<Array<{ id: string; name: string; specialization?: string | null; isActive?: boolean }>>([]);
 
@@ -123,7 +122,6 @@ export function CampConfigTab({
     setTotalUnits(res.societyMeta.totalUnits != null ? String(res.societyMeta.totalUnits) : "");
     setRwaContactName(res.societyMeta.rwaContactName ?? "");
     setRwaContactPhone(res.societyMeta.rwaContactPhone ?? "");
-    setDefaultMeetUrl(res.camp.defaultMeetUrl ?? "");
     setDefaultDoctorId(res.camp.defaultDoctorId ?? "");
 
     setCatalogDrafts(
@@ -199,7 +197,8 @@ export function CampConfigTab({
           pricingStatus,
           pricingBannerNote,
           status,
-          defaultMeetUrl: defaultMeetUrl.trim() || null,
+          // Consultations are in person now: clear any old video link.
+          defaultMeetUrl: null,
           defaultDoctorId: defaultDoctorId || null,
         },
         society: {
@@ -521,29 +520,16 @@ export function CampConfigTab({
             </div>
           </div>
 
-          {/* Live Google Meet Consultation & Default Doctor Assignment */}
+          {/* Default doctor for new registrations */}
           <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-4 sm:grid-cols-2">
             <div>
-              <Label className="text-xs">Default Live Consult Google Meet URL</Label>
-              <Input
-                type="url"
-                value={defaultMeetUrl}
-                onChange={(e) => setDefaultMeetUrl(e.target.value)}
-                placeholder="https://meet.google.com/abc-defg-hij"
-                className="mt-1 h-9 text-xs"
-              />
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Shown to assigned doctors and camp residents for live consultation unless overridden per patient.
-              </p>
-            </div>
-            <div>
-              <Label className="text-xs">Default Assigned Camp Doctor (Auto-Assign)</Label>
+              <Label className="text-xs">Default doctor for new registrations</Label>
               <select
                 value={defaultDoctorId}
                 onChange={(e) => setDefaultDoctorId(e.target.value)}
                 className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
               >
-                <option value="">None (Assign manually in Camp Desk)</option>
+                <option value="">None (assign in Camp Desk)</option>
                 {doctors.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
@@ -552,7 +538,7 @@ export function CampConfigTab({
                 ))}
               </select>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                New camp registrations automatically assign to this doctor for e-Rx &amp; vitals review.
+                New registrations go to this doctor automatically. You can change any patient in Camp Desk.
               </p>
             </div>
           </div>

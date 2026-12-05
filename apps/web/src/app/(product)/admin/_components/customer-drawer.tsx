@@ -207,7 +207,7 @@ export function CustomerDrawer({
                             setPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10));
                             setPhoneError(null);
                           }}
-                          placeholder="9876543210"
+                          placeholder="10-digit mobile number"
                           className="mt-1 h-8 bg-card font-mono text-xs"
                           autoFocus
                         />

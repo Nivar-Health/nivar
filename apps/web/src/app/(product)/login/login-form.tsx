@@ -227,7 +227,7 @@ export function CustomerLoginForm({
   };
 
   const legalNotice = (
-    <p className="text-center text-xs leading-relaxed text-muted-foreground">
+    <p className="text-center text-xs leading-relaxed text-balance text-muted-foreground">
       By signing in or continuing, you agree to Nivar Health&apos;s{" "}
       <Link
         href="/terms"
@@ -258,7 +258,7 @@ export function CustomerLoginForm({
     const phoneError = error?.field === "phone" ? error.message : null;
     const googleError = error?.field === "google" ? error.message : null;
     return (
-      <div>
+      <div className="flex flex-1 flex-col">
         {demoMode && <SignedInNotice roles={["customer"]} />}
         {signedOut && (
           <p
@@ -269,19 +269,17 @@ export function CustomerLoginForm({
             You have been signed out. Sign in again to continue.
           </p>
         )}
-        <h1 className="font-display text-[2rem] leading-tight font-semibold">Welcome to Nivar</h1>
-        <p className="mt-2 text-base text-muted-foreground">
-          {mobileOtpEnabled
-            ? "Sign in or create an account with your mobile number or Google."
-            : "Sign in in one tap with Google — we'll auto-fill your details and confirm your mobile number right after."}
-        </p>
-        {/* From 1024px the brand panel beside the form says this. */}
-        <p className="mt-2 text-base text-muted-foreground lg:hidden">
-          A registered nurse comes to your home, and a Nivar doctor joins on video when needed.
-        </p>
+        <div className="text-center">
+          <h1 className="font-display text-[1.875rem] leading-tight font-semibold text-balance">Welcome to Nivar</h1>
+          <p className="mx-auto mt-2 max-w-[20rem] text-base text-balance text-muted-foreground">
+            {mobileOtpEnabled
+              ? "Sign in with your mobile number or Google."
+              : "Book home visits and see your reports in one place."}
+          </p>
+        </div>
 
         {!mobileOtpEnabled ? (
-          <div className="mt-7 flex flex-col gap-4">
+          <div className="mt-8 flex flex-col gap-4">
             <button
               type="button"
               disabled={pending !== null}
@@ -310,11 +308,6 @@ export function CustomerLoginForm({
               </p>
             )}
 
-            <div className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs leading-relaxed text-foreground-2">
-              <strong className="font-semibold text-foreground">Quick 2-step setup:</strong> Sign in with Google, then
-              confirm your 10-digit mobile number once for camp passes, WhatsApp updates, and lab reports.
-            </div>
-
             <div className="pt-0.5">{legalNotice}</div>
           </div>
         ) : (
@@ -340,7 +333,7 @@ export function CustomerLoginForm({
                   autoComplete="tel-national"
                   enterKeyHint="send"
                   autoFocus
-                  placeholder="98765 43210"
+                  placeholder="Mobile number"
                   value={groupDigits(phone)}
                   onChange={(e) => {
                     setPhone(phoneDigits(e.target.value));
@@ -463,19 +456,21 @@ export function CustomerLoginForm({
           </form>
         )}
 
-        <p className="mt-7 flex items-start gap-2.5 text-small text-foreground-2">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-          We use your account only for visit updates and signed clinical reports.
-        </p>
-        <p className="mt-6 border-t border-border pt-6 text-small text-muted-foreground">
-          Nivar doctor, nurse or admin?{" "}
+        <div className="mt-auto pt-10 text-center">
+          <p className="inline-flex items-center gap-2 rounded-full bg-muted/60 px-3.5 py-1.5 text-xs font-medium text-foreground-2">
+            <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden />
+            Your health data stays private
+          </p>
+          <p className="mt-6 border-t border-border pt-5 text-small text-muted-foreground">
+            Nivar doctor, nurse or admin?{" "}
           <Link
             href={next ? `/staff/login?next=${encodeURIComponent(next)}` : "/staff/login"}
             className="relative rounded-sm font-medium text-primary underline decoration-primary/40 underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:decoration-primary focus-ring"
           >
             Staff sign in
-          </Link>
-        </p>
+            </Link>
+          </p>
+        </div>
       </div>
     );
   }
@@ -538,7 +533,7 @@ export function CustomerLoginForm({
               autoCapitalize="words"
               enterKeyHint="next"
               autoFocus
-              placeholder="e.g. Rahul Mehta"
+              placeholder="Your full name"
               value={name}
               onChange={(e) => {
                 setName(e.target.value);

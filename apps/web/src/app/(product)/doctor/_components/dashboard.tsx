@@ -1007,7 +1007,7 @@ export function DoctorDashboard() {
                   aria-pressed={active}
                   onClick={() => updateFilterParams({ lane: pill.id })}
                   className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors outline-none focus-ring",
+                    "nv-touch inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors outline-none focus-ring",
                     active
                       ? "stat" in pill && pill.stat
                         ? "border-[#DC2626] bg-[#DC2626] text-white"
@@ -1042,7 +1042,7 @@ export function DoctorDashboard() {
               aria-pressed={dateScope === "today"}
               onClick={() => updateFilterParams({ date: "today" })}
               className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors",
+                "nv-touch inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors",
                 dateScope === "today" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -1054,7 +1054,7 @@ export function DoctorDashboard() {
               aria-pressed={dateScope === "all"}
               onClick={() => updateFilterParams({ date: "all" })}
               className={cn(
-                "inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors",
+                "nv-touch inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-semibold transition-colors",
                 dateScope === "all" ? "bg-card text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -1065,7 +1065,7 @@ export function DoctorDashboard() {
 
         {/* Search + Red-Flag Severity Select + Result Count */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[220px] flex-1">
+          <div className="relative min-w-0 flex-1 basis-full sm:min-w-[220px] sm:basis-auto">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={searchInput}
@@ -1074,9 +1074,9 @@ export function DoctorDashboard() {
                 setSearchInput(next);
                 updateFilterParams({ q: next });
               }}
-              placeholder="Search patient, code (NV-...), area, nurse, or diagnosis..."
+              placeholder="Search patient, code, area, nurse"
               aria-label="Search doctor queue"
-              className="h-9 bg-background pr-8 pl-8 text-xs"
+              className="h-11 bg-background pr-10 pl-8 md:h-9 md:pr-8 md:text-xs"
             />
             {searchInput && (
               <button
@@ -1086,7 +1086,7 @@ export function DoctorDashboard() {
                   setSearchInput("");
                   updateFilterParams({ q: "" });
                 }}
-                className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="absolute top-1/2 right-0.5 grid size-10 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:right-2 md:size-5"
               >
                 <X className="size-3.5" />
               </button>
@@ -1099,7 +1099,7 @@ export function DoctorDashboard() {
               aria-label="Filter by clinical severity"
               value={severity}
               onChange={(e) => updateFilterParams({ severity: e.target.value as SeverityFilter })}
-              className="h-9 appearance-none rounded-lg border border-input bg-background pr-7 pl-8 text-xs font-medium text-foreground outline-none focus-visible:border-ring focus-ring"
+              className="h-11 appearance-none rounded-lg border border-input bg-background pr-7 pl-8 text-base font-medium text-foreground outline-none focus-visible:border-ring focus-ring md:h-9 md:text-xs"
             >
               <option value="all">Any red-flag severity</option>
               <option value="critical">Critical (STAT / NEWS2 ≥7)</option>

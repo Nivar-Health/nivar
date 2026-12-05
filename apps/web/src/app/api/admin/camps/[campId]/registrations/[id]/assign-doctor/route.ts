@@ -34,7 +34,7 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
 
     const body = await parseBody(req, assignDoctorSchema);
     if (body.doctorId === undefined && body.consultMeetUrl === undefined) {
-      throw badRequest("Specify a doctor or Google Meet link to update.", "no_changes");
+      throw badRequest("Specify a doctor to update.", "no_changes");
     }
 
     const sb = supabaseAdmin();

@@ -1948,7 +1948,7 @@ function RescheduleBooking({ booking, setBooking }: { booking: Booking; setBooki
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   maxLength={250}
-                  placeholder="E.g. parent prefers afternoon slot"
+                  placeholder="Add a note (optional)"
                   className="h-11 rounded-xl bg-card px-3 text-base"
                 />
               </div>

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import {
   CAMP_PAYMENT_METHOD_LABELS,
@@ -6,9 +6,11 @@ import {
   type CampPaymentMethod,
   type CampPaymentReconciliationSummaryDto,
 } from "@/lib/camp-types";
+import { isCampReceiptAvailable } from "@/lib/receipt-pdf";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { emitCampUpdated } from "@/server/camp-notifications";
+import { hasCampReceiptBeenIssued, issueCampPaymentReceipt } from "@/server/camp-receipt";
 import {
   toAdminRegistrationDto,
   type CampRegistrationItemRow,
@@ -281,6 +283,11 @@ export const GET = withAuth<{ campId: string }>(
 /**
  * PATCH /api/admin/camps/[campId]/payments (ADMIN ONLY)
  * Fast 1-click bank reconciliation (`verify_bank` / `unverify_bank`) and payment recording (`record_payment`).
+ *
+ * Payment receipt: "Confirm in Bank ✓" (`verify_bank`, or `record_payment` with the bank-confirmed box ticked)
+ * is the admin approving the collected payment. When a request moves the registration into
+ * "paid in full + bank-confirmed", the resident gets one receipt (email + in-app notification) after the response.
+ * Re-verifying, unverify → verify and note edits never resend: `issueCampPaymentReceipt` dedupes per registration.
  */
 export const PATCH = withAuth<{ campId: string }>(
   async (req, { user, params }) => {
@@ -300,6 +307,12 @@ export const PATCH = withAuth<{ campId: string }>(
     if (reg.status === "cancelled" || reg.status === "no_show") {
       throw conflict("Cannot reconcile payments on a cancelled or no-show registration.", "invalid_state");
     }
+
+    const receiptReadyBefore = isCampReceiptAvailable({
+      paymentStatus: reg.payment_status,
+      paidAmount: reg.paid_amount,
+      bankReceivedVerified: reg.bank_received_verified,
+    });
 
     const nowIso = new Date().toISOString();
     const patch: Record<string, unknown> = {
@@ -377,12 +390,19 @@ export const PATCH = withAuth<{ campId: string }>(
       }
     }
 
-    const { error: updErr } = await sb
+    // Optimistic version check: two admins approving the same payment at once cannot both see the
+    // "not yet approved -> approved" transition (and so cannot both trigger a receipt).
+    const { data: updRows, error: updErr } = await sb
       .from("camp_registrations")
       .update(patch)
       .eq("id", reg.id)
-      .eq("camp_id", params.campId);
+      .eq("camp_id", params.campId)
+      .eq("version", reg.version ?? 1)
+      .select("id");
     if (updErr) throw updErr;
+    if (!updRows || updRows.length === 0) {
+      throw conflict("This payment was just updated by someone else. Refresh and try again.", "version_conflict");
+    }
 
     await writeAuditLog({
       actorId: user.id,
@@ -416,9 +436,26 @@ export const PATCH = withAuth<{ campId: string }>(
     const ledger = await loadPaymentsLedger(params.campId);
     const updatedRow = ledger.registrations.find((r) => r.id === reg.id) ?? null;
 
+    // Receipt only on the transition into "approved"; the issuer re-checks dedupe before sending.
+    let receipt: "sending" | "already_sent" | "no_contact" | null = null;
+    if (updatedRow && !receiptReadyBefore && isCampReceiptAvailable(updatedRow)) {
+      if (await hasCampReceiptBeenIssued(updatedRow.id)) {
+        receipt = "already_sent";
+      } else if (!updatedRow.email && !updatedRow.accountUserId) {
+        receipt = "no_contact";
+      } else {
+        receipt = "sending";
+        const registration = updatedRow;
+        after(async () => {
+          await issueCampPaymentReceipt({ registration, actorId: user.id, actorRole: user.role });
+        });
+      }
+    }
+
     return json({
       registration: updatedRow,
       summary: ledger.summary,
+      receipt,
     });
   },
   { roles: ["admin"] },

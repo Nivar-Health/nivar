@@ -1,7 +1,10 @@
+import { after } from "next/server";
 import { z } from "zod";
+import { isCampReceiptAvailable } from "@/lib/receipt-pdf";
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import { emitCampUpdated } from "@/server/camp-notifications";
+import { issueCampPaymentReceipt } from "@/server/camp-receipt";
 import {
   mapCampRpcError,
   toAdminLabSampleDto,
@@ -111,6 +114,14 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
       }
       rpcRes = data;
     }
+
+    // The desk's "Confirmed received in Nivar Bank" box approves a payment too: same receipt rule as the
+    // Payments tab (paid in full + bank-confirmed, sent once; issueCampPaymentReceipt dedupes).
+    const receiptReadyBefore = isCampReceiptAvailable({
+      paymentStatus: beforeReg.payment_status,
+      paidAmount: beforeReg.paid_amount,
+      bankReceivedVerified: beforeReg.bank_received_verified,
+    });
 
     if (body.payment) {
       const { data: latestForPay } = await sb
@@ -226,17 +237,25 @@ export const PATCH = withAuth<{ campId: string; id: string }>(
       reason: "price_overridden",
     });
 
+    const registrationDto = toAdminRegistrationDto(updatedReg, {
+      camp,
+      societyName: society.name,
+      slot: (slotData as CampSlotRow | null) ?? null,
+      items: (itemRows ?? []) as CampRegistrationItemRow[],
+      vitals: (vitalsData as CampVitalsRow | null) ?? null,
+      consultation: (consultData as CampConsultationRow | null) ?? null,
+      latestReport: (reportData as CampReportRow | null) ?? null,
+      labSample: sampleRow ? toAdminLabSampleDto(sampleRow, null) : null,
+    });
+
+    if (!receiptReadyBefore && isCampReceiptAvailable(registrationDto)) {
+      after(async () => {
+        await issueCampPaymentReceipt({ registration: registrationDto, actorId: user.id, actorRole: user.role });
+      });
+    }
+
     return json({
-      registration: toAdminRegistrationDto(updatedReg, {
-        camp,
-        societyName: society.name,
-        slot: (slotData as CampSlotRow | null) ?? null,
-        items: (itemRows ?? []) as CampRegistrationItemRow[],
-        vitals: (vitalsData as CampVitalsRow | null) ?? null,
-        consultation: (consultData as CampConsultationRow | null) ?? null,
-        latestReport: (reportData as CampReportRow | null) ?? null,
-        labSample: sampleRow ? toAdminLabSampleDto(sampleRow, null) : null,
-      }),
+      registration: registrationDto,
       pricing: rpcRes,
     });
   },

@@ -22,6 +22,7 @@ import {
   HeartPulse,
   LoaderCircle,
   MapPin,
+  ReceiptText,
   Ruler,
   Scale,
   Share2,
@@ -29,12 +30,11 @@ import {
   Stethoscope,
   Tag,
   TestTubeDiagonal,
-  Video,
   Wind,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { PrescriptionTimetable, VerifiedRecordPill } from "@/components/doctor/prescription-blocks";
+import { VerifiedRecordPill } from "@/components/doctor/prescription-blocks";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { trackCampPassViewed, trackCampReportViewed } from "@/lib/analytics";
@@ -64,6 +64,15 @@ import {
 } from "@/lib/format";
 import { formatSealId } from "@/lib/pdf-report";
 import { generateQrDataUri } from "@/lib/qr";
+import {
+  CAMP_RECEIPT_ANCHOR,
+  campReceiptApiPath,
+  campReceiptFilename,
+  campReceiptNumber,
+  isCampReceiptAvailable,
+} from "@/lib/receipt-pdf";
+import { dosePattern, isSos, medicineInstruction, parseDoseSlots } from "@/lib/rx-dosing";
+import type { PrescriptionItem } from "@/lib/types";
 import { useSocketEvent } from "@/lib/socket";
 import { getSupabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -352,6 +361,47 @@ export function CampVitalsGrid({ vitals }: { vitals: CampVitalsDto }) {
   );
 }
 
+/**
+ * Patient-facing medicine list in the shared dosing language: a "1-0-0-1" / "SOS" pill plus one plain line
+ * ("1 tab · Morning and night · After food · 5 days"), so codes like OD/BD/TDS or route "PO" never show.
+ */
+function PatientMedicineList({ items }: { items: PrescriptionItem[] }) {
+  return (
+    <ol className="flex flex-col gap-2">
+      {items.map((med, idx) => {
+        const hasPattern = isSos(med.frequency) || parseDoseSlots(med.frequency) !== null;
+        const instruction = medicineInstruction(med);
+        return (
+          <li
+            key={`${med.medicine}-${idx}`}
+            className="rounded-xl border border-border bg-white px-3 py-2.5 text-xs shadow-2xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-bold tracking-[0.01em] text-ink">
+                  <span className="mr-1 font-mono text-muted-foreground">{idx + 1}.</span>
+                  {med.medicine.toUpperCase()}
+                </p>
+                {med.genericName && <p className="mt-0.5 text-[11px] text-muted-foreground">{med.genericName}</p>}
+              </div>
+              {hasPattern && (
+                <span
+                  className="shrink-0 rounded-md border border-[#147A74]/35 bg-[#E6F4F3] px-2 py-0.5 font-mono text-[11px] font-bold text-[#014C5E] tabular-nums"
+                  title="Morning - Afternoon - Evening - Night"
+                >
+                  {dosePattern(med.frequency)}
+                </span>
+              )}
+            </div>
+            {instruction && <p className="mt-1.5 text-[12px] leading-snug text-foreground-2">{instruction}</p>}
+            {med.notes && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">Note: {med.notes}</p>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export function CampPrescriptionsSection({
   registrationId,
   bookingCode,
@@ -439,7 +489,7 @@ export function CampPrescriptionsSection({
             {rx.medications.length > 0 && (
               <div>
                 <p className="mb-2 text-xs font-semibold text-foreground">Prescribed Medicines</p>
-                <PrescriptionTimetable items={rx.medications} compact />
+                <PatientMedicineList items={rx.medications} />
               </div>
             )}
 
@@ -606,8 +656,22 @@ export function CampPassView({ id }: { id: string }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingReceipt, setDownloadingReceipt] = useState(false);
 
   const trackedRef = useRef<string | null>(null);
+  const receiptScrolledRef = useRef(false);
+
+  // Receipt email / "Payment received" notification link to `/app/camp/:id#receipt`. The pass renders after
+  // its data loads, so the browser's own hash jump misses it: scroll once the section is on screen.
+  useEffect(() => {
+    if (loading || !registration || receiptScrolledRef.current) return;
+    if (window.location.hash !== `#${CAMP_RECEIPT_ANCHOR}`) return;
+    const el = document.getElementById(CAMP_RECEIPT_ANCHOR);
+    if (!el) return;
+    receiptScrolledRef.current = true;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+  }, [loading, registration]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -843,6 +907,22 @@ export function CampPassView({ id }: { id: string }) {
     }
   };
 
+  const handleDownloadReceipt = async () => {
+    if (!registration || downloadingReceipt) return;
+    setDownloadingReceipt(true);
+    try {
+      await downloadAuthenticatedCampFile(
+        campReceiptApiPath(registration.id),
+        campReceiptFilename(registration.bookingCode),
+        false,
+      );
+    } catch (err) {
+      toast.error("Couldn't download receipt", { description: errorMessage(err) });
+    } finally {
+      setDownloadingReceipt(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -949,6 +1029,9 @@ export function CampPassView({ id }: { id: string }) {
   const hasPriceOverride =
     registration.priceOverrideAmount !== null ||
     (registration.originalTotalAmount > 0 && registration.originalTotalAmount !== registration.totalAmount);
+  const receiptReady = isCampReceiptAvailable(registration);
+  const receiptPending =
+    !receiptReady && registration.paymentStatus === "paid" && registration.paidAmount > 0 && !registration.bankReceivedVerified;
 
   return (
     <div className="space-y-6">
@@ -1197,36 +1280,20 @@ export function CampPassView({ id }: { id: string }) {
         </div>
       </section>
 
-      {/* LIVE DOCTOR CONSULTATION (GOOGLE MEET) */}
-      {!isCancelled && registration.consultMeetUrl && (
-        <section aria-label="Live doctor video consultation">
-          <Surface className="flex flex-col gap-3 border-emerald-200 bg-emerald-50/55 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#1E9563] text-white">
-                <Video className="size-5" aria-hidden />
-              </span>
-              <div className="min-w-0">
-                <p className="text-small font-semibold text-foreground">
-                  Live Doctor Consultation on Google Meet
-                </p>
-                <p className="mt-0.5 text-xs text-foreground-2">
-                  {registration.assignedDoctorName
-                    ? `Consulting doctor: ${registration.assignedDoctorName} · `
-                    : ""}
-                  Join your doctor video consult to review vitals, ECG, or lab reports and receive your digital prescription.
-                </p>
-              </div>
+      {/* CAMP DOCTOR (IN PERSON AT THE CANOPY) */}
+      {!isCancelled && registration.assignedDoctorName && (
+        <section aria-label="Your camp doctor">
+          <Surface className="flex items-start gap-3 border-emerald-200 bg-emerald-50/55 p-4">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#1E9563] text-white">
+              <Stethoscope className="size-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-small font-semibold text-foreground">Your camp doctor</p>
+              <p className="mt-0.5 text-xs text-foreground-2">
+                Consulting doctor: {registration.assignedDoctorName} · Meets you in person at the Nivar canopy to
+                review your vitals, ECG or lab reports and give your digital prescription.
+              </p>
             </div>
-            <a
-              href={registration.consultMeetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-[#1E9563] px-4 text-xs font-semibold text-white hover:bg-[#17784f] focus-ring"
-            >
-              <Video className="size-3.5" aria-hidden />
-              Join Google Meet
-              <ExternalLink className="size-3.5" aria-hidden />
-            </a>
           </Surface>
         </section>
       )}
@@ -1442,8 +1509,8 @@ export function CampPassView({ id }: { id: string }) {
             </div>
           )}
 
-          {/* Camp Desk Total + Admin Custom Price Override + Paid / Balance Due */}
-          <div className="space-y-2 bg-muted/35 px-4 py-3.5">
+          {/* Camp Desk Total + Admin Custom Price Override + Paid / Balance Due + Receipt */}
+          <div id={CAMP_RECEIPT_ANCHOR} className="scroll-mt-24 space-y-2 bg-muted/35 px-4 py-3.5">
             <div className="flex items-baseline justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1514,6 +1581,44 @@ export function CampPassView({ id }: { id: string }) {
                   </span>
                 </div>
               )}
+
+            {/* Payment receipt: appears once the team approves (bank-confirms) a full payment */}
+            {receiptReady && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-success/30 bg-card px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-success-bg text-success">
+                    <ReceiptText className="size-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground">Payment receipt</p>
+                    <p className="tabular font-mono text-[11px] text-muted-foreground">
+                      {campReceiptNumber(registration.bookingCode)}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={downloadingReceipt}
+                  onClick={() => void handleDownloadReceipt()}
+                  className="h-9 rounded-full px-3.5 text-xs font-semibold"
+                >
+                  {downloadingReceipt ? (
+                    <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="mr-1.5 size-3.5" aria-hidden />
+                  )}
+                  Download receipt
+                </Button>
+              </div>
+            )}
+            {receiptPending && (
+              <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <ReceiptText className="size-3.5 shrink-0" aria-hidden />
+                Your receipt will appear here once our team confirms the payment.
+              </p>
+            )}
           </div>
         </Surface>
 

@@ -259,14 +259,14 @@ export function AddStaffDialog({
                 <Input id="s-email" type="email" value={form.email} onChange={set("email")} placeholder="name@nivar.health" aria-invalid={!!errors.email} className="h-9" autoComplete="off" />
               </Field>
               <Field label="Mobile" htmlFor="s-phone" error={errors.phone} hint=" (optional)">
-                <Input id="s-phone" inputMode="tel" value={form.phone} onChange={set("phone")} placeholder="98450 12345" aria-invalid={!!errors.phone} className="h-9" autoComplete="off" />
+                <Input id="s-phone" inputMode="tel" value={form.phone} onChange={set("phone")} placeholder="10-digit mobile number" aria-invalid={!!errors.phone} className="h-9" autoComplete="off" />
               </Field>
               <Field label="Temporary password" htmlFor="s-password" error={errors.password}>
                 <Input id="s-password" type="text" value={form.password} onChange={set("password")} placeholder="At least 6 characters" aria-invalid={!!errors.password} className="h-9" autoComplete="new-password" />
               </Field>
               {role !== "admin" && (
                 <Field label="Experience" htmlFor="s-exp" error={errors.yearsExperience} hint=" (years)">
-                  <Input id="s-exp" type="number" min={0} max={60} value={form.yearsExperience} onChange={set("yearsExperience")} placeholder="5" aria-invalid={!!errors.yearsExperience} className="h-9" />
+                  <Input id="s-exp" type="number" min={0} max={60} value={form.yearsExperience} onChange={set("yearsExperience")} placeholder="Years" aria-invalid={!!errors.yearsExperience} className="h-9" />
                 </Field>
               )}
 
@@ -323,10 +323,10 @@ export function AddStaffDialog({
                     </Select>
                   </Field>
                   <Field label="RMP Registration no. *" htmlFor="s-reg" error={errors.registrationNo}>
-                    <Input id="s-reg" value={form.registrationNo} onChange={set("registrationNo")} placeholder="KMC-91402" aria-invalid={!!errors.registrationNo} className="h-9 font-mono text-xs" />
+                    <Input id="s-reg" value={form.registrationNo} onChange={set("registrationNo")} placeholder="Registration number" aria-invalid={!!errors.registrationNo} className="h-9 font-mono text-xs" />
                   </Field>
                   <Field label="Medical Council" htmlFor="s-council">
-                    <Input id="s-council" value={form.councilName} onChange={set("councilName")} placeholder="Karnataka Medical Council" className="h-9" />
+                    <Input id="s-council" value={form.councilName} onChange={set("councilName")} placeholder="Council name" className="h-9" />
                   </Field>
                   <Field label="ABDM HPR ID" htmlFor="s-hpr" hint=" (optional)">
                     <Input id="s-hpr" value={form.hprId} onChange={set("hprId")} placeholder="14-digit HPR ID" className="h-9 font-mono text-xs" />

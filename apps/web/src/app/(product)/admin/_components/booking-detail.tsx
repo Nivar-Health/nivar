@@ -64,6 +64,7 @@ import {
   type VitalAssessment,
 } from "@/lib/format";
 import { useBooking, useNurseLocation } from "@/lib/socket";
+import { dosePattern, medicineInstruction } from "@/lib/rx-dosing";
 import {
   populated,
   type Booking,
@@ -648,14 +649,14 @@ function ClinicalRecordSection({
 
                 {rx.length > 0 && (
                   <div>
-                    <FieldLabel>Prescription (TPG 2020)</FieldLabel>
+                    <FieldLabel>Prescription</FieldLabel>
                     <ul className="mt-1 grid gap-1.5">
                       {rx.map((p, i) => (
                         <li key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
                           <Pill className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="font-medium">{p.medicine}</span>
                           <span className="text-muted-foreground">
-                            {[p.dosage, p.frequency, p.duration, p.route].filter(Boolean).join(" · ")}
+                            {[dosePattern(p.frequency), medicineInstruction(p)].filter(Boolean).join(" · ")}
                           </span>
                           {p.schedule && (
                             <span className="rounded bg-muted px-1.5 py-px text-[10px] font-medium uppercase text-muted-foreground">

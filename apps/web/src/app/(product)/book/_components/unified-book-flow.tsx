@@ -324,7 +324,7 @@ function CampPilotBookHub() {
   const [selectedInterests, setSelectedInterests] = useState<string[]>(["Senior & parent check-ups"]);
   const [nameTyped, setNameTyped] = useState<string | null>(null);
   const [phoneTyped, setPhoneTyped] = useState<string | null>(null);
-  const [area, setArea] = useState("Salarpuria Sanctity");
+  const [area, setArea] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [waitlistError, setWaitlistError] = useState<string | null>(null);
   const [waitlistJoined, setWaitlistJoined] = useState(false);
@@ -394,8 +394,8 @@ function CampPilotBookHub() {
           city: SITE.city,
           leadType: "waitlist",
           serviceCategory: "home-visit-pilot-waitlist",
-          area: area.trim() || "Salarpuria Sanctity",
-          message: `Priority Home-Visit Launch Waitlist (${area.trim() || "Salarpuria Sanctity"}). ${interestsText}`.slice(
+          area: area.trim() || undefined,
+          message: `Priority Home-Visit Launch Waitlist${area.trim() ? ` (${area.trim()})` : ""}. ${interestsText}`.slice(
             0,
             1000,
           ),
@@ -653,7 +653,7 @@ function CampPilotBookHub() {
                         setNameTyped(e.target.value);
                         setWaitlistError(null);
                       }}
-                      placeholder="Your name"
+                      placeholder="Full name"
                       autoComplete="name"
                       className={inputClass}
                     />
@@ -670,7 +670,7 @@ function CampPilotBookHub() {
                         id={`${uid}-wl-phone`}
                         type="tel"
                         inputMode="numeric"
-                        placeholder="98765 43210"
+                        placeholder="10-digit mobile number"
                         value={groupDigits(phone)}
                         onChange={(e) => {
                           setPhoneTyped(phoneDigits(e.target.value));
@@ -688,7 +688,7 @@ function CampPilotBookHub() {
                       id={`${uid}-wl-area`}
                       value={area}
                       onChange={(e) => setArea(e.target.value)}
-                      placeholder="e.g. Salarpuria Sanctity"
+                      placeholder="Society or area"
                       className={inputClass}
                     />
                   </div>
@@ -1912,7 +1912,7 @@ function GeneralUnifiedBookFlow() {
                                 id="p-name"
                                 value={selfName}
                                 onChange={(e) => setSelfNameTyped(e.target.value)}
-                                placeholder="e.g. Rahul Mehta"
+                                placeholder="Full name"
                                 autoComplete="name"
                                 className={inputClass}
                               />
@@ -2000,7 +2000,7 @@ function GeneralUnifiedBookFlow() {
                                 id="f-name"
                                 value={family.name}
                                 onChange={(e) => setFamily({ ...family, name: e.target.value })}
-                                placeholder="e.g. Meenakshi Iyer"
+                                placeholder="Full name"
                                 autoComplete="off"
                                 className={inputClass}
                               />
@@ -2064,7 +2064,7 @@ function GeneralUnifiedBookFlow() {
                           maxLength={2000}
                           value={notes}
                           onChange={(e) => setNotes(e.target.value)}
-                          placeholder="E.g. mild dizziness since yesterday, takes Telmisartan 40mg daily"
+                          placeholder="Symptoms or current medicines (optional)"
                           className="rounded-xl bg-card px-3.5 py-2.5 text-base md:text-base"
                         />
                         <div className="flex items-start gap-2 pt-1">

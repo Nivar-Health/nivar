@@ -621,7 +621,7 @@ export function AddressFields({
               }
             }}
             onKeyDown={handleSearchKeyDown}
-            placeholder="E.g. Prestige Ferns, Salarpuria Serenity, 27th Main HSR…"
+            placeholder="Search society, street or area"
             autoComplete="off"
             enterKeyHint="search"
             className={cn(inputClass, "pr-10 pl-10")}
@@ -877,7 +877,7 @@ export function AddressFields({
           }}
           value={value.line1}
           onChange={(e) => onChange({ ...value, line1: e.target.value })}
-          placeholder="Flat 12B, Tower 3, Prestige Ferns / 14th Main"
+          placeholder="Flat / house no., building, street"
           aria-invalid={problems.line1 ? true : undefined}
           aria-describedby={line1DescribedBy}
           className={inputClass}
@@ -906,7 +906,7 @@ export function AddressFields({
           id={id("landmark")}
           value={value.landmark}
           onChange={(e) => onChange({ ...value, landmark: e.target.value })}
-          placeholder="E.g. 4th floor, Gate 2 entry, approve on MyGate / near BDA Complex"
+          placeholder="Landmark or directions (optional)"
           maxLength={160}
           className={inputClass}
           enterKeyHint="next"
@@ -964,7 +964,7 @@ export function AddressFields({
             maxLength={6}
             value={value.pincode}
             onChange={(e) => onChange({ ...value, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
-            placeholder="560102"
+            placeholder="6-digit pincode"
             aria-invalid={problems.pincode ? true : undefined}
             aria-describedby={problems.pincode ? id("pin-error") : undefined}
             className={cn(inputClass, "tabular w-36 sm:w-full")}

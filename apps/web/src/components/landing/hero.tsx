@@ -4,6 +4,7 @@ import {
   BadgeCheck,
   CalendarCheck2,
   FileText,
+  HeartPulse,
   IndianRupee,
   ShieldCheck,
   Sparkles,
@@ -11,6 +12,7 @@ import {
   Video,
 } from "lucide-react";
 import Link from "next/link";
+import { EcgLine } from "@/components/brand/ecg-line";
 import { campPilotMode } from "@/lib/features";
 import { ArtPicture } from "./art-picture";
 import { HeroSpotlight } from "./hero-spotlight";
@@ -37,6 +39,12 @@ export function Hero() {
   return (
     <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-x-clip">
       <div aria-hidden className="hero-sky absolute inset-0 -z-20" />
+      {/* Desktop only (hero.css): faint ECG paper behind the photo and one slow monitor trace across
+          the lower hero, so the wide layout reads as one composed scene rather than two floating blocks. */}
+      <div aria-hidden className="nv-hero-paper bg-ecg-grid" />
+      <div aria-hidden className="nv-hero-trace">
+        <EcgLine beats={9} className="h-full" strokeClassName="stroke-primary" glowClassName="stroke-signal" thin />
+      </div>
       <HeroSpotlight />
       <div
         aria-hidden
@@ -206,6 +214,28 @@ function HeroPhoto() {
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-aqua px-2.5 py-0.5 text-[0.75rem] font-semibold text-primary">
               <ShieldCheck className="size-3.5" strokeWidth={2.2} />
               ₹0 travel
+            </span>
+          </div>
+        </div>
+
+        {/* Desktop: a reading chip top right, balancing the proof card bottom left (matches the photo's BP check). */}
+        <div
+          aria-hidden
+          className="hero-pop absolute top-[14%] right-3 z-10 hidden lg:block xl:-right-9"
+          style={delay(520)}
+        >
+          <div className="flex items-center gap-3 rounded-2xl bg-white/95 py-2.5 pr-3.5 pl-2.5 shadow-[0_22px_44px_-22px_rgb(1_43_54/0.42)] ring-1 ring-ink/6 backdrop-blur-md">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#FDEDEC] text-[#C8473F]">
+              <HeartPulse className="nv-hero-beat size-5" strokeWidth={2} />
+            </span>
+            <span className="leading-tight">
+              <span className="block text-[0.75rem] font-medium text-ink-3">Blood pressure</span>
+              <span className="mt-0.5 block text-[1rem] font-semibold text-ink tabular-nums">
+                128/82 <span className="text-[0.75rem] font-medium text-ink-3">mmHg</span>
+              </span>
+            </span>
+            <span className="ml-1 rounded-full bg-success-bg px-2.5 py-1 text-[0.75rem] font-semibold text-success">
+              Normal
             </span>
           </div>
         </div>

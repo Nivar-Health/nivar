@@ -270,7 +270,7 @@ export function CampTokenReportViewer({ token }: { token: string }) {
                     setPhoneLast4(e.target.value.replace(/\D/g, "").slice(0, 4));
                     setVerifyError(null);
                   }}
-                  placeholder="e.g. 3210"
+                  placeholder="Last 4 digits"
                   className="tabular h-12 rounded-xl text-center font-mono text-xl tracking-[0.35em]"
                 />
               </div>

@@ -514,7 +514,7 @@ function ConnectedSignInCard({
                   <input
                     type="tel"
                     inputMode="numeric"
-                    placeholder="98765 43210"
+                    placeholder="10-digit mobile number"
                     value={groupDigits(phoneInput)}
                     onChange={(e) => {
                       setPhoneInput(phoneDigits(e.target.value));
@@ -602,7 +602,7 @@ function ConnectedSignInCard({
                     id="profile-email"
                     type="email"
                     autoComplete="email"
-                    placeholder="you@example.com"
+                    placeholder="Email address"
                     value={emailInput}
                     onChange={(e) => {
                       setEmailInput(e.target.value);

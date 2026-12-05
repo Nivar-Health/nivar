@@ -8,6 +8,7 @@ import {
   Download,
   IndianRupee,
   Loader2,
+  ReceiptText,
   RefreshCw,
   ShieldCheck,
   Undo2,
@@ -35,6 +36,7 @@ import {
 } from "@/lib/camp-types";
 import { useSocketEvent } from "@/lib/socket";
 import { getSupabase } from "@/lib/supabase";
+import { campReceiptApiPath, campReceiptFilename, isCampReceiptAvailable } from "@/lib/receipt-pdf";
 import { cn } from "@/lib/utils";
 
 async function freshAccessToken(): Promise<string | null> {
@@ -52,6 +54,36 @@ interface PaymentsResponse {
   summary: CampPaymentReconciliationSummaryDto;
   rows: AdminCampRegistrationDto[];
   totalRows: number;
+}
+
+/** PATCH result: whether approving this payment sent the resident their receipt. */
+type ReceiptDispatch = "sending" | "already_sent" | "no_contact" | null;
+
+interface PaymentPatchResponse {
+  receipt?: ReceiptDispatch;
+}
+
+function receiptToastDescription(receipt: ReceiptDispatch | undefined): string | undefined {
+  if (receipt === "sending") return "Receipt sent to the resident by email and in their Nivar app.";
+  if (receipt === "no_contact") return "No email or app account on file: download the receipt from this row to share it.";
+  return undefined;
+}
+
+async function downloadReceiptPdf(reg: AdminCampRegistrationDto): Promise<void> {
+  const token = await freshAccessToken();
+  const res = await fetch(`${API_BASE}${campReceiptApiPath(reg.id)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    cache: "no-store",
+  });
+  if (!res.ok) throw new ApiError(res.status, `Receipt download failed (${res.status})`);
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = campReceiptFilename(reg.bookingCode);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 5_000);
 }
 
 const ALL_METHODS: CampPaymentMethod[] = ["upi", "bank_transfer", "cash", "card", "netbanking"];
@@ -72,6 +104,7 @@ export function CampPaymentsTab({
   const [methodFilter, setMethodFilter] = useState<string>("all");
   const [searchText, setSearchText] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [receiptBusyId, setReceiptBusyId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
   // Record payment modal
@@ -112,7 +145,7 @@ export function CampPaymentsTab({
     setBusyId(reg.id);
     try {
       const action = reg.bankReceivedVerified ? "unverify_bank" : "verify_bank";
-      await api.patch(`/admin/camps/${campId}/payments`, {
+      const res = await api.patch<PaymentPatchResponse>(`/admin/camps/${campId}/payments`, {
         registrationId: reg.id,
         action,
       });
@@ -120,6 +153,7 @@ export function CampPaymentsTab({
         action === "verify_bank"
           ? `Bank receipt confirmed for ${reg.bookingCode}`
           : `Bank verification cleared for ${reg.bookingCode}`,
+        { description: receiptToastDescription(res?.receipt) },
       );
       await load(true);
       onStatsMutated?.();
@@ -127,6 +161,17 @@ export function CampPaymentsTab({
       toast.error("Could not update bank verification", { description: errorMessage(err) });
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleDownloadReceipt = async (reg: AdminCampRegistrationDto) => {
+    setReceiptBusyId(reg.id);
+    try {
+      await downloadReceiptPdf(reg);
+    } catch (err) {
+      toast.error("Could not download receipt", { description: errorMessage(err) });
+    } finally {
+      setReceiptBusyId(null);
     }
   };
 
@@ -507,6 +552,24 @@ export function CampPaymentsTab({
                           >
                             {reg.paidAmount > 0 ? "Edit / UTR" : "Record Payment"}
                           </Button>
+                          {isCampReceiptAvailable(reg) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={receiptBusyId === reg.id}
+                              className="h-7 px-2 text-[11px]"
+                              title={`Download payment receipt for ${reg.bookingCode}`}
+                              onClick={() => void handleDownloadReceipt(reg)}
+                            >
+                              {receiptBusyId === reg.id ? (
+                                <Loader2 className="mr-1 size-3 animate-spin" />
+                              ) : (
+                                <ReceiptText className="mr-1 size-3" />
+                              )}
+                              Receipt
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -560,7 +623,7 @@ function RecordPaymentDialog({
     e.preventDefault();
     setSaving(true);
     try {
-      await api.patch(`/admin/camps/${campId}/payments`, {
+      const res = await api.patch<PaymentPatchResponse>(`/admin/camps/${campId}/payments`, {
         registrationId: registration.id,
         action: "record_payment",
         paymentMethod: method,
@@ -570,7 +633,9 @@ function RecordPaymentDialog({
         paymentNotes: notes,
         markBankVerified: verified,
       });
-      toast.success(`Payment updated for ${registration.bookingCode}`);
+      toast.success(`Payment updated for ${registration.bookingCode}`, {
+        description: receiptToastDescription(res?.receipt),
+      });
       await onSaved();
     } catch (err) {
       toast.error("Could not save payment", { description: errorMessage(err) });

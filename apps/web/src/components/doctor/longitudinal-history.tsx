@@ -16,6 +16,7 @@ import {
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "@/lib/api";
 import { formatDate, formatDateLong } from "@/lib/format";
+import { dosePattern, medicineInstruction } from "@/lib/rx-dosing";
 import { populated, type Booking, type PatientProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -340,7 +341,7 @@ export function LongitudinalHistory({
                   {(m.dosage || m.frequency) && (
                     <span className="text-muted-foreground">
                       {" · "}
-                      {[m.dosage, m.frequency].filter(Boolean).join(" ")}
+                      {[m.dosage, m.frequency ? dosePattern(m.frequency) : ""].filter(Boolean).join(" ")}
                     </span>
                   )}
                 </li>
@@ -422,9 +423,7 @@ export function LongitudinalHistory({
                             {v.report.prescription.map((rx, i) => (
                               <li key={i} className="text-foreground">
                                 • {rx.medicine}
-                                {[rx.dosage, rx.frequency, rx.duration].filter(Boolean).length
-                                  ? ` (${[rx.dosage, rx.frequency, rx.duration].filter(Boolean).join(" · ")})`
-                                  : ""}
+                                {medicineInstruction(rx) ? ` (${dosePattern(rx.frequency)} · ${medicineInstruction(rx)})` : ""}
                               </li>
                             ))}
                           </ul>

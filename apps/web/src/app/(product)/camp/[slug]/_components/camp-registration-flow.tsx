@@ -854,8 +854,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
 
         {/* Compact hero: what, where, when */}
         <section className="theme-pine overflow-hidden rounded-[1.75rem] bg-[linear-gradient(145deg,#014C5E_0%,#0B6E75_56%,#012B36_100%)] p-5 text-white shadow-soft sm:p-6">
-          <p className="text-caption font-semibold tracking-wide text-mint-glow uppercase">{camp.society.name}</p>
-          <h1 className="mt-1 font-display text-2xl leading-tight font-semibold text-white sm:text-3xl">
+          <h1 className="font-display text-2xl leading-tight font-semibold text-white sm:text-3xl">
             {camp.title}
           </h1>
           <div className="mt-3 space-y-1 text-sm text-on-pine">
@@ -872,14 +871,11 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
           <div className="mt-4 flex flex-wrap gap-2 border-t border-white/15 pt-4 text-xs font-semibold">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-white ring-1 ring-white/15">
               <ShieldCheck className="size-3.5 text-trace" aria-hidden />
-              NABL partner labs
+              Partner labs
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-white ring-1 ring-white/15">
               <Stethoscope className="size-3.5 text-trace" aria-hidden />
-              KSNC nurses · Live Google Meet doctor
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-white ring-1 ring-white/15">
-              Reports &amp; e-Rx in app
+              Nurses · Live doctor
             </span>
           </div>
         </section>
@@ -929,7 +925,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                   <span className="block text-small font-semibold text-foreground">Complete Blood Count (CBC)</span>
                   <span className="block text-sm text-muted-foreground">
                     {freeCbcAvailable
-                      ? `Free for the first 100 residents · ${freeCbcRemaining} left`
+                      ? "Free for the first 100 · Few left"
                       : "All 100 free CBCs are claimed — add a package below instead"}
                   </span>
                 </span>
@@ -952,8 +948,8 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                   <Stethoscope className="size-4" aria-hidden />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-small font-semibold text-foreground">Doctor consultation &amp; digital Rx</span>
-                  <span className="block text-sm text-muted-foreground">Live on Google Meet · signed e-prescription · free</span>
+                  <span className="block text-small font-semibold text-foreground">Doctor consultation</span>
+                  <span className="block text-sm text-muted-foreground">Live with our camp doctor · free</span>
                 </span>
                 <Box checked={wantsConsult} />
               </button>
@@ -1107,7 +1103,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                         <span className="mt-1 block text-sm leading-snug text-muted-foreground">{p.subtitle}</span>
                         {p.savings > 0 && (
                           <span className="mt-1.5 text-sm font-medium text-success">
-                            Save {formatINR(p.savings)} vs MRP
+                            Save {formatINR(p.savings)}
                           </span>
                         )}
                       </button>
@@ -1351,10 +1347,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                     ? `Continue with Google to lock your ${formatClock(selectedSlot!.startTime)} slot`
                     : "Continue with Google to reserve your camp slot"}
                 </h3>
-                <p className="mt-1.5 text-small text-foreground-2">
-                  Your selected tests and time slot stay saved right here. Google sign-in auto-fills your name &amp;
-                  email and keeps your Digital QR Pass, doctor prescriptions, ECG, and lab reports private.
-                </p>
+                <p className="mt-1.5 text-small text-foreground-2">Your tests and slot stay saved while you sign in.</p>
 
                 <button
                   type="button"
@@ -1408,7 +1401,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                       value={patientName}
                       onChange={(e) => setNameTyped(e.target.value)}
                       autoComplete="name"
-                      placeholder="As you'd like it on your report"
+                      placeholder="Enter your full name"
                       className={cn(inputClass, "mt-1.5")}
                     />
                   </div>
@@ -1459,7 +1452,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                       onChange={(e) => setPhoneTyped(e.target.value.replace(/\D/g, "").slice(0, 10))}
                       inputMode="tel"
                       autoComplete="tel"
-                      placeholder="10-digit mobile"
+                      placeholder="10-digit mobile number"
                       className={cn(inputClass, "mt-1.5")}
                     />
                     <p className="mt-1 text-sm text-muted-foreground">
@@ -1477,7 +1470,7 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                       onChange={(e) => setEmailTyped(e.target.value)}
                       type="email"
                       autoComplete="email"
-                      placeholder="you@example.com"
+                      placeholder="Email address"
                       className={cn(inputClass, "mt-1.5")}
                     />
                   </div>
