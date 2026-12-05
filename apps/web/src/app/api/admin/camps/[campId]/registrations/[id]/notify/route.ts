@@ -3,6 +3,7 @@ import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
 import {
   emitCampUpdated,
+  formatCampDateLabel,
   notifyCampNoShowNudge,
   notifyCampSlotReminder,
 } from "@/server/camp-notifications";
@@ -23,6 +24,8 @@ const notifyActionSchema = z.object({
   action: z.enum(["slot_reminder", "noshow_nudge", "mark_no_show", "cancel"]),
   reason: z.string().trim().max(240).optional(),
   sendEmail: z.boolean().optional().default(true),
+  /** `day_before` sends the evening-before reminder email; `soon` (default) is the T-60 nudge. */
+  lead: z.enum(["day_before", "soon"]).optional(),
 });
 
 /**
@@ -108,6 +111,7 @@ export const POST = withAuth<{ campId: string; id: string }>(
       campTitle: camp.title,
       venue: camp.venue,
       campSlug: camp.slug,
+      campDateLabel: formatCampDateLabel(camp.camp_date),
       whatsappOptIn: reg.whatsapp_opt_in,
       sentByAdminId: user.id,
     };
@@ -119,6 +123,7 @@ export const POST = withAuth<{ campId: string; id: string }>(
             slotLabel,
             requiresFasting: reg.fasting_plan === "fasting",
             sendEmail: body.sendEmail,
+            lead: body.lead,
           })
         : await notifyCampNoShowNudge({
             ...recipient,

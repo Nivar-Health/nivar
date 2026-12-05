@@ -98,7 +98,13 @@ function wrapBrandedEmail(opts: {
       : "";
   return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8" /><title>${escapeHtml(opts.title)}</title></head>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="light only" />
+<meta name="supported-color-schemes" content="light only" />
+<title>${escapeHtml(opts.title)}</title>
+</head>
 <body style="margin:0;padding:0;background:#F5F9FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0C252F;">
   <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(opts.preheader)}</div>
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
@@ -353,6 +359,7 @@ export function renderLifecycleEmail(
       const campTitle = strVar(vars, "campTitle", `${societyName} Health Camp`);
       const venue = strVar(vars, "venue", `${societyName} Clubhouse`);
       const slotLabel = strVar(vars, "slotLabel", "your chosen slot");
+      const campDateLabel = strVar(vars, "campDateLabel", "");
       const customerCode = strVar(vars, "customerCode", "");
       const wantsDoctorConsult = Boolean(vars.wantsDoctorConsult);
       const requiresFasting = Boolean(vars.requiresFasting);
@@ -360,35 +367,36 @@ export function renderLifecycleEmail(
       const passUrl =
         strVar(vars, "passUrl", "") ||
         (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/camp/salarpuria-sanctity`);
-      const subject = `Camp slot confirmed (${bookingCode}) — ${campTitle}`;
+      const subject = `Camp slot confirmed (${bookingCode}) - ${campTitle}`;
       const fastingLine = requiresFasting
-        ? "Your selected tests need 10–12 hours of overnight fasting (plain water is fine; avoid tea, coffee, or food before blood draw)."
-        : "No fasting is required for Free Vitals or your Free CBC test — feel free to have breakfast.";
+        ? "Your selected tests need 10-12 hours of overnight fasting (plain water is fine; avoid tea, coffee, or food before blood draw)."
+        : "No fasting is required for Free Vitals or your Free CBC test, so feel free to have breakfast.";
       const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
         <p>Your spot for the <strong>${escapeHtml(campTitle)}</strong> is confirmed!</p>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#F4F9FA;border:1px solid #D8E6E9;border-radius:12px;">
           <tr><td style="padding:14px 18px;font-size:14px;line-height:1.7;">
             <div><strong>Booking ID:</strong> ${escapeHtml(bookingCode)}</div>
             ${customerCode ? `<div><strong>Customer ID:</strong> ${escapeHtml(customerCode)}</div>` : ""}
+            ${campDateLabel ? `<div><strong>Date:</strong> ${escapeHtml(campDateLabel)}</div>` : ""}
             <div><strong>Slot:</strong> ${escapeHtml(slotLabel)} IST</div>
             <div><strong>Venue:</strong> ${escapeHtml(venue)}</div>
             <div><strong>Pre-Test Doctor Consult:</strong> ${wantsDoctorConsult ? "Opted in (free live consult before blood draw)" : "Direct to vitals &amp; blood draw (you can still ask for a doctor at the canopy)"}</div>
           </td></tr>
         </table>
         <p><strong>Prep note:</strong> ${escapeHtml(fastingLine)}</p>
-        <p style="font-size:13px;color:#46626C;">Slots help us keep wait times under 10 minutes — if you arrive early and the desk is free, we'll happily take you right away. Show your Booking ID or QR code at the Nivar canopy.</p>`;
+        <p style="font-size:13px;color:#46626C;">Slots help us keep wait times under 10 minutes. If you arrive early and the desk is free, we'll happily take you right away. Show your Booking ID or QR code at the Nivar canopy.</p>`;
       return {
         from: CARE_FROM(),
         subject,
         html: wrapBrandedEmail({
           title: subject,
-          preheader: `Booking ID ${bookingCode} confirmed for ${slotLabel} IST at ${venue}.`,
+          preheader: `Booking ID ${bookingCode} confirmed for ${campDateLabel ? `${campDateLabel}, ` : ""}${slotLabel} IST at ${venue}.`,
           bodyHtml,
           ctaLabel: "Open Digital Camp Pass & QR →",
           ctaUrl: passUrl,
-          footerNote: "All blood diagnostics are processed by NABL-accredited partner labs. Digital reports arrive within 12–24 hours.",
+          footerNote: "All blood diagnostics are processed by NABL-accredited partner labs. Digital reports arrive within 12-24 hours.",
         }),
-        text: `Hi ${firstName},\n\nYour ${campTitle} slot is confirmed!\nBooking ID: ${bookingCode}${customerCode ? `\nCustomer ID: ${customerCode}` : ""}\nSlot: ${slotLabel} IST\nVenue: ${venue}\n\n${fastingLine}\n\nShow your Booking ID or QR code at the Nivar canopy: ${passUrl}`,
+        text: `Hi ${firstName},\n\nYour ${campTitle} slot is confirmed!\nBooking ID: ${bookingCode}${customerCode ? `\nCustomer ID: ${customerCode}` : ""}${campDateLabel ? `\nDate: ${campDateLabel}` : ""}\nSlot: ${slotLabel} IST\nVenue: ${venue}\n\n${fastingLine}\n\nShow your Booking ID or QR code at the Nivar canopy: ${passUrl}`,
       };
     }
 
@@ -397,20 +405,58 @@ export function renderLifecycleEmail(
       const campTitle = strVar(vars, "campTitle", `${societyName} Health Camp`);
       const venue = strVar(vars, "venue", `${societyName} Clubhouse`);
       const slotLabel = strVar(vars, "slotLabel", "your slot");
+      const campDateLabel = strVar(vars, "campDateLabel", "");
       const requiresFasting = Boolean(vars.requiresFasting);
       const campRegistrationId = strVar(vars, "campRegistrationId", "");
       const passUrl =
         strVar(vars, "passUrl", "") ||
         (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/camp/salarpuria-sanctity`);
-      const subject = `Starting soon: ${campTitle} (${bookingCode}) — ${slotLabel}`;
+      // "day_before" is the evening-before send; "soon" (default) is the T-60 min nudge.
+      const isDayBefore = strVar(vars, "lead", "soon") === "day_before";
+      const detailsTable = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#F4F9FA;border:1px solid #D8E6E9;border-radius:12px;">
+          <tr><td style="padding:14px 18px;font-size:14px;line-height:1.7;">
+            <div><strong>Booking ID:</strong> ${escapeHtml(bookingCode)}</div>
+            ${campDateLabel ? `<div><strong>Date:</strong> ${escapeHtml(campDateLabel)}</div>` : ""}
+            <div><strong>Slot:</strong> ${escapeHtml(slotLabel)} IST</div>
+            <div><strong>Venue:</strong> ${escapeHtml(venue)}</div>
+          </td></tr>
+        </table>`;
+
+      if (isDayBefore) {
+        const subject = `Tomorrow, ${slotLabel}: your Nivar camp slot (${bookingCode})`;
+        const prepLine = requiresFasting
+          ? "Your selected tests need 10-12 hours of overnight fasting. Please finish dinner by 9 PM tonight and have only plain water after that (no tea, coffee, or snacks) until your blood draw."
+          : "No fasting is required for Free Vitals or your Free CBC test, so do have your usual breakfast before coming down.";
+        const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
+        <p>Your slot at the <strong>${escapeHtml(campTitle)}</strong> is <strong>tomorrow</strong>. Here is everything you need:</p>
+        ${detailsTable}
+        <p><strong>Tonight's prep:</strong> ${escapeHtml(prepLine)}</p>
+        <p><strong>At the canopy:</strong> Carry your Booking ID or QR code (open your camp pass below). Slots are only for queue management, so if you arrive early and the desk is free, we'll check you in straight away.</p>
+        <p style="font-size:13px;color:#46626C;">Can't make it tomorrow? Just reply to this email and we'll release your slot for another resident.</p>`;
+        return {
+          from: CARE_FROM(),
+          subject,
+          html: wrapBrandedEmail({
+            title: subject,
+            preheader: `${campDateLabel || "Tomorrow"} at ${venue}. Booking ID ${bookingCode}. Carry your QR or Booking ID.`,
+            bodyHtml,
+            ctaLabel: "Open Camp Pass & QR →",
+            ctaUrl: passUrl,
+            footerNote: "All blood diagnostics are processed by NABL-accredited partner labs. Digital reports arrive within 12-24 hours.",
+          }),
+          text: `Hi ${firstName},\n\nYour ${campTitle} slot is TOMORROW.\nBooking ID: ${bookingCode}${campDateLabel ? `\nDate: ${campDateLabel}` : ""}\nSlot: ${slotLabel} IST\nVenue: ${venue}\n\nTonight's prep: ${prepLine}\n\nCarry your Booking ID or QR code. Arriving early? Walk right in, we'll take you if the desk is free.\nCamp Pass: ${passUrl}\n\nCan't make it? Reply to this email and we'll release your slot.`,
+        };
+      }
+
+      const subject = `Starting soon: your ${slotLabel} camp slot (${bookingCode})`;
       const prepLine = requiresFasting
         ? "Remember to stay fasting (plain water is completely fine) until your blood draw."
-        : "No fasting is required for Free Vitals or Free CBC — drink a glass of water before stepping down.";
+        : "No fasting is required for Free Vitals or Free CBC, so drink a glass of water before stepping down.";
       const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
         <p>A quick reminder that your <strong>${escapeHtml(campTitle)}</strong> slot (<strong>${escapeHtml(slotLabel)} IST</strong>) at <strong>${escapeHtml(venue)}</strong> is coming up soon.</p>
         <p><strong>Booking ID:</strong> ${escapeHtml(bookingCode)}</p>
         <p>${escapeHtml(prepLine)}</p>
-        <p><strong>Arriving early?</strong> Walk right up to the Nivar canopy — if the desk is free, we'll check you in immediately.</p>`;
+        <p><strong>Arriving early?</strong> Walk right up to the Nivar canopy. If the desk is free, we'll check you in immediately.</p>`;
       return {
         from: CARE_FROM(),
         subject,
@@ -421,7 +467,7 @@ export function renderLifecycleEmail(
           ctaLabel: "Open Camp Pass & QR →",
           ctaUrl: passUrl,
         }),
-        text: `Hi ${firstName},\n\nReminder: Your ${campTitle} slot (${slotLabel} IST) at ${venue} starts soon.\nBooking ID: ${bookingCode}\n${prepLine}\nArriving early? Walk right in — we'll take you if the desk is free.\nCamp Pass: ${passUrl}`,
+        text: `Hi ${firstName},\n\nReminder: Your ${campTitle} slot (${slotLabel} IST) at ${venue} starts soon.\nBooking ID: ${bookingCode}\n${prepLine}\nArriving early? Walk right in, we'll take you if the desk is free.\nCamp Pass: ${passUrl}`,
       };
     }
 
@@ -431,17 +477,17 @@ export function renderLifecycleEmail(
       const passUrl =
         strVar(vars, "passUrl", "") ||
         (campRegistrationId ? `${origin}/app/camp/${campRegistrationId}` : `${origin}/app`);
-      const subject = `Blood sample collected (${bookingCode}) — report ready in 12–24 hrs`;
+      const subject = `Blood sample collected (${bookingCode}) - report ready in 12-24 hrs`;
       const bodyHtml = `<p>Hi ${escapeHtml(firstName)},</p>
         <p>Thank you for visiting the <strong>${escapeHtml(societyName)} Health Camp</strong>! Your blood sample for <strong>${escapeHtml(bookingCode)}</strong> has been collected safely by our registered nurse.</p>
-        <p><strong>What happens next?</strong> Your samples are sent to our NABL-accredited partner lab for processing. Your digital report will be delivered via <strong>WhatsApp</strong> and will appear securely in your <strong>Nivar Health account within 12–24 hours</strong>.</p>
+        <p><strong>What happens next?</strong> Your samples are sent to our NABL-accredited partner lab for processing. Your digital report will be delivered via <strong>WhatsApp</strong> and will appear securely in your <strong>Nivar Health account within 12-24 hours</strong>.</p>
         <p>If you were fasting this morning, please have water and a light meal now.</p>`;
       return {
         from: CARE_FROM(),
         subject,
         html: wrapBrandedEmail({
           title: subject,
-          preheader: "Blood draw complete. Your digital report will arrive on WhatsApp & your Nivar account in 12–24 hrs.",
+          preheader: "Blood draw complete. Your digital report will arrive on WhatsApp & your Nivar account in 12-24 hrs.",
           bodyHtml,
           ctaLabel: "Track Your Report Status →",
           ctaUrl: passUrl,
@@ -466,7 +512,7 @@ export function renderLifecycleEmail(
         subject,
         html: wrapBrandedEmail({
           title: subject,
-          preheader: `Your ${societyName} Health Camp report (${bookingCode}) is ready — open securely via link.`,
+          preheader: `Your ${societyName} Health Camp report (${bookingCode}) is ready. Open it securely via the link.`,
           bodyHtml,
           ctaLabel: "View & Download Secure Report →",
           ctaUrl: campReportUrl,
@@ -683,6 +729,7 @@ export interface CampRegisteredEmailInput {
   societyName?: string;
   venue?: string;
   slotLabel: string;
+  campDateLabel?: string;
   wantsDoctorConsult?: boolean;
   requiresFasting?: boolean;
   passUrl?: string;
@@ -705,6 +752,7 @@ export async function sendCampRegisteredEmail(input: CampRegisteredEmailInput): 
       societyName: input.societyName ?? "Salarpuria Sanctity",
       venue: input.venue ?? `${input.societyName || "Salarpuria Sanctity"} Clubhouse`,
       slotLabel: input.slotLabel,
+      campDateLabel: input.campDateLabel ?? "",
       wantsDoctorConsult: Boolean(input.wantsDoctorConsult),
       requiresFasting: Boolean(input.requiresFasting),
       campRegistrationId: input.campRegistrationId,
@@ -712,6 +760,9 @@ export async function sendCampRegisteredEmail(input: CampRegisteredEmailInput): 
     },
   });
 }
+
+/** `day_before` = evening-before reminder; `soon` (default) = T-60 min nudge. */
+export type CampReminderLead = "day_before" | "soon";
 
 export interface CampSlotReminderEmailInput {
   toEmail: string | null | undefined;
@@ -724,7 +775,9 @@ export interface CampSlotReminderEmailInput {
   societyName?: string;
   venue?: string;
   slotLabel: string;
+  campDateLabel?: string;
   requiresFasting?: boolean;
+  lead?: CampReminderLead;
   passUrl?: string;
   idempotencyKey?: string;
 }
@@ -736,7 +789,10 @@ export async function sendCampSlotReminderEmail(input: CampSlotReminderEmailInpu
     recipientUserId: input.recipientUserId,
     campId: input.campId,
     campRegistrationId: input.campRegistrationId,
-    idempotencyKey: input.idempotencyKey ?? `email:camp_rem:${input.campRegistrationId}`,
+    // Distinct key per lead time so the day-before mail never suppresses the T-60 nudge.
+    idempotencyKey:
+      input.idempotencyKey ??
+      `email:camp_rem${input.lead === "day_before" ? "_eve" : ""}:${input.campRegistrationId}`,
     vars: {
       firstName: input.firstName,
       bookingCode: input.bookingCode,
@@ -744,6 +800,8 @@ export async function sendCampSlotReminderEmail(input: CampSlotReminderEmailInpu
       societyName: input.societyName ?? "Salarpuria Sanctity",
       venue: input.venue ?? `${input.societyName || "Salarpuria Sanctity"} Clubhouse`,
       slotLabel: input.slotLabel,
+      campDateLabel: input.campDateLabel ?? "",
+      lead: input.lead ?? "soon",
       requiresFasting: Boolean(input.requiresFasting),
       campRegistrationId: input.campRegistrationId,
       passUrl: input.passUrl ?? "",
