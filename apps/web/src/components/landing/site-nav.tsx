@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { CalendarCheck2, MapPin, Stethoscope, X } from "lucide-react";
+import { CalendarCheck2, MapPin, Stethoscope, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -21,7 +21,6 @@ import { MenuGlyph } from "./bar-icons";
 import { BottomBar, modified } from "./bottom-bar";
 import { useChromeSignals } from "./chrome-signals";
 import { EMERGENCY_TEL_LABEL, isEmergencyNumber } from "./emergency-tel";
-import { MotionToggle } from "./motion-toggle";
 import {
   arrivedAt,
   focusLanding,
@@ -35,7 +34,6 @@ import { buttonClass } from "./primitives";
 import { TOOL_ENABLED, TOOL_LABEL, TOOL_ORDER } from "./take-a-minute/config";
 import { openTakeAMinute, prefetchTakeAMinute } from "./take-a-minute/open";
 import { Pearl } from "./take-a-minute/pearl";
-import { WhatsAppIcon, WhatsAppLink, whatsappHref } from "./whatsapp";
 import "./site-nav.css";
 
 type SectionItem = { id: string; label: string; route?: undefined };
@@ -44,28 +42,24 @@ type SheetItem = SectionItem | RouteItem;
 
 const LINKS: readonly SectionItem[] = [
   { id: "services", label: "Services" },
-  { id: "how-it-works", label: "How it works" },
   { id: "nurses", label: "Your nurse" },
   { id: "check-ups", label: "Check-ups" },
-  { id: "faq", label: "Questions" },
+  { id: "faq", label: "FAQs" },
 ];
 
-/** The sheet has room for every section in the page's order plus Society Health Camp and Health guide. */
+/** The sheet has room for every section in the page's order plus Society Health Camp. */
 const SHEET_LINKS: readonly SheetItem[] = [
   ...(campPilotMode ? [{ route: "/camp", label: "Society Health Camp" } as const] : []),
   { id: "services", label: "Services" },
-  { id: "how-it-works", label: "How it works" },
   { id: "nurses", label: "Your nurse" },
   { id: "compare", label: "How we compare" },
   { id: "check-ups", label: "Check-ups" },
-  { id: "faq", label: "Questions" },
-  { route: "/health-guide", label: "Health guide" },
+  { id: "faq", label: "FAQs" },
 ];
 
 /** The desktop link each section marks. Compare is the second half of "Your nurse". */
 const LINK_FOR: Readonly<Record<string, string>> = {
   services: "services",
-  "how-it-works": "how-it-works",
   nurses: "nurses",
   compare: "nurses",
   "check-ups": "check-ups",
@@ -304,8 +298,8 @@ function isMenuEntry(): boolean {
 
 /**
  * Airy Nivar Teal fixed header:
- * - Mobile (< 640px): Nivar Logo + crisp static HSR Layout clinical badge on the left; accessible
- *   Book pill (/book) + clean Menu button on the right (no fake dropdown, no heavy dark circle).
+ * - Mobile (< 640px): Nivar Logo + static HSR Layout badge only. No buttons: the bottom bar
+ *   (BottomBar) carries the booking key and Menu, so nothing on the screen is offered twice.
  * - Desktop (>= 640px): Frosted floating pill with scroll-spy links, Log in, and Book a visit (/book).
  */
 export function SiteNav() {
@@ -436,7 +430,6 @@ export function SiteNav() {
   };
 
   const desktopActive = isHome && current ? (LINK_FOR[current] ?? null) : null;
-  const wa = whatsappHref();
 
   return (
     <Dialog.Root
@@ -469,44 +462,26 @@ export function SiteNav() {
                 <Logo size="sm" />
               </Link>
             )}
-            {/* Crisp static Nivar Teal area badge on wider mobile screens (>=421px); hidden on compact phones so logo + CTA never crowd or truncate. */}
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/12 bg-aqua/75 px-2.5 py-1 text-[0.75rem] leading-none font-medium text-primary max-[420px]:hidden sm:hidden">
-              <MapPin aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
-              <span>HSR Layout</span>
-            </span>
+            {/* Area badge beside the logo on wider phones (>=421px), while Log in holds the right. */}
+            {bookingEnabled && <AreaBadge className="max-[420px]:hidden sm:hidden" />}
           </div>
 
           <DesktopLinks active={desktopActive} isHome={isHome} />
 
           <div className="nv-nav-end">
-            {/* Mobile (< 640px): airy Nivar Teal primary pill + subtle Menu trigger */}
-            <Link
-              href={campPilotMode ? "/camp" : "/book"}
-              className={buttonClass(
-                "accent",
-                "h-10 px-3.5 text-[0.875rem] shadow-xs sm:hidden",
-                "sm",
-              )}
-            >
-              {campPilotMode ? (
-                <>
-                  <Stethoscope aria-hidden className="size-4" strokeWidth={2.1} />
-                  Health Camp
-                </>
-              ) : (
-                <>
-                  <CalendarCheck2 aria-hidden className="size-4" strokeWidth={2.1} />
-                  Book
-                </>
-              )}
-            </Link>
-            <Dialog.Trigger
-              aria-label="Open menu"
-              className="nv-nav-menu inline-flex size-11 items-center justify-center rounded-full bg-wash/85 p-0 text-ink focus-ring sm:hidden"
-            >
-              <MenuGlyph />
-            </Dialog.Trigger>
-
+            {/* Phones (< 640px): the bottom bar (BottomBar) already has the booking key and Menu, so the
+                header's right holds the one thing the bar lacks, Log in (or the area badge without it). */}
+            {bookingEnabled ? (
+              <Link
+                href="/login"
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-primary/12 bg-aqua/80 pr-4 pl-3 text-[0.875rem] font-semibold text-primary transition-colors duration-150 focus-ring active:bg-aqua-2 sm:hidden"
+              >
+                <UserRound aria-hidden className="size-4" strokeWidth={2.2} />
+                Log in
+              </Link>
+            ) : (
+              <AreaBadge className="sm:hidden" />
+            )}
             {bookingEnabled && (
               <Link href="/login" className={buttonClass("ghost", "hidden hover:bg-aqua/70 sm:inline-flex", "sm")}>
                 Log in
@@ -577,7 +552,7 @@ export function SiteNav() {
           </div>
           <Dialog.Title className="sr-only">Menu</Dialog.Title>
           <Dialog.Description className="sr-only">
-            Site sections, Health guide, Take a minute, and booking actions.
+            Site sections, Take a minute, and Log in.
           </Dialog.Description>
 
           <nav aria-label="Sections">
@@ -636,53 +611,7 @@ export function SiteNav() {
             </ul>
           </nav>
 
-          <div className="nv-nav-quiet nv-nav-stagger" style={{ "--i": SHEET_LINKS.length } as CSSProperties}>
-            <MotionToggle className="nv-nav-pause" />
-          </div>
-
           <div className="nv-nav-dock nv-nav-stagger">
-            {campPilotMode ? (
-              <Link
-                href="/camp"
-                onClick={navigateRoute("/camp")}
-                className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
-              >
-                <Stethoscope aria-hidden className="size-5!" />
-                Book a health camp slot
-              </Link>
-            ) : (
-              <Link
-                href="/book"
-                onClick={navigateRoute("/book")}
-                className={buttonClass("accent", "h-14 text-[1.0625rem]", "lg")}
-              >
-                <CalendarCheck2 aria-hidden className="size-5!" />
-                Book a home visit
-              </Link>
-            )}
-            {isHome ? (
-              <a
-                href="#callback"
-                onClick={choose}
-                className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
-              >
-                Request a callback
-              </a>
-            ) : (
-              <Link
-                href="/#callback"
-                onClick={navigateRoute("/#callback")}
-                className={buttonClass("secondary", "h-12 text-[0.9375rem]", "md")}
-              >
-                Request a callback
-              </Link>
-            )}
-            {wa && (
-              <WhatsAppLink href={wa} className={buttonClass("whatsapp", "h-12 text-[0.9375rem]", "md")}>
-                <WhatsAppIcon className="size-4.5!" />
-                Prefer WhatsApp? Chat now
-              </WhatsAppLink>
-            )}
             <button
               type="button"
               aria-haspopup="dialog"
@@ -713,6 +642,21 @@ export function SiteNav() {
       <BottomBar current={current} jumpTo={jumpTo} />
       <ChromeSignalsStore />
     </Dialog.Root>
+  );
+}
+
+/** The static service-area badge (phones only; callers set where it shows). */
+function AreaBadge({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/12 bg-aqua/75 px-2.5 py-1 text-[0.75rem] leading-none font-medium text-primary",
+        className,
+      )}
+    >
+      <MapPin aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
+      <span>HSR Layout</span>
+    </span>
   );
 }
 

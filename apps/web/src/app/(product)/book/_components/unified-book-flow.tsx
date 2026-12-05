@@ -1929,7 +1929,6 @@ function GeneralUnifiedBookFlow() {
                                 inputMode="numeric"
                                 value={selfAge}
                                 onChange={(e) => setSelfAgeTyped(e.target.value.replace(/\D/g, "").slice(0, 3))}
-                                placeholder="e.g. 38"
                                 className={cn(inputClass, "tabular")}
                               />
                               {showProblems && step2Problems.find((p) => p.target === "p-age") && (
@@ -2018,7 +2017,6 @@ function GeneralUnifiedBookFlow() {
                                 inputMode="numeric"
                                 value={family.age}
                                 onChange={(e) => setFamily({ ...family, age: e.target.value.replace(/\D/g, "").slice(0, 3) })}
-                                placeholder="e.g. 68"
                                 className={cn(inputClass, "tabular")}
                               />
                               {showProblems && step2Problems.find((p) => p.target === "f-age") && (

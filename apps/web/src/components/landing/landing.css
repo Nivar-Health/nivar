@@ -289,10 +289,8 @@ html:not([data-motion="paused"]) [data-nv-revealed] .ecg-draw { animation: draw 
   html:not([data-nv-typing]) {
     scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
   }
-  /* The corner's buttons only: its island stays mounted, as it hosts Take a minute and every launcher. */
-  .nv-minute-cluster {
-    display: none;
-  }
+  /* Phones keep only the corner's WhatsApp button (cluster.css places it above the tab bar); the
+     pearl stays hidden, as the bar's Menu and the page's launchers open Take a minute. */
 }
 /* White behind the safe areas, the overscroll and the bar's home-indicator strip. The class is on
    <html> while the site is mounted (SiteRoot, chrome-signals.ts). */

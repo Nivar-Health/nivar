@@ -10,5 +10,5 @@ import "./cluster.css";
  * corner.tsx.
  */
 export function FloatingCluster() {
-  return <Corner pearl={<Pearl size={34} />} whatsapp={<WhatsAppFab docked />} />;
+  return <Corner pearl={<Pearl size={34} />} whatsapp={<WhatsAppFab docked className="inline-flex max-sm:size-13" />} />;
 }

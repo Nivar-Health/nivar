@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { campPilotMode } from "@/lib/features";
 import { ArtPicture } from "./art-picture";
+import { HeroSpotlight } from "./hero-spotlight";
 import { Container, buttonClass } from "./primitives";
 import "./hero.css";
 
@@ -23,7 +24,7 @@ const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
  * - Society Health Camp pill (CampPill): dark jade, links to /camp/salarpuria-sanctity
  * - Sharp H1, no lede
  * - Focused 2-action CTA bar (Book Free Visit + Upload prescription)
- * - 3-point trust strip (a card on phones, a hairline row from md)
+ * - 3-point trust card (same card at every width)
  * - Serene arched portrait with a single calm glass verification card (no search box, no chip wall, no ripple clutter)
  */
 export function Hero() {
@@ -36,19 +37,20 @@ export function Hero() {
   return (
     <section id="top" aria-labelledby="hero-title" className="relative isolate scroll-mt-24 overflow-x-clip">
       <div aria-hidden className="hero-sky absolute inset-0 -z-20" />
+      <HeroSpotlight />
       <div
         aria-hidden
         className="hero-orb motion-loop -top-44 -left-32 -z-10 hidden size-[500px] bg-[radial-gradient(closest-side,rgb(142_211_224/0.38),transparent)] lg:block"
       />
 
-      <Container className="nv-hero-pad pt-[calc(5.25rem+env(safe-area-inset-top))] pb-10 sm:pt-28 sm:pb-16 md:pt-32 md:pb-20 lg:pt-36 lg:pb-24">
+      <Container className="nv-hero-pad pt-[calc(5.25rem+env(safe-area-inset-top))] pb-10 sm:pt-28 sm:pb-14 md:pt-32 md:pb-16 lg:pt-36 lg:pb-20">
         <div className="nv-hero-grid grid grid-cols-1 items-center gap-x-10 gap-y-8 md:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-x-16">
           {/* Left / Copy & Action Column */}
           <div className="@container flex flex-col items-start">
             <CampPill />
 
             {/* Focusable by script only: Take a minute returns focus here when its opener is gone. */}
-            <h1 id="hero-title" tabIndex={-1} className="nv-hero-title mt-6 text-ink focus:outline-none md:mt-7">
+            <h1 id="hero-title" tabIndex={-1} className="nv-hero-title mt-6 text-ink focus:outline-none md:mt-8">
               <span className="nv-hero-line block" style={delay(40)}>
                 A registered nurse,
               </span>{" "}
@@ -60,7 +62,7 @@ export function Hero() {
             {/* Focused Primary Action Row (shared chrome-signals observer target) */}
             <div
               data-nv-hero-cta
-              className="nv-hero-line nv-hero-actions mt-7 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center md:mt-9"
+              className="nv-hero-line nv-hero-actions mt-7 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center md:mt-10"
               style={delay(240)}
             >
               <Link
@@ -75,35 +77,54 @@ export function Hero() {
                 <span>{campPilotMode ? "Book Free Visit" : "Book a home visit"}</span>
               </Link>
 
-              <Link
-                href="/book?mode=rx"
-                className={buttonClass(
-                  "secondary",
-                  "nv-hero-rx h-12 w-full px-6 sm:h-13 text-[0.9375rem] active:scale-[0.98] sm:w-auto",
-                  "lg",
-                )}
-              >
-                <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
-                <span>Upload prescription</span>
-              </Link>
+              {/* In camp pilot mode /book ignores ?mode=rx and opens the same hub as the button above,
+                  so this second button would only repeat it. It returns with general booking. */}
+              {!campPilotMode && (
+                <Link
+                  href="/book?mode=rx"
+                  className={buttonClass(
+                    "secondary",
+                    "nv-hero-rx h-12 w-full px-6 sm:h-13 text-[0.9375rem] active:scale-[0.98] sm:w-auto",
+                    "lg",
+                  )}
+                >
+                  <FileText aria-hidden className="size-4.5 text-primary" strokeWidth={2} />
+                  <span>Upload prescription</span>
+                </Link>
+              )}
+              {/* From 1024px only (narrower columns cannot fit it beside the button), while the button
+                  above stands alone: a quiet second path so the row does not end on one button. */}
+              {campPilotMode && (
+                <a
+                  href="#services"
+                  className="group hidden h-13 items-center gap-1.5 rounded-full px-4 text-[0.9375rem] font-semibold whitespace-nowrap text-primary transition-colors duration-200 hover:bg-white/70 focus-ring lg:inline-flex"
+                >
+                  See our services
+                  <ArrowRight
+                    aria-hidden
+                    className="size-4 transition-transform duration-200 group-hover:translate-x-0.5"
+                    strokeWidth={2.25}
+                  />
+                </a>
+              )}
             </div>
 
-            {/* Trust strip: a compact 3-up card on phones, a quiet hairline row from md. */}
+            {/* Trust strip: one compact 3-up card at every width. */}
             <ul
               role="list"
               aria-label="Nivar clinical guarantees"
-              className="nv-hero-trust mt-5 grid w-full grid-cols-3 divide-x divide-ink/8 rounded-2xl bg-white/80 py-3.5 shadow-[0_12px_30px_-20px_rgb(1_43_54/0.35)] ring-1 ring-ink/[0.06] backdrop-blur-sm md:mt-9 md:flex md:flex-wrap md:items-center md:gap-x-6 md:gap-y-2.5 md:divide-x-0 md:rounded-none md:border-t md:border-ink/10 md:bg-transparent md:py-0 md:pt-6 md:shadow-none md:ring-0 md:backdrop-blur-none"
+              className="nv-hero-trust mt-5 grid w-full grid-cols-3 divide-x divide-ink/8 rounded-2xl bg-white/80 py-3.5 shadow-[0_12px_30px_-20px_rgb(1_43_54/0.35)] ring-1 ring-ink/[0.06] backdrop-blur-sm md:mt-10 md:max-w-[31rem] md:py-4"
             >
               {trust.map(({ Icon, label }, i) => (
                 <li
                   key={label}
-                  className="hero-in flex flex-col items-center gap-1.5 px-1.5 text-center md:flex-row md:gap-2 md:px-0 md:text-left"
+                  className="hero-in flex flex-col items-center gap-1.5 px-1.5 text-center md:gap-2"
                   style={delay(300 + i * 80)}
                 >
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-aqua text-primary md:size-auto md:bg-transparent">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-aqua text-primary md:size-9">
                     <Icon aria-hidden className="size-4" strokeWidth={2.1} />
                   </span>
-                  <span className="text-[0.8125rem] leading-tight font-semibold text-ink md:text-note md:font-medium md:text-ink-2">
+                  <span className="text-[0.8125rem] leading-tight font-semibold text-ink md:text-[0.875rem]">
                     {label}
                   </span>
                 </li>
@@ -131,7 +152,10 @@ function CampPill() {
         <span className="nv-camp-title">
           <span className="truncate">Salarpuria Sanctity</span>
         </span>
-        <span className="nv-camp-sub">Free Health Camp</span>
+        <span className="nv-camp-sub">
+          <span aria-hidden className="nv-camp-live" />
+          Free Health Camp
+        </span>
       </span>
       <span aria-hidden className="nv-camp-go">
         <ArrowRight strokeWidth={2.4} />

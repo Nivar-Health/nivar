@@ -823,7 +823,9 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
     : null;
 
   return (
-    <AdaptivePatientShell maxWidth="5xl">
+    // hideBottomNav: a signed-in customer's floating tab dock would sit on the sticky confirm bar
+    // below (both fixed to the bottom on phones), hiding "Confirm slot".
+    <AdaptivePatientShell maxWidth="5xl" hideBottomNav>
       <div className="mx-auto max-w-3xl space-y-5 pb-28 sm:pb-6">
         {existing && !familyMemberMode && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-aqua/60 p-4">
@@ -1421,7 +1423,6 @@ export function CampRegistrationFlow({ slug }: { slug: string }) {
                         value={patientAge}
                         onChange={(e) => setAgeTyped(e.target.value.replace(/\D/g, "").slice(0, 3))}
                         inputMode="numeric"
-                        placeholder="42"
                         className={cn(inputClass, "mt-1.5")}
                       />
                     </div>

@@ -3,9 +3,7 @@ import { CheckUps } from "@/components/landing/check-ups";
 import { Callback } from "@/components/landing/closing";
 import { Comparison } from "@/components/landing/comparison";
 import { FaqSection, buildFaqPlainEntries } from "@/components/landing/faq-section";
-import { HealthGuideStrip } from "@/components/landing/health-tips";
 import { Hero } from "@/components/landing/hero";
-import { HowItWorks } from "@/components/landing/how-it-works";
 import { pageMetadata } from "@/components/landing/seo";
 import { Services } from "@/components/landing/services";
 import { YourNurse } from "@/components/landing/your-nurse";
@@ -108,7 +106,7 @@ function buildStructuredData(
 
 /**
  * One cohesive, high-scannability landing page:
- * Hero -> Services -> How It Works -> Your Nurse -> Comparison -> Check-Ups + LivePanel -> FAQ -> Callback -> HealthGuideStrip.
+ * Hero -> Services -> Your Nurse -> Comparison -> Check-Ups + LivePanel -> FAQ -> Callback.
  */
 export default async function HomePage() {
   const catalog = await getCatalog();
@@ -127,13 +125,11 @@ export default async function HomePage() {
       />
       <Hero />
       <Services catalog={catalog} />
-      <HowItWorks />
       <YourNurse />
       <Comparison />
       <CheckUps packages={packages} services={services} />
       <FaqSection fromPrice={fromPrice} completePrice={completePrice} />
       <Callback />
-      <HealthGuideStrip />
     </>
   );
 }

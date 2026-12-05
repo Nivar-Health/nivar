@@ -310,39 +310,8 @@
     }
   }
 
-  /* A setting under the places: one quiet row for the page's Pause animations (motion-toggle.tsx). */
-  .nv-nav-quiet {
-    padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
-  }
-  .nv-nav-quiet:empty {
-    display: none;
-  }
-  @media (min-width: 40rem) {
-    .nv-nav-quiet {
-      padding-inline: max(1.5rem, env(safe-area-inset-left)) max(1.5rem, env(safe-area-inset-right));
-    }
-  }
-  .nv-nav-pause {
-    min-height: 3rem;
-    padding-inline: 1rem;
-    border-radius: 1rem;
-    font-size: 0.9375rem;
-    font-weight: 500;
-    color: var(--foreground-2);
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    transition:
-      transform 180ms var(--curve-standard),
-      background-color 180ms var(--curve-standard);
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .nv-nav-pause:hover {
-      background-color: var(--aqua);
-    }
-  }
-
-  /* The actions sit in an aqua dock under the rows, in thumb reach: the callback first, then Take a
-     minute and Log in side by side, then the emergency line. It never sticks: on a screen too short for
+  /* The actions sit in an aqua dock under the rows, in thumb reach: Take a minute and Log in side by
+     side, then the emergency line. It never sticks: on a screen too short for
      the rows and the dock together the sheet scrolls, every row shows first, and the dock's cut edge
      says there is more. */
   .nv-nav-dock {
@@ -458,8 +427,7 @@
   .nv-nav-logo:active,
   .nv-nav-link:active,
   .nv-nav-menu:active,
-  .nv-nav-row:active,
-  .nv-nav-pause:active {
+  .nv-nav-row:active {
     background-color: var(--aqua);
     transform: scale(0.98);
     transition-duration: 90ms;
@@ -945,6 +913,25 @@ html[data-nv-chrome] .nv-nav-cta:active {
   }
 }
 
+/* Phones: the same rule for the bar's key. While the hero's own button is in view it is the screen's
+   one marigold, so the key rests as a quiet aqua tile; it turns marigold once the hero's button has
+   scrolled away (and on every page without one). Before the first report it counts as in view. */
+@media (width < 40rem) {
+  html[data-nv-chrome] .nv-tabbar-key {
+    transition:
+      background-color 220ms var(--curve-standard),
+      color 220ms var(--curve-standard),
+      scale 180ms var(--curve-standard);
+  }
+  html:not([data-nv-zone="mid"], [data-nv-zone="form"], [data-nv-cta="below"]) .nv-tabbar-key {
+    background: var(--aqua);
+    color: var(--primary);
+  }
+  html:not([data-nv-zone="mid"], [data-nv-zone="form"], [data-nv-cta="below"]) .nv-tabbar-keycell:active > .nv-tabbar-key {
+    background: var(--aqua-2);
+  }
+}
+
 /* Reduced motion: the bar jumps between links, presses only tint, and the sheet simply appears. The
    pill and the phone bar cross-fade in place (globals.css forces every transition to 0.001ms, hence
    !important), showing at once and hiding after the fade; the pill's action keeps its 160ms fade. */
@@ -952,8 +939,7 @@ html[data-nv-chrome] .nv-nav-cta:active {
   .nv-nav-logo:active,
   .nv-nav-link:active,
   .nv-nav-menu:active,
-  .nv-nav-row:active,
-  .nv-nav-pause:active {
+  .nv-nav-row:active {
     transform: none;
   }
   html[data-nv-chrome] .nv-tabbar {
@@ -1003,7 +989,7 @@ html[data-motion="paused"] .nv-nav-dim {
 html[data-motion="paused"] .nv-nav-sheet[data-open] .nv-nav-stagger {
   animation: none;
 }
-html[data-motion="paused"] :is(.nv-nav-logo, .nv-nav-link, .nv-nav-menu, .nv-nav-row, .nv-nav-pause):active {
+html[data-motion="paused"] :is(.nv-nav-logo, .nv-nav-link, .nv-nav-menu, .nv-nav-row):active {
   transform: none;
 }
 /* The visitor's own pause: the chrome fades without travelling, and presses only tint. */

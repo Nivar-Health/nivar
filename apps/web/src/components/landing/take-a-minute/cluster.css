@@ -21,11 +21,20 @@
       bottom: max(1.5rem, env(safe-area-inset-bottom));
     }
   }
-  /* Phones have no corner (mobile spec D6): the bar, the menu and the page's launchers are the ways in.
-     The island stays mounted, as it hosts Take a minute (landing.css says the same). */
+  /* Phones: only the WhatsApp button, floating just above the tab bar (4rem cells, then the live
+     safe-area inset) and inside the right edge. The pearl stays out (mobile spec D6): the bar, the
+     menu and the page's launchers open Take a minute. While the keyboard is up the bar steps away, and
+     the button does too. */
   @media (width < 40rem) {
     .nv-minute-cluster {
+      right: max(1rem, calc(env(safe-area-inset-right) + 0.75rem));
+      bottom: calc(4rem + 1rem + env(safe-area-inset-bottom, 0px));
+    }
+    .nv-minute-cluster > .nv-minute-corner {
       display: none;
+    }
+    html[data-nv-typing] .nv-minute-cluster {
+      visibility: hidden;
     }
   }
 

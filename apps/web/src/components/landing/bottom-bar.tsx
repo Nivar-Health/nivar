@@ -24,12 +24,10 @@ export const BAR_SLOTS: readonly Slot[] = ["home", "services", "key", "check-ups
 const SECTION_TAB: Readonly<Record<string, TabId | "menu">> = {
   top: "home",
   services: "services",
-  "how-it-works": "services",
   nurses: "menu",
   compare: "menu",
   "check-ups": "check-ups",
   faq: "menu",
-  "health-tips": "menu",
 };
 
 /** The slot that carries the mark: Home at top/hero, the section's own tab elsewhere, null at callback/footer. */

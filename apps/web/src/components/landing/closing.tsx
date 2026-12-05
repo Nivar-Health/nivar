@@ -156,10 +156,8 @@ function getFooterColumns(): { id: `foot-${string}`; heading: string; items: Foo
       heading: "Explore",
       items: [
         { label: "Services", href: "/#services" },
-        { label: "How it works", href: "/#how-it-works" },
         { label: "Your nurse", href: "/#nurses" },
         { label: "Check-ups", href: "/#check-ups" },
-        { label: "Health guide", route: "/health-guide" },
         { label: "Take a minute", minute: true },
       ],
     },

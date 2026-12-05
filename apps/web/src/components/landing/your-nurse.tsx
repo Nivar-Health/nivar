@@ -2,7 +2,6 @@ import Image from "next/image";
 import {
   Activity,
   Baby,
-  BadgeCheck,
   Bandage,
   Bell,
   Briefcase,
@@ -11,77 +10,17 @@ import {
   Gauge,
   Globe,
   PackageCheck,
-  ShieldPlus,
   Stethoscope,
-  UserRound,
-  Video,
   Wind,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { SITE } from "@/lib/site-facts";
 import { cn } from "@/lib/utils";
-import { Disclosure } from "./disclosure";
 import { HealthWords } from "./health-words";
 import { Container, Section, SectionTitle, revealProps } from "./primitives";
 import { ContactCtas } from "./whatsapp";
 import "./your-nurse.css";
-
-/** Scannable 2x2 clinical metric chips visible at a glance. */
-const CREDENTIAL_CHIPS: { id: string; icon: LucideIcon; title: string; sub: string }[] = [
-  {
-    id: "cred-registered",
-    icon: BadgeCheck,
-    title: "Full-time KSNC RNs",
-    sub: "Employed & protocol-trained",
-  },
-  {
-    id: "cred-devices",
-    icon: Activity,
-    title: "Live Smart ECG & Steth",
-    sub: "Streamed live to your doctor",
-  },
-  {
-    id: "cred-doctor",
-    icon: Video,
-    title: "Doctor-Supervised Video",
-    sub: "KMC doctors sign every report",
-  },
-  {
-    id: "cred-kit",
-    icon: PackageCheck,
-    title: "Sealed Single-Use Kits",
-    sub: "Fresh sterile pack every visit",
-  },
-];
-
-/** Full clinical credentials & safety protocol kept in server-rendered HTML inside <Disclosure> for SEO & deep readers. */
-const FULL_CREDENTIALS: { id: string; icon: LucideIcon; term: string; text: string }[] = [
-  {
-    id: "cred-registered-detail",
-    icon: BadgeCheck,
-    term: "Registered, full-time Nivar nurses",
-    text: "Every Nivar nurse is a full-time employee registered with the Karnataka State Nursing Council (KSNC) and trained on our devices and clinical protocols before their first home visit.",
-  },
-  {
-    id: "cred-doctor-detail",
-    icon: Stethoscope,
-    term: "KMC-registered doctors on video",
-    text: "Our doctors are MBBS or higher and registered with the Karnataka Medical Council (KMC). One is reachable during every visit, joins on video when needed, and puts their name and registration number on your report.",
-  },
-  {
-    id: "cred-kit-detail",
-    icon: PackageCheck,
-    term: "Sealed kits & prescribed medicines",
-    text: "A fresh, sealed single-use kit is opened in front of you at every visit. Medicines and IV fluids are administered strictly as prescribed by a doctor.",
-  },
-  {
-    id: "cred-plan",
-    icon: ShieldPlus,
-    term: "Emergency escalation & refund promise",
-    text: "If a reading needs urgent attention, the doctor explains the next step on the video call, including hospital referral. Nivar is not an emergency service — call 112 or 108 in emergencies. If a nurse does not arrive, we refund you in full.",
-  },
-];
 
 type Tint = "aqua" | "rose" | "marigold" | "sky";
 
@@ -120,70 +59,46 @@ const ALSO_FOR: { icon: LucideIcon; text: ReactNode }[] = [
   { icon: Baby, text: "Child vaccines & checks" },
 ];
 
-type MedicalLead = NonNullable<(typeof SITE)["medicalLead"]>;
-
 /**
- * "Who comes to your home": scannable 2x2 clinical metric chip grid + native <Disclosure>
- * holding full KSNC/KMC/referral text in DOM for SEO, compact nurse kit badges, multilingual
- * HealthWords, and tightened ParentsPanel.
+ * "Who comes to your home": the lede, the nurse's kit beside the languages they speak (HealthWords),
+ * then the parents panel and the "Also for" tags.
  */
 export function YourNurse() {
   return (
     <Section id="nurses" titleId="nurses-title">
       <span id="team" aria-hidden className="block scroll-mt-24" />
       <Container>
-        <div className="grid grid-cols-1 lg:grid-cols-12 lg:gap-x-12">
-          <SectionTitle
-            id="nurses-title"
-            title="Who comes to your home."
-            lede="Full-time KSNC nurses, backed live by a Nivar doctor."
-            className="lg:col-span-7 lg:col-start-6 lg:row-start-1"
-          />
+        <SectionTitle
+          id="nurses-title"
+          title="Who comes to your home."
+          lede="Professional nurses under supervision of our doctor."
+        />
 
-          <div className="mt-5 sm:mt-8 lg:col-span-5 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0">
-            <div className="lg:sticky lg:top-28">
-              <div className="relative aspect-[16/10] overflow-hidden rounded-[1.5rem] bg-aqua sm:aspect-[2/1] lg:aspect-[4/5] lg:max-h-[calc(100svh-8.5rem)] lg:w-full lg:rounded-[2rem]">
-                <Image
-                  src="/img/nurse-arrival.jpg"
-                  alt="A Nivar nurse with a teal kit bag is welcomed at an apartment door by an older man"
-                  fill
-                  sizes="(min-width: 1024px) 480px, (min-width: 640px) calc(100vw - 48px), calc(100vw - 40px)"
-                  className="object-cover object-[50%_20%] lg:object-[50%_40%]"
-                />
-              </div>
-            </div>
+        <div className="mt-5 grid grid-cols-1 gap-x-12 sm:mt-8 lg:mt-12 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <h3 id="nurses-bag" className="text-h4 text-ink">
+              In the nurse&apos;s kit
+            </h3>
+            <ul
+              role="list"
+              aria-labelledby="nurses-bag"
+              {...revealProps(0)}
+              className="nv-nurse-bag mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5"
+            >
+              {BAG.map(({ icon: Icon, name, tint }) => (
+                <li key={name} className="nv-nurse-tool">
+                  <span aria-hidden className={cn("nv-nurse-tool-icon", TINT[tint])}>
+                    <Icon strokeWidth={1.9} />
+                  </span>
+                  <span className="nv-nurse-tool-name min-w-0 truncate text-[0.8125rem] leading-snug font-semibold text-ink sm:text-small">
+                    {name}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
 
-          <div className="lg:col-span-7 lg:col-start-6 lg:row-start-2">
-            {/* Scannable 2x2 clinical credential chip grid */}
-            <NurseCredentials lead={SITE.medicalLead} className="mt-5 sm:mt-8 lg:mt-10" />
-
-            {/* Compact kit badges */}
-            <div className="mt-5 sm:mt-8 lg:mt-10">
-              <h3 id="nurses-bag" className="text-h4 text-ink">
-                In the nurse&apos;s kit
-              </h3>
-              <ul
-                role="list"
-                aria-labelledby="nurses-bag"
-                {...revealProps(0)}
-                className="nv-nurse-bag mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5"
-              >
-                {BAG.map(({ icon: Icon, name, tint }) => (
-                  <li key={name} className="nv-nurse-tool">
-                    <span aria-hidden className={cn("nv-nurse-tool-icon", TINT[tint])}>
-                      <Icon strokeWidth={1.9} />
-                    </span>
-                    <span className="nv-nurse-tool-name min-w-0 truncate text-[0.8125rem] leading-snug font-semibold text-ink sm:text-small">
-                      {name}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <HealthWords className="mt-5 sm:mt-8 sm:border-t sm:border-border sm:pt-7 lg:mt-10" />
-          </div>
+          <HealthWords className="mt-5 sm:mt-8 sm:border-t sm:border-border sm:pt-7 lg:col-span-5 lg:mt-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10" />
         </div>
 
         <div id="for-parents" className="nv-nurse-parents mt-7 sm:mt-14 lg:mt-20">
@@ -202,75 +117,6 @@ export function YourNurse() {
         </dl>
       </Container>
     </Section>
-  );
-}
-
-/**
- * 2x2 clinical credential metric grid + native <Disclosure> preserving full KSNC/KMC/referral text in HTML.
- */
-export function NurseCredentials({ lead, className }: { lead: MedicalLead | null; className?: string }) {
-  return (
-    <div {...revealProps(0)} className={className}>
-      <ul role="list" aria-label="Clinical standards" className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:gap-3">
-        {CREDENTIAL_CHIPS.map(({ id, icon: Icon, title, sub }) => (
-          <li
-            key={id}
-            id={id}
-            className="flex items-start gap-3 rounded-2xl border border-border/90 bg-white p-3.5 shadow-[0_4px_16px_-12px_rgb(1_43_54/0.16)] sm:p-4"
-          >
-            <span
-              aria-hidden
-              className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-aqua text-primary"
-            >
-              <Icon className="size-4.5" strokeWidth={2.1} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-[0.9375rem] leading-snug font-semibold text-ink">{title}</span>
-              <span className="mt-0.5 block text-caption leading-snug text-ink-2 sm:text-note">{sub}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="nv-disc-group mt-4">
-        <Disclosure
-          id="cred-details"
-          title="Full clinical credentials & emergency protocol"
-          meta="KSNC, KMC & refund guarantee"
-          bodyClassName="flex flex-col gap-3.5 pt-1"
-        >
-          {lead && (
-            <div id="cred-lead" className="flex items-start gap-3 rounded-xl bg-mist p-3">
-              {lead.photo ? (
-                <span className="relative size-12 shrink-0 overflow-hidden rounded-full bg-aqua">
-                  <Image src={lead.photo} alt="" fill sizes="48px" className="object-cover" />
-                </span>
-              ) : (
-                <UserRound aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
-              )}
-              <div className="min-w-0">
-                <p className="font-semibold text-ink">
-                  Medical Lead: {lead.name} ({lead.credentials}
-                  {lead.registration ? `, ${lead.registration}` : ""})
-                </p>
-                <p className="mt-1 text-small text-ink-2">{lead.background}</p>
-              </div>
-            </div>
-          )}
-          <ul role="list" className="space-y-3">
-            {FULL_CREDENTIALS.map(({ id, icon: Icon, term, text }) => (
-              <li key={id} id={id} className="flex items-start gap-2.5">
-                <Icon aria-hidden className="mt-0.5 size-4.5 shrink-0 text-primary" strokeWidth={2} />
-                <div className="min-w-0">
-                  <p className="font-semibold text-ink">{term}</p>
-                  <p className="mt-0.5 text-small text-ink-2">{text}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-      </div>
-    </div>
   );
 }
 
