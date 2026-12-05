@@ -147,6 +147,9 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
   // Modals
   const [qrOpen, setQrOpen] = useState(false);
   const [walkInOpen, setWalkInOpen] = useState(false);
+  const [remindAllOpen, setRemindAllOpen] = useState(false);
+  const [remindAllLead, setRemindAllLead] = useState<"day_before" | "soon">("day_before");
+  const [remindAllBusy, setRemindAllBusy] = useState(false);
 
   const loadDesk = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -369,6 +372,20 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
               >
                 <UserPlus className="size-4" />
                 Walk-In Registration
+              </Button>
+            )}
+
+            {(role === "admin" || role === "nurse") && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-10 gap-1.5"
+                onClick={() => setRemindAllOpen(true)}
+                title="Send the slot reminder to every confirmed registration"
+              >
+                <Bell className="size-4 text-[#014C5E]" />
+                Remind All
               </Button>
             )}
 
@@ -654,6 +671,88 @@ export function CampDeskTab({ campId, role, initialRegistrationId, onStatsMutate
           onCreated={(regId) => void refreshAfterMutation(regId)}
         />
       )}
+
+      {/* Bulk Slot Reminder Confirmation (outward-facing send -> always confirmed first) */}
+      <Dialog open={remindAllOpen} onOpenChange={(o) => !remindAllBusy && setRemindAllOpen(o)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Send reminders to all confirmed</DialogTitle>
+            <DialogDescription>
+              Goes to every registration still in <strong>Confirmed</strong> status
+              {slotFilter !== "all" ? " in the selected 30-min slot" : " across all slots"}. Residents who opted out
+              of email or WhatsApp are skipped automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2">
+            {(
+              [
+                {
+                  key: "day_before" as const,
+                  title: "Day before (evening send)",
+                  note: "Email + in-app: your slot is tomorrow, with date, venue and tonight's fasting prep. No WhatsApp.",
+                },
+                {
+                  key: "soon" as const,
+                  title: "Starting soon (T-60 min)",
+                  note: "Email + WhatsApp + in-app: the starts-soon nudge for residents due at the canopy.",
+                },
+              ]
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setRemindAllLead(opt.key)}
+                className={cn(
+                  "w-full rounded-xl border p-3 text-left transition-colors",
+                  remindAllLead === opt.key
+                    ? "border-[#014C5E] bg-[#014C5E]/5"
+                    : "border-border bg-background hover:bg-muted",
+                )}
+              >
+                <div className="text-sm font-semibold text-foreground">{opt.title}</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{opt.note}</div>
+              </button>
+            ))}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={remindAllBusy} onClick={() => setRemindAllOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="bg-[#014C5E] text-white hover:bg-[#013A48]"
+              disabled={remindAllBusy}
+              onClick={() => {
+                setRemindAllBusy(true);
+                void (async () => {
+                  try {
+                    const res = await api.post<{ summary: { total: number; emailSent: number; whatsappSent: number; skipped: number; failed: number } }>(
+                      `/admin/camps/${campId}/reminders`,
+                      { lead: remindAllLead, slotId: slotFilter !== "all" ? slotFilter : undefined },
+                    );
+                    const sum = res.summary;
+                    toast.success(
+                      `Reminders queued for ${sum.total} resident${sum.total === 1 ? "" : "s"}: ${sum.emailSent} email, ${sum.whatsappSent} WhatsApp` +
+                        (sum.skipped ? `, ${sum.skipped} skipped` : "") +
+                        (sum.failed ? `, ${sum.failed} failed` : ""),
+                    );
+                    setRemindAllOpen(false);
+                  } catch (err) {
+                    toast.error(errorMessage(err));
+                  } finally {
+                    setRemindAllBusy(false);
+                  }
+                })();
+              }}
+            >
+              {remindAllBusy && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+              Send reminders
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 4-Step Patient Canopy Station Drawer */}
       <PatientStationSheet

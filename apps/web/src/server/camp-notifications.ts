@@ -4,6 +4,7 @@ import {
   sendCampRegisteredEmail,
   sendCampReportReadyEmail,
   sendCampSlotReminderEmail,
+  type CampReminderLead,
   type EmailDispatchResult,
 } from "./email";
 import {
@@ -50,7 +51,39 @@ export interface CampNotificationRecipient {
   campTitle?: string;
   venue?: string;
   campSlug?: string;
+  /** Human date of the camp day, e.g. "Tomorrow, Sat 6 Dec". */
+  campDateLabel?: string;
   whatsappOptIn?: boolean;
+  emailOptIn?: boolean;
+}
+
+/**
+ * Formats a camp's `camp_date` (YYYY-MM-DD) for patient copy in IST, e.g. "Tomorrow, Sat 6 Dec".
+ * `relativeTo` defaults to now so the day-before send reads as "Tomorrow".
+ */
+export function formatCampDateLabel(campDate: string | null | undefined, relativeTo: Date = new Date()): string {
+  if (!campDate) return "";
+  const parts = campDate.trim().slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return "";
+  const [y, m, d] = parts;
+  // Midday UTC keeps the IST (+5:30) calendar day stable regardless of server timezone.
+  const campUtc = Date.UTC(y, m - 1, d, 12);
+  const todayIst = new Date(relativeTo.getTime() + 5.5 * 60 * 60 * 1000);
+  const todayUtc = Date.UTC(todayIst.getUTCFullYear(), todayIst.getUTCMonth(), todayIst.getUTCDate(), 12);
+  const dayDelta = Math.round((campUtc - todayUtc) / 86_400_000);
+  // en-IN renders "Sun, 6 Dec"; drop the comma so the relative prefix reads "Tomorrow, Sun 6 Dec".
+  const pretty = new Intl.DateTimeFormat("en-IN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  })
+    .format(new Date(campUtc))
+    .replace(/,\s*/g, " ")
+    .trim();
+  if (dayDelta === 0) return `Today, ${pretty}`;
+  if (dayDelta === 1) return `Tomorrow, ${pretty}`;
+  return pretty;
 }
 
 export interface CampNotificationOutcome {
@@ -207,6 +240,7 @@ export async function notifyCampRegistered(input: NotifyCampRegisteredInput): Pr
       societyName,
       venue,
       slotLabel: input.slotLabel,
+      campDateLabel: input.campDateLabel,
       wantsDoctorConsult: input.wantsDoctorConsult,
       requiresFasting: input.requiresFasting,
       passUrl,
@@ -259,6 +293,8 @@ export interface NotifyCampSlotReminderInput extends CampNotificationRecipient {
   slotLabel: string;
   requiresFasting?: boolean;
   sendEmail?: boolean;
+  /** `day_before` sends the evening-before email; `soon` (default) is the T-60 min nudge. */
+  lead?: CampReminderLead;
   passUrl?: string;
   sentByAdminId?: string | null;
 }
@@ -269,6 +305,10 @@ export async function notifyCampSlotReminder(input: NotifyCampSlotReminderInput)
   const venue = input.venue || `${societyName} Clubhouse`;
   const passUrl = input.passUrl || buildPassUrl(input);
   const passRel = extractRelativePath(passUrl);
+  const isDayBefore = input.lead === "day_before";
+  // The approved Meta template `nivar_camp_slot_reminder` is worded "starts soon", so it must not
+  // go out the evening before. Day-before reach is Email + In-App until a day-before template is approved.
+  const sendWhatsApp = !isDayBefore && input.whatsappOptIn !== false;
 
   const [emailRes, waRes, inAppRes] = await Promise.allSettled([
     input.sendEmail === false
@@ -284,11 +324,18 @@ export async function notifyCampSlotReminder(input: NotifyCampSlotReminderInput)
           societyName,
           venue,
           slotLabel: input.slotLabel,
+          campDateLabel: input.campDateLabel,
           requiresFasting: input.requiresFasting,
+          lead: input.lead,
           passUrl,
         }),
-    input.whatsappOptIn === false
-      ? Promise.resolve<WhatsAppDispatchResult>({ ok: false, status: "skipped", skipped: "opted_out", provider: "console" })
+    !sendWhatsApp
+      ? Promise.resolve<WhatsAppDispatchResult>({
+          ok: false,
+          status: "skipped",
+          skipped: isDayBefore ? "feature_disabled" : "opted_out",
+          provider: "console",
+        })
       : sendWhatsAppTemplate({
           templateName: "nivar_camp_slot_reminder",
           phone10: input.phone,
@@ -303,12 +350,21 @@ export async function notifyCampSlotReminder(input: NotifyCampSlotReminderInput)
     sendPatientInAppAndToast({
       accountUserId: input.accountUserId,
       registrationId: input.registrationId,
-      title: `Camp slot starts soon · ${input.bookingCode}`,
-      body: `Your ${input.slotLabel} IST slot at ${venue} is coming up. Arriving early? Walk right in!`,
+      title: isDayBefore
+        ? `Camp slot tomorrow · ${input.bookingCode}`
+        : `Camp slot starts soon · ${input.bookingCode}`,
+      body: isDayBefore
+        ? `Your ${input.slotLabel} IST slot at ${venue} is tomorrow.${input.requiresFasting ? " Stay fasting from 9 PM tonight (plain water is fine)." : " No fasting needed, do have breakfast."}`
+        : `Your ${input.slotLabel} IST slot at ${venue} is coming up. Arriving early? Walk right in!`,
       priority: "action",
       category: "camp",
       href: `/app/camp/${input.registrationId}`,
-      metadata: { campId: input.campId, bookingCode: input.bookingCode, trigger: "slot_reminder" },
+      metadata: {
+        campId: input.campId,
+        bookingCode: input.bookingCode,
+        trigger: "slot_reminder",
+        lead: input.lead ?? "soon",
+      },
     }),
   ]);
 

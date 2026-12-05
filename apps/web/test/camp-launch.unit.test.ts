@@ -1238,3 +1238,60 @@ test("12. Phase 5 Migration & Launch Readiness Guard: 2026-12-06 date, Dynamic Q
     );
   }
 });
+
+// ---------------------------------------------------------------------------
+// Day-Before Camp Reminder Copy + IST Date Label
+// ---------------------------------------------------------------------------
+test("Day-before camp reminder: distinct copy, IST date label, zero QXL", async () => {
+  const { renderLifecycleEmail } = await import("../src/server/email.ts");
+  const { formatCampDateLabel } = await import("../src/server/camp-notifications.ts");
+
+  // IST date label is relative and timezone-stable (camp on 6 Dec, "today" is 5 Dec 20:30 IST)
+  const eveningBefore = new Date("2026-12-05T15:00:00Z"); // 20:30 IST
+  assert.match(formatCampDateLabel("2026-12-06", eveningBefore), /^Tomorrow, Sun 6 Dec$/);
+  assert.match(formatCampDateLabel("2026-12-05", eveningBefore), /^Today, Sat 5 Dec$/);
+  assert.match(formatCampDateLabel("2026-12-13", eveningBefore), /^Sun 13 Dec$/);
+  assert.equal(formatCampDateLabel(null), "");
+  assert.equal(formatCampDateLabel("not-a-date"), "");
+  // A late-evening UTC instant is already the next IST day; the label must follow IST, not UTC.
+  assert.match(formatCampDateLabel("2026-12-06", new Date("2026-12-05T19:00:00Z")), /^Today, Sun 6 Dec$/);
+
+  const baseVars = {
+    firstName: "Ananya",
+    bookingCode: "NV-SS-0042",
+    societyName: "Salarpuria Sanctity",
+    slotLabel: "8:00 AM - 8:30 AM",
+    campDateLabel: "Tomorrow, Sun 6 Dec",
+    campRegistrationId: "reg-42",
+    requiresFasting: true,
+  };
+
+  const eve = renderLifecycleEmail("camp_slot_reminder", { ...baseVars, lead: "day_before" });
+  assert.match(eve.subject, /^Tomorrow, 8:00 AM - 8:30 AM: /, "day-before subject must lead with the slot time");
+  assert.match(eve.html, /Tomorrow, Sun 6 Dec/);
+  assert.match(eve.html, /9 PM tonight/i, "fasting residents need tonight's cut-off time");
+  assert.match(eve.text, /TOMORROW/);
+  assert.ok(!/starts soon|coming up soon/i.test(eve.html), "day-before copy must not say 'starts soon'");
+
+  const soon = renderLifecycleEmail("camp_slot_reminder", { ...baseVars, lead: "soon" });
+  assert.match(soon.subject, /^Starting soon: your 8:00 AM - 8:30 AM camp slot/);
+  assert.ok(!/Tomorrow/i.test(soon.subject), "T-60 nudge must not claim tomorrow");
+
+  const noFast = renderLifecycleEmail("camp_slot_reminder", {
+    ...baseVars,
+    requiresFasting: false,
+    lead: "day_before",
+  });
+  assert.match(noFast.html, /No fasting is required/i);
+  assert.ok(!/9 PM tonight/i.test(noFast.html), "non-fasting residents must not be told to stop eating");
+
+  // Camp date now reaches the confirmation email too
+  const reg = renderLifecycleEmail("camp_registered", baseVars);
+  assert.match(reg.html, /<strong>Date:<\/strong> Tomorrow, Sun 6 Dec/);
+  assert.match(reg.text, /Date: Tomorrow, Sun 6 Dec/);
+
+  for (const rendered of [eve, soon, noFast, reg]) {
+    assert.ok(!QXL_RE.test(rendered.subject + rendered.html + rendered.text), "camp reminder leaked QXL");
+    assert.equal("attachments" in rendered, false);
+  }
+});
