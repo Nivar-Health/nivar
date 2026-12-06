@@ -11,15 +11,20 @@ import { sanitizeRoutePath, scrubPhiObject, scrubPhiString } from "../src/lib/ph
 import { formatDosageSchedule, formatSealId } from "../src/lib/pdf-report.ts";
 import { decodeDigipin, encodeDigipin, isValidDigipin } from "../src/lib/maps.ts";
 import { classifyNetworkQuality } from "../src/lib/video-config.ts";
+import { ANALYTICS_EVENTS, buildSentryEnvelope, parseSentryDsn } from "../src/lib/analytics.ts";
 import {
-  ANALYTICS_EVENTS,
-  buildPostHogIdentifyPayload,
-  buildPostHogPayload,
-  buildSentryEnvelope,
-  getOrCreateSessionId,
-  parseSentryDsn,
-  resetAnalyticsUser,
-} from "../src/lib/analytics.ts";
+  REPLAY_BLOCK_SELECTOR,
+  analyticsEnvironment,
+  isPublicSiteRoute,
+  isReplayBlockedRoute,
+  maskReplayAttribute,
+  maskReplayNetworkRequest,
+  maskReplayText,
+  sanitizeAnalyticsReferrer,
+  sanitizeAnalyticsUrl,
+  sanitizeElementsChain,
+  sanitizePostHogEvent,
+} from "../src/lib/analytics-privacy.ts";
 
 test("lib/vitals-avg: 1, 2, 3 BP readings, discarded exclusion, variance check & scalar averages", () => {
   const r1 = { systolic: 138, diastolic: 88, arm: "left" as const, posture: "seated" as const, recordedAt: "2026-11-29T05:00:00Z" };
@@ -197,25 +202,17 @@ test("lib/video-config: classifyNetworkQuality tiers", () => {
   assert.equal(classifyNetworkQuality({ rttMs: 90, packetLossPct: 8.0 }), "poor");
 });
 
-const UUIDV7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-test("lib/analytics: PostHog Web Analytics payload includes UUIDv7 $session_id, sanitized $current_url, referrer domain, clinical_route & PHI scrubbing", () => {
-  const s1 = getOrCreateSessionId(1_733_000_000_000);
-  assert.match(s1, UUIDV7_RE, "$session_id must be a valid UUIDv7");
-  // Same session within 30-min rolling window
-  assert.equal(getOrCreateSessionId(1_733_000_000_000 + 10 * 60_000), s1);
-  // New session after >30-min inactivity
-  const sExpired = getOrCreateSessionId(1_733_000_000_000 + 45 * 60_000);
-  assert.match(sExpired, UUIDV7_RE);
-  assert.notEqual(sExpired, s1);
-
-  const payload = buildPostHogPayload(
-    ANALYTICS_EVENTS.BOOKING_CONFIRMED,
-    {
+test("lib/analytics-privacy: before_send strips IDs, tokens and query strings and scrubs PHI from custom properties", () => {
+  const event = sanitizePostHogEvent({
+    event: ANALYTICS_EVENTS.BOOKING_CONFIRMED,
+    properties: {
+      token: "phc_project_token",
+      distinct_id: "user-uuid-1",
+      $current_url: "https://www.nivarhealth.com/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?phone=9876543210&token=secret123",
+      $pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03",
+      $referrer: "https://www.google.com/search?q=home+nurse+9876543210",
+      $session_id: "0193a1b2-0000-7000-8000-000000000000",
       payment_mode: "pay_at_visit",
-      slot_type: "express",
-      service_count: 3,
-      has_package: true,
       zone_slug: "hsr-layout-core",
       amount_inr: 1299,
       // Adversarial PHI props must always be scrubbed
@@ -224,94 +221,149 @@ test("lib/analytics: PostHog Web Analytics payload includes UUIDv7 $session_id, 
       diagnosis: "Hypertension",
       comment: "Call me on 9845012345 or sunita@example.com",
       free_text: "Booking NV-2048 for +91 98450 12345",
+      $set_once: { $initial_current_url: "https://www.nivarhealth.com/reports/shared/secretShareTok99?x=1" },
     },
-    {
-      distinctId: "user-uuid-1",
-      role: "customer",
-      origin: "https://www.nivarhealth.com",
-      pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?phone=9876543210&token=secret123",
-      referrer: "https://www.google.com/search?q=home+nurse+9876543210",
-      apiKey: "phc_test_key",
-    },
-  );
-
-  assert.equal(payload.event, "booking_confirmed");
-  assert.equal(payload.distinct_id, "user-uuid-1");
-  const props = payload.properties as Record<string, unknown>;
-  assert.match(String(props.$session_id), UUIDV7_RE);
+    $set: { role: "customer", $current_url: "https://www.nivarhealth.com/app/camp/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03" },
+  });
+  assert.ok(event);
+  const props = event.properties as Record<string, unknown>;
+  assert.equal(props.token, "phc_project_token", "the project token must reach PostHog untouched");
+  assert.equal(props.distinct_id, "user-uuid-1");
+  assert.equal(props.$session_id, "0193a1b2-0000-7000-8000-000000000000");
   assert.equal(props.$current_url, "https://www.nivarhealth.com/app/bookings/:id");
-  assert.equal(props.$host, "www.nivarhealth.com");
   assert.equal(props.$pathname, "/app/bookings/:id");
-  assert.equal(props.$lib, "nivar-web-analytics");
-  assert.equal(props.$referring_domain, "www.google.com");
   assert.equal(props.$referrer, "https://www.google.com");
   assert.equal(props.clinical_route, false);
-  assert.equal(props.role, "customer");
   assert.equal(props.zone_slug, "hsr-layout-core");
   assert.equal(props.amount_inr, 1299);
   assert.equal(props.phone, "[REDACTED]");
   assert.equal(props.patient_name, "[REDACTED]");
   assert.equal(props.diagnosis, "[REDACTED]");
   assert.equal(props.comment, "[REDACTED]");
-  assert.ok(!String(props.free_text).includes("NV-2048"));
-  assert.ok(!String(props.free_text).includes("98450"));
+  assert.deepEqual(props.$set_once, { $initial_current_url: "https://www.nivarhealth.com/reports/shared/:token" });
+  assert.equal(event.$set?.$current_url, "https://www.nivarhealth.com/app/camp/:id");
 
-  const serialized = JSON.stringify(payload);
-  assert.ok(!serialized.includes("6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03"));
-  assert.ok(!serialized.includes("9876543210"));
-  assert.ok(!serialized.includes("secret123"));
-  assert.ok(!serialized.includes("Sunita Gupta"));
-  assert.ok(!serialized.includes("sunita@example.com"));
+  const serialized = JSON.stringify(event);
+  for (const secret of ["6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03", "9876543210", "secret123", "Sunita Gupta", "sunita@example.com", "NV-2048", "98450", "secretShareTok99"]) {
+    assert.ok(!serialized.includes(secret), `leaked ${secret}`);
+  }
 
-  // Clinical route detection + share token & booking code scrubbing in URLs + direct referrer
-  const clinicalPayload = buildPostHogPayload(
-    "$pageview",
-    {},
-    {
-      origin: "https://www.nivarhealth.com",
-      pathname: "/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?patient=Rahul",
-      referrer: "",
+  // Clinical routes are flagged; nested URLs (web vitals) and heatmap keys are sanitized; replay snapshots pass through.
+  const clinical = sanitizePostHogEvent({
+    event: "$web_vitals",
+    properties: {
+      $pathname: "/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03",
+      $web_vitals_LCP_event: { $current_url: "https://www.nivarhealth.com/doctor/consults/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?patient=Rahul" },
     },
-  );
-  const clinicalProps = clinicalPayload.properties as Record<string, unknown>;
-  assert.equal(clinicalProps.clinical_route, true);
-  assert.equal(clinicalProps.$current_url, "https://www.nivarhealth.com/doctor/consults/:id");
-  assert.equal(clinicalProps.$pathname, "/doctor/consults/:id");
-  assert.equal(clinicalProps.$referring_domain, "$direct");
-  assert.equal(clinicalProps.$referrer, "$direct");
-
-  const sharedPayload = buildPostHogPayload(
-    "$pageleave",
-    { duration_ms: 12450 },
-    {
-      origin: "https://www.nivarhealth.com",
-      pathname: "/reports/shared/secretShareTok99?phone=9876543210",
-    },
-  );
-  const sharedProps = sharedPayload.properties as Record<string, unknown>;
-  assert.equal(sharedProps.clinical_route, true);
-  assert.equal(sharedProps.$current_url, "https://www.nivarhealth.com/reports/shared/:token");
-  assert.equal(sharedProps.duration_ms, 12450);
-
-  // $identify payload carries strictly pseudonymous UUID + role only
-  const identifyPayload = buildPostHogIdentifyPayload("auth-user-uuid", "doctor", "anon-uuid-1", {
-    apiKey: "phc_test_key",
   });
-  assert.equal(identifyPayload.event, "$identify");
-  assert.equal(identifyPayload.distinct_id, "auth-user-uuid");
-  const idProps = identifyPayload.properties as Record<string, unknown>;
-  assert.equal(idProps.$anon_distinct_id, "anon-uuid-1");
-  assert.deepEqual(idProps.$set, { role: "doctor" });
-  assert.equal(idProps.role, "doctor");
-  assert.equal(idProps.app, "nivar-web");
-  assert.match(String(idProps.$session_id), UUIDV7_RE);
+  const clinicalProps = clinical?.properties as unknown as Record<string, unknown>;
+  assert.equal(clinicalProps.clinical_route, true);
+  assert.equal((clinicalProps.$web_vitals_LCP_event as Record<string, unknown>).$current_url, "https://www.nivarhealth.com/doctor/consults/:id");
 
-  // Logout rotates session ID so shared clinical kiosks never merge two patients' sessions
-  const beforeReset = getOrCreateSessionId();
-  resetAnalyticsUser();
-  const afterReset = getOrCreateSessionId();
-  assert.match(afterReset, UUIDV7_RE);
-  assert.notEqual(afterReset, beforeReset);
+  const heatmap = sanitizePostHogEvent({
+    event: "$$heatmap",
+    properties: {
+      $heatmap_data: {
+        "https://www.nivarhealth.com/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?tab=1": [{ x: 1 }],
+        "https://www.nivarhealth.com/app/bookings/0b2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c99": [{ x: 2 }],
+      },
+    },
+  });
+  assert.deepEqual((heatmap?.properties as Record<string, unknown>).$heatmap_data, {
+    "https://www.nivarhealth.com/app/bookings/:id": [{ x: 1 }, { x: 2 }],
+  });
+
+  const snapshot = { event: "$snapshot", properties: { $snapshot_data: [{ type: 2 }] } };
+  assert.equal(sanitizePostHogEvent(snapshot), snapshot);
+  assert.equal(sanitizePostHogEvent(null), null);
+});
+
+test("lib/analytics-privacy: autocaptured clicks keep text on the public site only; copied text and exception PHI are dropped", () => {
+  const chain =
+    'button.btn:attr__class="btn"attr__aria-label="Assign a doctor to Sunita Gupta"nth-child="1"text="Sunita Gupta";a:href="/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03?x=1"attr__href="/reports/shared/tok123"';
+  const privateChain = sanitizeElementsChain(chain, false);
+  assert.ok(!privateChain.includes("Sunita"));
+  assert.ok(privateChain.includes('attr__class="btn"'));
+  assert.ok(privateChain.includes('href="/app/bookings/:id"'));
+  assert.ok(privateChain.includes('attr__href="/reports/shared/:token"'));
+  const publicChain = sanitizeElementsChain('a:text="Book a home visit"href="/book?utm=x"', true);
+  assert.equal(publicChain, 'a:text="Book a home visit"href="/book"');
+
+  const click = sanitizePostHogEvent({
+    event: "$autocapture",
+    properties: { $pathname: "/app/camp/abc", $el_text: "Sunita Gupta", $elements_chain: chain, $selected_content: "9876543210" },
+  });
+  const clickProps = click?.properties as Record<string, unknown>;
+  assert.equal(clickProps.$el_text, undefined);
+  assert.equal(clickProps.$selected_content, undefined);
+  assert.ok(!String(clickProps.$elements_chain).includes("Sunita"));
+
+  const landingClick = sanitizePostHogEvent({ event: "$autocapture", properties: { $pathname: "/", $el_text: "Check your area" } });
+  assert.equal((landingClick?.properties as Record<string, unknown>).$el_text, "Check your area");
+
+  const exception = sanitizePostHogEvent({
+    event: "$exception",
+    properties: { $pathname: "/book", $exception_list: [{ type: "Error", value: "Lookup failed for 9876543210 / a@b.co" }] },
+  });
+  const list = (exception?.properties as Record<string, unknown>).$exception_list as Array<Record<string, string>>;
+  assert.ok(!list[0].value.includes("9876543210"));
+  assert.ok(!list[0].value.includes("a@b.co"));
+});
+
+test("lib/analytics-privacy: replay never records clinical or report screens and masks text off the public site", () => {
+  for (const path of [
+    "/doctor",
+    "/doctor/consults/123",
+    "/nurse/visits/1",
+    "/admin/camp",
+    "/camp-desk/x",
+    "/reports/shared/tok",
+    "/camp/report/tok",
+    "/app/camp/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03/report",
+    "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03/report?print=1",
+  ]) {
+    assert.equal(isReplayBlockedRoute(path), true, path);
+  }
+  for (const path of ["/", "/book", "/login", "/app", "/app/bookings/abc", "/camp/salarpuria-sanctity"]) {
+    assert.equal(isReplayBlockedRoute(path), false, path);
+  }
+  assert.equal(isPublicSiteRoute("/"), true);
+  assert.equal(isPublicSiteRoute("/health-guide/fever?ref=x"), true);
+  assert.equal(isPublicSiteRoute("/privacy"), true);
+  assert.equal(isPublicSiteRoute("/book"), false);
+  assert.equal(isPublicSiteRoute("/reports/shared/tok"), false);
+  assert.equal(isPublicSiteRoute("https://www.nivarhealth.com/terms"), true);
+
+  // Without a DOM (and outside the public site) every visible character is masked.
+  assert.equal(maskReplayText("Sunita Gupta 98450"), "****** ***** *****");
+  assert.equal(maskReplayAttribute("aria-label", "Assign a doctor to Sunita"), "****** * ****** ** ******");
+  assert.equal(maskReplayAttribute("class", "btn primary"), "btn primary");
+  assert.equal(
+    maskReplayAttribute("href", "/reports/shared/tok123?x=1", { tagName: "A" } as unknown as Element),
+    "/reports/shared/:token",
+  );
+  assert.ok(REPLAY_BLOCK_SELECTOR.includes("img:not([data-ph-reveal] img)"));
+  assert.ok(REPLAY_BLOCK_SELECTOR.includes("video"));
+
+  // Network entries (and the page URLs replays store) lose query strings, IDs and file names.
+  assert.deepEqual(
+    maskReplayNetworkRequest({ name: "https://x.supabase.co/rest/v1/patients?select=*&phone=eq.9876543210", duration: 5 }),
+    { name: "https://x.supabase.co/rest/v1/patients", duration: 5 },
+  );
+  assert.equal(
+    maskReplayNetworkRequest({ name: "https://x.supabase.co/storage/v1/object/sign/reports/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03/Sunita-CBC.pdf?token=abc" }).name,
+    "https://x.supabase.co/storage/v1/object/sign/reports/:file",
+  );
+  assert.equal(sanitizeAnalyticsUrl("/camp/report/secretToken123456?v=1#top"), "/camp/report/:token");
+  assert.equal(sanitizeAnalyticsReferrer("https://www.google.com/search?q=x"), "https://www.google.com");
+  assert.equal(sanitizeAnalyticsReferrer("$direct"), "$direct");
+
+  // Only the live domains count as production; previews and localhost don't pollute live data.
+  const hosts = ["www.nivarhealth.com", "nivarhealth.com"];
+  assert.equal(analyticsEnvironment("www.nivarhealth.com", hosts), "production");
+  assert.equal(analyticsEnvironment("NIVARHEALTH.COM", hosts), "production");
+  assert.equal(analyticsEnvironment("nivar-3aycy2wyk-dev-71308192.vercel.app", hosts), "preview");
+  assert.equal(analyticsEnvironment("localhost", hosts), "development");
 });
 
 test("lib/analytics: parseSentryDsn & buildSentryEnvelope scrub PHI deterministically", () => {

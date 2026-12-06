@@ -21,7 +21,8 @@ import {
   scrubPhiObject,
   scrubPhiString,
 } from "../src/lib/phi-scrubber.ts";
-import { buildPostHogPayload, buildSentryEnvelope, parseSentryDsn } from "../src/lib/analytics.ts";
+import { buildSentryEnvelope, parseSentryDsn } from "../src/lib/analytics.ts";
+import { sanitizePostHogEvent } from "../src/lib/analytics-privacy.ts";
 import {
   decodeDigipin,
   encodeDigipin,
@@ -814,12 +815,16 @@ test("V2 #14: DPDP PHI scrubber redacts phones, Aadhaar, ABHA, vitals, SOAP, tok
   assert.equal(isClinicalPhiRoute("/book"), false);
 
   // Analytics & Sentry builders scrub PHI deterministically
-  const ph = buildPostHogPayload(
-    "booking_confirmed",
-    { zone_slug: "hsr-layout-core", phone: "9876543210", diagnosis: "Fever" },
-    { distinctId: "uid-1", role: "customer", pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03" },
-  );
-  const props = ph.properties as Record<string, unknown>;
+  const ph = sanitizePostHogEvent({
+    event: "booking_confirmed",
+    properties: {
+      zone_slug: "hsr-layout-core",
+      phone: "9876543210",
+      diagnosis: "Fever",
+      $pathname: "/app/bookings/6f2b9c1e-3d5a-4f0e-9b7c-2a1d8e4f6c03",
+    },
+  });
+  const props = ph?.properties as Record<string, unknown>;
   assert.equal(props.zone_slug, "hsr-layout-core");
   assert.equal(props.phone, "[REDACTED]");
   assert.equal(props.diagnosis, "[REDACTED]");

@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
+// PostHog is served from our own origin under /ingest (see src/lib/posthog-client.ts), so ad and
+// tracker blockers don't drop events, replays or the recorder script.
+const posthogRegion = /\/\/us\./i.test(process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "") ? "us" : "eu";
+
 const nextConfig: NextConfig = {
+  // PostHog's API paths end in a slash (/e/, /s/, /flags/); don't redirect them.
+  skipTrailingSlashRedirect: true,
   experimental: {
     agentUpgrade: "security",
   },
@@ -23,6 +29,13 @@ const nextConfig: NextConfig = {
       { source: "/services", destination: "/#services", permanent: true },
       { source: "/how-it-works", destination: "/#how-it-works", permanent: true },
       { source: "/why-nivar", destination: "/#compare", permanent: true },
+    ];
+  },
+  async rewrites() {
+    return [
+      { source: "/ingest/static/:path*", destination: `https://${posthogRegion}-assets.i.posthog.com/static/:path*` },
+      { source: "/ingest/array/:path*", destination: `https://${posthogRegion}-assets.i.posthog.com/array/:path*` },
+      { source: "/ingest/:path*", destination: `https://${posthogRegion}.i.posthog.com/:path*` },
     ];
   },
 };

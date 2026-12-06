@@ -15,10 +15,14 @@ export const viewport: Viewport = {
   colorScheme: "light",
 };
 
-/** The public site: the nav, the footer and the corner cluster (Take a minute above WhatsApp). */
+/**
+ * The public site: the nav, the footer and the corner cluster (Take a minute above WhatsApp).
+ * `data-ph-reveal` lets session replay show this marketing text; everywhere else replays mask it
+ * (see src/lib/analytics-privacy.ts). Report pages under this layout are never recorded.
+ */
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
-    <div data-landing className="flex min-h-dvh flex-1 flex-col bg-background">
+    <div data-landing data-ph-reveal className="flex min-h-dvh flex-1 flex-col bg-background">
       {/* First, so <html> is marked as the site before anything paints. */}
       <SiteRoot />
       {/* Appears just under the nav bar (h-16, capped at 1220px) and lines up with its left edge, so it covers none of the nav's targets. */}

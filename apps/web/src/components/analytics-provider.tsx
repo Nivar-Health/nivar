@@ -2,65 +2,26 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
-import { captureClientError, trackPageLeave, trackPageView } from "@/lib/analytics";
+import { captureClientError } from "@/lib/analytics";
+import { applyReplayPrivacy } from "@/lib/posthog-client";
 
 /**
- * Lightweight, DPDP PHI-safe client analytics & error instrumentation provider.
- * Tracks sanitized route pageviews & pageleaves via PostHog (`trackPageView` / `trackPageLeave`)
- * so Sessions, Bounce Rate, and Time-on-Page populate accurately, and captures unhandled
- * window errors/rejections via Sentry (`captureClientError`).
- * Safely no-ops when `NEXT_PUBLIC_POSTHOG_KEY` / `NEXT_PUBLIC_SENTRY_DSN` are unset.
+ * Client analytics glue. PostHog itself (started in `src/instrumentation-client.ts`) records
+ * pageviews, page leaves, clicks, web vitals and replays; this component resumes replay after the
+ * user leaves a clinical or report screen, and sends unhandled window errors/rejections to Sentry
+ * (`captureClientError`). Safely no-ops when `NEXT_PUBLIC_POSTHOG_KEY` / `NEXT_PUBLIC_SENTRY_DSN` are unset.
  */
 export function AnalyticsProvider() {
   const pathname = usePathname();
-  const lastTrackedPathRef = useRef<string | null>(null);
   const currentPathRef = useRef<string>(pathname || "/");
-  const enteredAtRef = useRef<number>(0);
-  const leftCurrentPageRef = useRef<boolean>(false);
 
   useEffect(() => {
     const path = pathname || "/";
-    const now = Date.now();
-    const prevPath = lastTrackedPathRef.current;
-
-    if (prevPath === path) {
-      currentPathRef.current = path;
-      return;
-    }
-
-    if (prevPath !== null && !leftCurrentPageRef.current) {
-      const durationMs = enteredAtRef.current > 0 ? Math.max(0, now - enteredAtRef.current) : undefined;
-      trackPageLeave(prevPath, durationMs);
-    }
-
-    lastTrackedPathRef.current = path;
     currentPathRef.current = path;
-    enteredAtRef.current = now;
-    leftCurrentPageRef.current = false;
-    trackPageView(path);
+    applyReplayPrivacy(path, "settled");
   }, [pathname]);
 
   useEffect(() => {
-    const emitPageLeave = () => {
-      if (leftCurrentPageRef.current || !lastTrackedPathRef.current) return;
-      leftCurrentPageRef.current = true;
-      const durationMs = enteredAtRef.current > 0 ? Math.max(0, Date.now() - enteredAtRef.current) : undefined;
-      trackPageLeave(currentPathRef.current, durationMs);
-    };
-
-    const onPageHide = () => {
-      emitPageLeave();
-    };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        emitPageLeave();
-      } else if (document.visibilityState === "visible") {
-        enteredAtRef.current = Date.now();
-        leftCurrentPageRef.current = false;
-      }
-    };
-
     const onError = (event: ErrorEvent) => {
       const err = event.error instanceof Error ? event.error : new Error(event.message || "Unhandled window error");
       captureClientError(err, {
@@ -81,13 +42,9 @@ export function AnalyticsProvider() {
       });
     };
 
-    window.addEventListener("pagehide", onPageHide);
-    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onUnhandledRejection);
     return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onUnhandledRejection);
     };
