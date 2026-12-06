@@ -71,7 +71,9 @@ import {
 import { useSocketEvent } from "@/lib/socket";
 import { type CampDoctorOption, DoctorAssignPicker, DoctorChoiceList, type DoctorLoad, saveDoctorAssignment } from "./doctor-assign";
 import type { Gender, SugarType } from "@/lib/types";
+import { describeReportWhatsApp, type ReportWhatsAppDelivery } from "@/lib/report-whatsapp";
 import { cn } from "@/lib/utils";
+import { WhatsAppPdfToggle } from "./whatsapp-pdf-toggle";
 
 interface CampDeskTabProps {
   campId: string;
@@ -1573,6 +1575,7 @@ function PatientStationSheet({
     registration?.latestEcg?.heartRateBpm != null ? String(registration.latestEcg.heartRateBpm) : "",
   );
   const [ecgRhythm, setEcgRhythm] = useState(() => registration?.latestEcg?.rhythmNote ?? "");
+  const [ecgPdfToWhatsApp, setEcgPdfToWhatsApp] = useState(true);
 
   const existingCatalogIds = useMemo(
     () => new Set((registration?.items ?? []).map((i) => i.catalogItemId)),
@@ -3087,6 +3090,15 @@ function PatientStationSheet({
                 </div>
               </div>
 
+              <WhatsAppPdfToggle
+                checked={ecgPdfToWhatsApp}
+                onChange={setEcgPdfToWhatsApp}
+                phone={registration.phone}
+                whatsappOptIn={registration.whatsappOptIn}
+                what="ECG"
+                className="mt-3"
+              />
+
               <div className="mt-3 flex items-center gap-2">
                 <Button
                   type="button"
@@ -3100,6 +3112,7 @@ function PatientStationSheet({
                       form.append("file", ecgFile);
                       if (ecgHr.trim()) form.append("heartRateBpm", ecgHr.trim());
                       if (ecgRhythm.trim()) form.append("rhythmNote", ecgRhythm.trim());
+                      if (!ecgPdfToWhatsApp) form.append("sendWhatsAppPdf", "false");
                       let token: string | null = tokenStore.get();
                       try {
                         const { data } = await getSupabase().auth.getSession();
@@ -3117,6 +3130,7 @@ function PatientStationSheet({
                       );
                       const payload = (await res.json().catch(() => ({}))) as {
                         error?: { message?: string; code?: string };
+                        whatsappDelivery?: ReportWhatsAppDelivery;
                       };
                       if (!res.ok) {
                         throw new ApiError(
@@ -3126,7 +3140,11 @@ function PatientStationSheet({
                         );
                       }
                       setEcgFile(null);
-                      toast.success("12-Lead ECG uploaded & shared with Doctor & Resident");
+                      setEcgPdfToWhatsApp(true);
+                      const ecgToast = payload.whatsappDelivery?.channel === "none" ? toast.warning : toast.success;
+                      ecgToast("12-Lead ECG uploaded & shared with Doctor & Resident", {
+                        description: describeReportWhatsApp(payload.whatsappDelivery, registration.phone) || undefined,
+                      });
                     })
                   }
                 >

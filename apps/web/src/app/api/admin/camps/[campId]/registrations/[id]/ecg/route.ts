@@ -1,11 +1,13 @@
 import { writeAuditLog } from "@/server/audit";
 import { withAuth } from "@/server/auth";
-import { emitCampUpdated } from "@/server/camp-notifications";
+import { summarizeReportWhatsApp } from "@/lib/report-whatsapp";
+import { emitCampUpdated, notifyCampEcgReady } from "@/server/camp-notifications";
 import {
   toCampEcgUploadDto,
   type CampEcgUploadRow,
   type CampRegistrationRow,
   type CampRow,
+  type CampSocietyRow,
 } from "@/server/camp-service";
 import { uploadCampEcgFile } from "@/server/camp-storage";
 import { badRequest, conflict, json, notFound } from "@/server/errors";
@@ -17,7 +19,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * POST /api/admin/camps/[campId]/registrations/[id]/ecg (ADMIN ONLY)
  * Uploads a separate 12-Lead Smart ECG file (PDF, PNG, JPG, or WebP) for ANY active
- * health camp resident — completely independent of blood lab reports.
+ * health camp resident — completely independent of blood lab reports — and sends it to the
+ * resident's WhatsApp as a PDF (JPG/PNG are wrapped into a PDF; form field `sendWhatsAppPdf=false` skips it).
  */
 export const POST = withAuth<{ campId: string; id: string }>(
   async (req, { user, params }) => {
@@ -65,6 +68,8 @@ export const POST = withAuth<{ campId: string; id: string }>(
       heartRateBpm = parsed;
     }
 
+    const sendWhatsAppPdfRaw = String(formData.get("sendWhatsAppPdf") || "").trim().toLowerCase();
+    const sendWhatsAppPdf = sendWhatsAppPdfRaw === "true" ? true : sendWhatsAppPdfRaw === "false" ? false : undefined;
     const rhythmNote = String(formData.get("rhythmNote") || "").trim().slice(0, 240);
     const adminNotes = String(formData.get("adminNotes") || "").trim().slice(0, 400);
 
@@ -150,6 +155,25 @@ export const POST = withAuth<{ campId: string; id: string }>(
       reason: "ecg_uploaded",
     });
 
+    const { data: societyData } = await sb.from("camp_societies").select("name").eq("id", camp.society_id).maybeSingle();
+    const whatsapp = await notifyCampEcgReady({
+      campId: camp.id,
+      registrationId: reg.id,
+      bookingCode: reg.booking_code,
+      customerCode: reg.customer_code,
+      patientName: reg.patient_name,
+      phone: reg.phone,
+      email: reg.email,
+      accountUserId: reg.account_user_id,
+      societyName: (societyData as Pick<CampSocietyRow, "name"> | null)?.name ?? undefined,
+      whatsappOptIn: reg.whatsapp_opt_in,
+      ecgVersion: stored.version,
+      fileBytes: bytes,
+      mimeType: stored.mimeType,
+      sendWhatsAppPdf,
+      sentByAdminId: user.id,
+    });
+
     const ecgRow: CampEcgUploadRow = {
       id: stored.id,
       camp_id: stored.campId,
@@ -164,7 +188,13 @@ export const POST = withAuth<{ campId: string; id: string }>(
       uploaded_at: stored.uploadedAt,
     };
 
-    return json({ ecg: toCampEcgUploadDto(ecgRow) }, 201);
+    return json(
+      {
+        ecg: toCampEcgUploadDto(ecgRow),
+        whatsappDelivery: summarizeReportWhatsApp(whatsapp.whatsapp, whatsapp.whatsappDocument),
+      },
+      201,
+    );
   },
   { roles: ["admin"] },
 );

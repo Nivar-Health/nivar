@@ -11,9 +11,9 @@ import {
   createNotificationsForAdmins,
   createNotificationsForUsers,
 } from "./notifications";
+import { reportFileToPdf } from "./report-pdf";
 import {
   isWhatsAppReportPdfEnabled,
-  sanitizeWhatsAppPdfFilename,
   sendWhatsAppDocument,
   sendWhatsAppTemplate,
   type WhatsAppDispatchResult,
@@ -518,7 +518,8 @@ export async function notifyCampSamplesInLab(input: NotifyCampSamplesInLabInput)
 // ---------------------------------------------------------------------------
 // 7. Report Uploaded & Published
 //    STRICT RULE: Email = secure link ONLY (NO PDF attachment, NO PHI, NO internal lab name).
-//    WhatsApp = report ready template + secure link (+ optional sanitized PDF media when enabled).
+//    WhatsApp = the report PDF itself to the patient's registered number (`nivar_camp_report_pdf`),
+//    or the report-ready template + secure link when the PDF is switched off or can't be sent.
 //    In-App = clickable notification -> /app/camp/:id/report + Realtime update.
 // ---------------------------------------------------------------------------
 
@@ -526,12 +527,90 @@ export interface NotifyCampReportReadyInput extends CampNotificationRecipient {
   /** Secure portal URL or expiring token URL (`/app/camp/:id/report` or `/camp/report/:token`). */
   reportUrl?: string | null;
   version?: number;
-  /** Optional raw PDF bytes ONLY for WhatsApp Document delivery (NEVER attached to Email!). */
+  /** Raw PDF bytes, ONLY for WhatsApp delivery to the patient's own number (NEVER attached to Email!). */
   pdfBytes?: Buffer | null;
   mediaFileId?: string | null;
   mediaStoragePath?: string | null;
+  /** true: send the PDF on WhatsApp even if the env switch is off. false: link only. Omitted: env default (on). */
   sendWhatsAppPdf?: boolean;
   sentByAdminId?: string | null;
+}
+
+const OPTED_OUT: WhatsAppDispatchResult = { ok: false, status: "skipped", skipped: "opted_out", provider: "console" };
+const PDF_NOT_REQUESTED: WhatsAppDispatchResult = {
+  ok: false,
+  status: "skipped",
+  skipped: "feature_disabled",
+  provider: "console",
+};
+
+function pdfWentOut(result: WhatsAppDispatchResult): boolean {
+  return result.status === "sent" || result.skipped === "duplicate";
+}
+
+function shouldSendReportPdf(input: { whatsappOptIn?: boolean; sendWhatsAppPdf?: boolean }): boolean {
+  if (input.whatsappOptIn === false) return false;
+  return input.sendWhatsAppPdf ?? isWhatsAppReportPdfEnabled();
+}
+
+/**
+ * WhatsApp delivery for one report: the PDF itself (template with a document header) when allowed,
+ * otherwise, or if the PDF can't go out, the `nivar_camp_report_ready` secure-link template.
+ * The patient gets one message either way.
+ */
+async function deliverReportOnWhatsApp(input: {
+  recipient: CampNotificationRecipient;
+  pdf: { bytes: Buffer; fileKind: "Report" | "ECG"; reportLabel: string; idempotencyKey: string } | null;
+  pdfUnsupported?: boolean;
+  forcePdf: boolean;
+  link: { buttonUrlParam: string; idempotencyKey: string };
+  mediaFileId?: string | null;
+  mediaStoragePath?: string | null;
+  sentByAdminId?: string | null;
+}): Promise<{ link: WhatsAppDispatchResult; document: WhatsAppDispatchResult }> {
+  const { recipient } = input;
+  if (recipient.whatsappOptIn === false) return { link: OPTED_OUT, document: OPTED_OUT };
+
+  const firstName = firstNameOf(recipient.patientName);
+  let document: WhatsAppDispatchResult = input.pdfUnsupported
+    ? { ok: false, status: "skipped", skipped: "unsupported_file", provider: "console" }
+    : PDF_NOT_REQUESTED;
+  if (input.pdf) {
+    document = await sendWhatsAppDocument({
+      phone: recipient.phone,
+      filename: `Nivar-Health-${input.pdf.fileKind}-${recipient.bookingCode}.pdf`,
+      fileKind: input.pdf.fileKind,
+      bookingCode: recipient.bookingCode,
+      firstName,
+      reportLabel: input.pdf.reportLabel,
+      pdfBytes: input.pdf.bytes,
+      mediaFileId: input.mediaFileId,
+      mediaStoragePath: input.mediaStoragePath,
+      recipientUserId: recipient.accountUserId,
+      campId: recipient.campId,
+      campRegistrationId: recipient.registrationId,
+      sentByAdminId: input.sentByAdminId,
+      forceSend: input.forcePdf,
+      idempotencyKey: input.pdf.idempotencyKey,
+    });
+  }
+
+  if (pdfWentOut(document)) {
+    return { link: { ok: false, status: "skipped", skipped: "covered_by_pdf", provider: document.provider }, document };
+  }
+
+  const link = await sendWhatsAppTemplate({
+    templateName: "nivar_camp_report_ready",
+    phone10: recipient.phone,
+    bodyParams: [firstName, recipient.bookingCode, recipient.societyName || "Salarpuria Sanctity"],
+    buttonUrlParam: input.link.buttonUrlParam,
+    recipientUserId: recipient.accountUserId,
+    campId: recipient.campId,
+    campRegistrationId: recipient.registrationId,
+    sentByAdminId: input.sentByAdminId,
+    idempotencyKey: input.link.idempotencyKey,
+  });
+  return { link, document };
 }
 
 export async function notifyCampReportReady(input: NotifyCampReportReadyInput): Promise<CampNotificationOutcome> {
@@ -540,12 +619,10 @@ export async function notifyCampReportReady(input: NotifyCampReportReadyInput): 
   const version = input.version ?? 1;
   const reportUrl = buildReportUrl(input, input.reportUrl);
   const reportRel = extractRelativePath(reportUrl);
-  const shouldSendPdfOnWhatsApp =
-    Boolean(input.pdfBytes && input.pdfBytes.length > 0) &&
-    input.whatsappOptIn !== false &&
-    (input.sendWhatsAppPdf === true || isWhatsAppReportPdfEnabled());
+  const pdfBytes = input.pdfBytes && input.pdfBytes.length > 0 ? input.pdfBytes : null;
+  const sendPdf = Boolean(pdfBytes) && shouldSendReportPdf(input);
 
-  const [emailRes, waRes, waDocRes, inAppRes, rtRes] = await Promise.allSettled([
+  const [emailRes, waRes, inAppRes, rtRes] = await Promise.allSettled([
     // STRICT: Link-only DPDP email — NO PDF attachment ever
     sendCampReportReadyEmail({
       toEmail: input.email,
@@ -558,41 +635,23 @@ export async function notifyCampReportReady(input: NotifyCampReportReadyInput): 
       reportUrl,
       version,
     }),
-    input.whatsappOptIn === false
-      ? Promise.resolve<WhatsAppDispatchResult>({ ok: false, status: "skipped", skipped: "opted_out", provider: "console" })
-      : sendWhatsAppTemplate({
-          templateName: "nivar_camp_report_ready",
-          phone10: input.phone,
-          bodyParams: [firstName, input.bookingCode, societyName],
-          buttonUrlParam: reportRel,
-          recipientUserId: input.accountUserId,
-          campId: input.campId,
-          campRegistrationId: input.registrationId,
-          sentByAdminId: input.sentByAdminId,
-          idempotencyKey: `wa:camp_rep:${input.registrationId}:v${version}`,
-        }),
-    shouldSendPdfOnWhatsApp && input.pdfBytes
-      ? sendWhatsAppDocument({
-          phone: input.phone,
-          filename: sanitizeWhatsAppPdfFilename(`Nivar-Health-Report-${input.bookingCode}.pdf`, input.bookingCode),
-          bookingCode: input.bookingCode,
-          caption: `Your ${societyName} Health Camp lab report (${input.bookingCode}).`,
-          pdfBytes: input.pdfBytes,
-          mediaFileId: input.mediaFileId,
-          mediaStoragePath: input.mediaStoragePath,
-          recipientUserId: input.accountUserId,
-          campId: input.campId,
-          campRegistrationId: input.registrationId,
-          sentByAdminId: input.sentByAdminId,
-          forceSend: input.sendWhatsAppPdf === true,
-          idempotencyKey: `wa:camp_rep_pdf:${input.registrationId}:v${version}`,
-        })
-      : Promise.resolve<WhatsAppDispatchResult>({
-          ok: false,
-          status: "skipped",
-          skipped: "feature_disabled",
-          provider: "console",
-        }),
+    deliverReportOnWhatsApp({
+      recipient: { ...input, societyName },
+      pdf:
+        sendPdf && pdfBytes
+          ? {
+              bytes: pdfBytes,
+              fileKind: "Report",
+              reportLabel: "lab report",
+              idempotencyKey: `wa:camp_rep_pdf:${input.registrationId}:v${version}`,
+            }
+          : null,
+      forcePdf: input.sendWhatsAppPdf === true,
+      link: { buttonUrlParam: reportRel, idempotencyKey: `wa:camp_rep:${input.registrationId}:v${version}` },
+      mediaFileId: input.mediaFileId,
+      mediaStoragePath: input.mediaStoragePath,
+      sentByAdminId: input.sentByAdminId,
+    }),
     sendPatientInAppAndToast({
       accountUserId: input.accountUserId,
       registrationId: input.registrationId,
@@ -613,13 +672,72 @@ export async function notifyCampReportReady(input: NotifyCampReportReadyInput): 
     }),
   ]);
 
+  const wa = waRes.status === "fulfilled" ? waRes.value : null;
+  const waError =
+    waRes.status === "rejected"
+      ? { status: "error" as const, error: waRes.reason instanceof Error ? waRes.reason.message : String(waRes.reason) }
+      : undefined;
   return {
     email: settledOrError(emailRes),
-    whatsapp: settledOrError(waRes),
-    whatsappDocument: settledOrError(waDocRes),
+    whatsapp: wa ? wa.link : waError,
+    whatsappDocument: wa ? wa.document : waError,
     inAppSent: inAppRes.status === "fulfilled" && inAppRes.value,
     realtimeSent: rtRes.status === "fulfilled" && rtRes.value,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 7b. 12-Lead ECG uploaded (WhatsApp PDF, or a link to the Camp Pass if the file can't be sent)
+// ---------------------------------------------------------------------------
+
+export interface NotifyCampEcgReadyInput extends CampNotificationRecipient {
+  ecgVersion: number;
+  fileBytes: Buffer;
+  mimeType: string;
+  /** true: send even if the env switch is off. false: link only. Omitted: env default (on). */
+  sendWhatsAppPdf?: boolean;
+  sentByAdminId?: string | null;
+}
+
+export async function notifyCampEcgReady(
+  input: NotifyCampEcgReadyInput,
+): Promise<Pick<CampNotificationOutcome, "whatsapp" | "whatsappDocument">> {
+  const sendPdf = shouldSendReportPdf(input);
+  let pdfBytes: Buffer | null = null;
+  let unsupported = false;
+  if (sendPdf) {
+    try {
+      pdfBytes = await reportFileToPdf(input.fileBytes, input.mimeType);
+    } catch (err) {
+      console.error("[camp-notifications] ECG to PDF failed:", err instanceof Error ? err.message : err);
+    }
+    unsupported = !pdfBytes;
+  }
+
+  try {
+    const { link, document } = await deliverReportOnWhatsApp({
+      recipient: input,
+      pdf: pdfBytes
+        ? {
+            bytes: pdfBytes,
+            fileKind: "ECG",
+            reportLabel: "12-lead ECG report",
+            idempotencyKey: `wa:camp_ecg_pdf:${input.registrationId}:v${input.ecgVersion}`,
+          }
+        : null,
+      pdfUnsupported: unsupported,
+      forcePdf: input.sendWhatsAppPdf === true,
+      link: {
+        buttonUrlParam: `app/camp/${input.registrationId}`,
+        idempotencyKey: `wa:camp_ecg:${input.registrationId}:v${input.ecgVersion}`,
+      },
+      sentByAdminId: input.sentByAdminId,
+    });
+    return { whatsapp: link, whatsappDocument: document };
+  } catch (err) {
+    const error = { status: "error" as const, error: err instanceof Error ? err.message : "WhatsApp delivery failed" };
+    return { whatsapp: error, whatsappDocument: error };
+  }
 }
 
 // ---------------------------------------------------------------------------

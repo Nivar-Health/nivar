@@ -35,7 +35,9 @@ import { API_BASE, ApiError, api, errorMessage, qs, tokenStore } from "@/lib/api
 import { CAMP_STATUS_LABELS, type AdminCampRegistrationDto } from "@/lib/camp-types";
 import { useSocketEvent } from "@/lib/socket";
 import { getSupabase } from "@/lib/supabase";
+import { describeReportWhatsApp, type ReportWhatsAppDelivery } from "@/lib/report-whatsapp";
 import { cn } from "@/lib/utils";
+import { WhatsAppPdfToggle } from "./whatsapp-pdf-toggle";
 
 async function freshAccessToken(): Promise<string | null> {
   try {
@@ -75,6 +77,7 @@ export function CampReportsTab({
   const [dragOver, setDragOver] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<"pending" | "reviewed" | "follow_up_needed">("pending");
   const [reviewNote, setReviewNote] = useState("");
+  const [labPdfToWhatsApp, setLabPdfToWhatsApp] = useState(true);
   const [uploading, setUploading] = useState(false);
 
   // Separate ECG Upload dialog state (available for ALL camp users)
@@ -84,6 +87,7 @@ export function CampReportsTab({
   const [ecgHr, setEcgHr] = useState("");
   const [ecgRhythm, setEcgRhythm] = useState("");
   const [ecgNotes, setEcgNotes] = useState("");
+  const [ecgPdfToWhatsApp, setEcgPdfToWhatsApp] = useState(true);
   const [uploadingEcg, setUploadingEcg] = useState(false);
   const [deletingEcg, setDeletingEcg] = useState(false);
 
@@ -176,6 +180,7 @@ export function CampReportsTab({
       if (ecgHr.trim()) form.append("heartRateBpm", ecgHr.trim());
       if (ecgRhythm.trim()) form.append("rhythmNote", ecgRhythm.trim());
       if (ecgNotes.trim()) form.append("adminNotes", ecgNotes.trim());
+      if (!ecgPdfToWhatsApp) form.append("sendWhatsAppPdf", "false");
 
       const token = await freshAccessToken();
       const res = await fetch(`${API_BASE}/admin/camps/${campId}/registrations/${ecgTarget.id}/ecg`, {
@@ -186,15 +191,19 @@ export function CampReportsTab({
       const json = (await res.json().catch(() => ({}))) as {
         error?: { message?: string; code?: string };
         ecg?: { displayFilename: string; version: number };
+        whatsappDelivery?: ReportWhatsAppDelivery;
       };
       if (!res.ok) {
         throw new ApiError(res.status, json?.error?.message || `ECG upload failed (${res.status})`, json?.error?.code);
       }
 
-      toast.success(`ECG uploaded · ${json.ecg?.displayFilename ?? ecgTarget.bookingCode}`, {
-        description: "Visible immediately to the resident and assigned doctor.",
+      const ecgWhatsApp = describeReportWhatsApp(json.whatsappDelivery, ecgTarget.phone);
+      const ecgToast = json.whatsappDelivery?.channel === "none" ? toast.warning : toast.success;
+      ecgToast(`ECG uploaded · ${json.ecg?.displayFilename ?? ecgTarget.bookingCode}`, {
+        description: `Visible to the resident and assigned doctor. ${ecgWhatsApp}`.trim(),
       });
       setEcgTarget(null);
+      setEcgPdfToWhatsApp(true);
       setEcgFile(null);
       setEcgHr("");
       setEcgRhythm("");
@@ -232,6 +241,7 @@ export function CampReportsTab({
       form.append("file", selectedFile);
       form.append("doctorReviewStatus", reviewStatus);
       if (reviewNote.trim()) form.append("doctorReviewNote", reviewNote.trim());
+      if (!labPdfToWhatsApp) form.append("sendWhatsAppPdf", "false");
 
       const token = await freshAccessToken();
       const res = await fetch(`${API_BASE}/admin/camps/${campId}/registrations/${uploadTarget.id}/report`, {
@@ -242,15 +252,19 @@ export function CampReportsTab({
       const json = (await res.json().catch(() => ({}))) as {
         error?: { message?: string; code?: string };
         report?: { displayFilename: string; version: number };
+        whatsappDelivery?: ReportWhatsAppDelivery;
       };
       if (!res.ok) {
         throw new ApiError(res.status, json?.error?.message || `Upload failed (${res.status})`, json?.error?.code);
       }
 
-      toast.success(`Report published · ${json.report?.displayFilename ?? uploadTarget.bookingCode}`, {
-        description: "Delivered via Email (secure link only), WhatsApp Business & Patient App.",
+      const labWhatsApp = describeReportWhatsApp(json.whatsappDelivery, uploadTarget.phone);
+      const labToast = json.whatsappDelivery?.channel === "none" ? toast.warning : toast.success;
+      labToast(`Report published · ${json.report?.displayFilename ?? uploadTarget.bookingCode}`, {
+        description: `Email: secure link only. In the Nivar app now. ${labWhatsApp}`.trim(),
       });
       setUploadTarget(null);
+      setLabPdfToWhatsApp(true);
       setSelectedFile(null);
       setReviewNote("");
       await load(true);
@@ -272,7 +286,8 @@ export function CampReportsTab({
             <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] ring-1 ring-border">
               Nivar-Health-Report-&lt;BOOKING_ID&gt;.pdf
             </code>
-            . Email sends a <strong>secure link only (no PDF attachment)</strong>; WhatsApp & App unlock securely.
+            . Email sends a <strong>secure link only (no PDF attachment)</strong>; WhatsApp gets the PDF itself
+            on the patient&apos;s registered number (untick it in the upload box to send a link instead).
           </span>
         </div>
       </div>
@@ -591,10 +606,18 @@ export function CampReportsTab({
                     <Mail className="size-3" /> Email: Secure link only (NO attachment)
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <MessageCircle className="size-3" /> WhatsApp & Nivar App: Instant alert
+                    <MessageCircle className="size-3" /> Nivar App: Instant alert
                   </span>
                 </div>
               </div>
+
+              <WhatsAppPdfToggle
+                checked={labPdfToWhatsApp}
+                onChange={setLabPdfToWhatsApp}
+                phone={uploadTarget.phone}
+                whatsappOptIn={uploadTarget.whatsappOptIn}
+                what="lab report"
+              />
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
@@ -741,6 +764,14 @@ export function CampReportsTab({
                   className="mt-1 text-xs"
                 />
               </div>
+
+              <WhatsAppPdfToggle
+                checked={ecgPdfToWhatsApp}
+                onChange={setEcgPdfToWhatsApp}
+                phone={ecgTarget.phone}
+                whatsappOptIn={ecgTarget.whatsappOptIn}
+                what="ECG"
+              />
 
               <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
                 {ecgTarget.latestEcg && (

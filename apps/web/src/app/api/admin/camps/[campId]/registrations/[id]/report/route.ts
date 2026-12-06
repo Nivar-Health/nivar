@@ -13,6 +13,7 @@ import {
   createCampReportAccessToken,
   uploadCampReportPdf,
 } from "@/server/camp-storage";
+import { summarizeReportWhatsApp } from "@/lib/report-whatsapp";
 import { badRequest, conflict, json, notFound } from "@/server/errors";
 import { supabaseAdmin } from "@/server/supabase";
 
@@ -24,7 +25,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * strictly sanitizes filename to `Nivar-Health-Report-<BOOKING_CODE>.pdf` (ZERO QXL!),
  * issues expiring link tokens, flips status -> `report_ready`, and dispatches:
  *   - Email: LINK ONLY (zero PDF attachment, zero PHI, zero QXL)
- *   - WhatsApp: template + secure link (+ optional sanitized PDF media when configured)
+ *   - WhatsApp: the report PDF itself to the registered number (secure-link template if it can't be sent)
  *   - In-App: clickable report notification + Realtime `camp:updated`
  */
 export const POST = withAuth<{ campId: string; id: string }>(
@@ -66,7 +67,9 @@ export const POST = withAuth<{ campId: string; id: string }>(
     const doctorReviewStatus: "pending" | "reviewed" | "follow_up_needed" =
       reviewStatusRaw === "reviewed" || reviewStatusRaw === "follow_up_needed" ? reviewStatusRaw : "pending";
     const doctorReviewNote = String(formData.get("doctorReviewNote") || "").trim() || null;
-    const sendWhatsAppPdf = String(formData.get("sendWhatsAppPdf") || "").toLowerCase() === "true";
+    // "false" = link only, "true" = send the PDF even if WHATSAPP_SEND_REPORT_PDF=false, absent = default (PDF on).
+    const sendWhatsAppPdfRaw = String(formData.get("sendWhatsAppPdf") || "").trim().toLowerCase();
+    const sendWhatsAppPdf = sendWhatsAppPdfRaw === "true" ? true : sendWhatsAppPdfRaw === "false" ? false : undefined;
 
     const stored = await uploadCampReportPdf({
       campId: camp.id,
@@ -199,6 +202,7 @@ export const POST = withAuth<{ campId: string; id: string }>(
         tokenExpiresAt: emailToken.expiresAt,
         status: nextStatus,
         notifications,
+        whatsappDelivery: summarizeReportWhatsApp(notifications.whatsapp, notifications.whatsappDocument),
       },
       201,
     );

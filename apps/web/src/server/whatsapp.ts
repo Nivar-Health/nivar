@@ -26,6 +26,7 @@ export type WhatsAppTemplateName =
   | "nivar_camp_blood_drawn"
   | "nivar_camp_samples_in_lab"
   | "nivar_camp_report_ready"
+  | "nivar_camp_report_pdf"
   | "nivar_camp_noshow_nudge";
 
 export type WhatsAppMessageType =
@@ -75,6 +76,13 @@ export interface SendWhatsAppDocumentInput {
   phone: string | null | undefined;
   filename: string;
   bookingCode?: string | null;
+  /** Patient first name for the template greeting. */
+  firstName?: string | null;
+  /** What the PDF is, in the patient's words, e.g. "lab report" or "12-lead ECG report". */
+  reportLabel?: string;
+  /** Names the file `Nivar-Health-<kind>-<booking code>.pdf`. Default "Report". */
+  fileKind?: "Report" | "ECG";
+  /** @deprecated Template messages carry no caption; kept so older callers still compile. */
   caption?: string;
   pdfBytes: Buffer;
   mimeType?: string;
@@ -94,7 +102,18 @@ export interface SendWhatsAppDocumentInput {
 export interface WhatsAppDispatchResult {
   ok: boolean;
   status: "sent" | "skipped" | "failed";
-  skipped?: "opted_out" | "invalid_phone" | "duplicate" | "unconfigured" | "window_closed" | "feature_disabled" | "empty_body";
+  skipped?:
+    | "opted_out"
+    | "invalid_phone"
+    | "duplicate"
+    | "unconfigured"
+    | "window_closed"
+    | "feature_disabled"
+    | "empty_body"
+    /** The link message wasn't needed because the report PDF itself went out. */
+    | "covered_by_pdf"
+    /** The file can't be sent as a WhatsApp PDF (e.g. a WebP image). */
+    | "unsupported_file";
   provider: "meta_cloud" | "console";
   simulated?: boolean;
   windowOpen?: boolean;
@@ -172,8 +191,9 @@ export function isWhatsAppSandboxMode(): boolean {
   return !isWhatsAppLiveConfigured();
 }
 
+/** Report PDFs go to the patient's WhatsApp by default; set `WHATSAPP_SEND_REPORT_PDF=false` to send links only. */
 export function isWhatsAppReportPdfEnabled(): boolean {
-  return process.env.WHATSAPP_SEND_REPORT_PDF?.trim().toLowerCase() === "true";
+  return process.env.WHATSAPP_SEND_REPORT_PDF?.trim().toLowerCase() !== "false";
 }
 
 /** Belt-and-suspenders guard: strips any accidental internal lab partner mention from patient-facing copy. */
@@ -181,13 +201,17 @@ export function sanitizePatientWhatsAppCopy(text: string): string {
   return text.replace(QXL_LEAK_RE, "partner lab").replace(/\s{2,}/g, " ").trim();
 }
 
-/** Always rewrites lab report PDF filenames to a clean Nivar Health filename with zero partner branding. */
-export function sanitizeWhatsAppPdfFilename(filename: string, bookingCode?: string | null): string {
+/** Always rewrites report PDF filenames to a clean Nivar Health filename with zero partner branding. */
+export function sanitizeWhatsAppPdfFilename(
+  filename: string,
+  bookingCode?: string | null,
+  kind: "Report" | "ECG" = "Report",
+): string {
   if (bookingCode) {
     const safeCode = bookingCode.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32);
-    if (safeCode) return `Nivar-Health-Report-${safeCode}.pdf`;
+    if (safeCode) return `Nivar-Health-${kind}-${safeCode}.pdf`;
   }
-  const base = (filename || "Nivar-Health-Report.pdf")
+  const base = (filename || `Nivar-Health-${kind}.pdf`)
     .replace(QXL_LEAK_RE, "Nivar")
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "");
@@ -235,6 +259,9 @@ export function renderWhatsAppTemplatePreview(
       break;
     case "nivar_camp_report_ready":
       rendered = `Hi ${p(0, "there")}, your Nivar Health Camp report (${p(1)}) is ready! View and download it securely in your Nivar account${buttonUrlParam ? `: ${siteOrigin}/${buttonUrlParam.replace(/^\/+/, "")}` : "."}`;
+      break;
+    case "nivar_camp_report_pdf":
+      rendered = `Hi ${p(0, "there")}, your ${p(1, "health camp report")} (${p(2)}) from the Nivar Health Camp is attached as a PDF. Please keep it for your records, and reply here if you have any questions.`;
       break;
     case "nivar_camp_noshow_nudge":
       rendered = `Hi ${p(0, "there")}, we missed you for your ${p(2)} slot (${p(1)}) at ${p(3, "Salarpuria Sanctity")} Health Camp! Our Nivar canopy is still open until ${p(4, "5:00 PM")} — drop by anytime and we'll fit you right in.`;
@@ -808,8 +835,43 @@ export async function sendWhatsAppText(input: SendWhatsAppTextInput): Promise<Wh
 }
 
 /**
- * Send a sanitized PDF document over Meta WhatsApp Cloud API v21.0 (2-step Media Upload + Document Message).
- * Gated by `WHATSAPP_SEND_REPORT_PDF=true` (unless `forceSend: true`) so link-only DPDP stays the default.
+ * Meta template that carries the report PDF itself. Register it in WhatsApp Manager before going live:
+ *   name `nivar_camp_report_pdf`, category Utility, language English (en_IN)
+ *   header: Document
+ *   body: "Hi {{1}}, your {{2}} ({{3}}) from the Nivar Health Camp is attached as a PDF.
+ *          Please keep it for your records, and reply here if you have any questions."
+ * A template (not a plain document message) is required: Meta only delivers plain documents within
+ * 24 hours of the patient's last message, and most camp patients have never messaged us.
+ */
+export const WHATSAPP_REPORT_PDF_TEMPLATE: WhatsAppTemplateName = "nivar_camp_report_pdf";
+
+/** Meta Cloud API message body for the report template, with an uploaded PDF as its document header. */
+export function buildReportPdfTemplateMessage(
+  waPhone: string,
+  mediaId: string,
+  filename: string,
+  bodyParams: string[],
+): Record<string, unknown> {
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: waPhone,
+    type: "template",
+    template: {
+      name: WHATSAPP_REPORT_PDF_TEMPLATE,
+      language: { code: "en_IN" },
+      components: [
+        { type: "header", parameters: [{ type: "document", document: { id: mediaId, filename } }] },
+        { type: "body", parameters: bodyParams.map((text) => ({ type: "text", text })) },
+      ],
+    },
+  };
+}
+
+/**
+ * Send a report PDF to the patient's WhatsApp over Meta Cloud API v21.0: upload the file, then send the
+ * `nivar_camp_report_pdf` template with the file as its document header.
+ * On by default; `WHATSAPP_SEND_REPORT_PDF=false` turns it off unless `forceSend: true`.
  * Always rewrites the filename to a patient-safe Nivar Health filename with zero partner lab branding.
  */
 export async function sendWhatsAppDocument(input: SendWhatsAppDocumentInput): Promise<WhatsAppDispatchResult> {
@@ -838,13 +900,20 @@ export async function sendWhatsAppDocument(input: SendWhatsAppDocumentInput): Pr
     return { ok: false, status: "skipped", skipped: "duplicate", provider, waMessageId: dupId };
   }
 
+  const mimeType = (input.mimeType || "application/pdf").toLowerCase().trim();
+  if (mimeType !== "application/pdf") {
+    return { ok: false, status: "failed", provider, error: "Only PDF files can be sent as a WhatsApp report." };
+  }
+
   const phone10 = waPhone.slice(-10);
   const contactHash = crypto.createHash("sha256").update(waPhone).digest("hex");
-  const safeFilename = sanitizeWhatsAppPdfFilename(input.filename, input.bookingCode);
-  const safeCaption = sanitizePatientWhatsAppCopy(
-    input.caption || `Your Nivar Health Camp report (${safeFilename.replace(/\.pdf$/i, "")}).`,
-  ).slice(0, 1024);
-  const mimeType = (input.mimeType || "application/pdf").toLowerCase().trim();
+  const safeFilename = sanitizeWhatsAppPdfFilename(input.filename, input.bookingCode, input.fileKind);
+  const bodyParams = [
+    input.firstName?.trim() || "there",
+    input.reportLabel?.trim() || "health camp report",
+    input.bookingCode?.trim() || safeFilename.replace(/\.pdf$/i, ""),
+  ].map((text) => sanitizePatientWhatsAppCopy(text).slice(0, 200));
+  const bodyText = renderWhatsAppTemplatePreview(WHATSAPP_REPORT_PDF_TEMPLATE, bodyParams);
 
   let status: "sent" | "failed" = "sent";
   let waMessageId: string | null = null;
@@ -873,28 +942,18 @@ export async function sendWhatsAppDocument(input: SendWhatsAppDocumentInput): Pr
       const mediaJson = (await mediaRes.json().catch(() => ({}))) as { id?: string };
       if (!mediaJson.id) throw new Error("Meta Media Upload returned no media id");
 
-      // Step 2: Send document message referencing uploaded media_id
+      // Step 2: Send the report template with the uploaded file as its document header
       const msgRes = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          messaging_product: "whatsapp",
-          recipient_type: "individual",
-          to: waPhone,
-          type: "document",
-          document: {
-            id: mediaJson.id,
-            filename: safeFilename,
-            ...(safeCaption ? { caption: safeCaption } : {}),
-          },
-        }),
+        body: JSON.stringify(buildReportPdfTemplateMessage(waPhone, mediaJson.id, safeFilename, bodyParams)),
       });
       if (!msgRes.ok) {
         const errText = await msgRes.text().catch(() => "");
-        throw new Error(`Meta Document Send ${msgRes.status}: ${errText.slice(0, 200)}`);
+        throw new Error(`Meta Report PDF Send ${msgRes.status}: ${errText.slice(0, 200)}`);
       }
       const msgJson = (await msgRes.json().catch(() => ({}))) as { messages?: Array<{ id?: string }> };
       waMessageId = msgJson.messages?.[0]?.id ?? null;
@@ -914,7 +973,7 @@ export async function sendWhatsAppDocument(input: SendWhatsAppDocumentInput): Pr
   }
 
   await recordNotificationLog({
-    templateKey: "camp_report_pdf_document",
+    templateKey: WHATSAPP_REPORT_PDF_TEMPLATE,
     recipientUserId: input.recipientUserId,
     contactHash,
     bookingId: input.bookingId,
@@ -937,7 +996,8 @@ export async function sendWhatsAppDocument(input: SendWhatsAppDocumentInput): Pr
       campId: input.campId,
       campRegistrationId: input.campRegistrationId,
       messageType: "document",
-      bodyText: safeCaption || `[PDF Report: ${safeFilename}]`,
+      templateName: WHATSAPP_REPORT_PDF_TEMPLATE,
+      bodyText,
       provider,
       status: "sent",
       mediaFileId: input.mediaFileId,

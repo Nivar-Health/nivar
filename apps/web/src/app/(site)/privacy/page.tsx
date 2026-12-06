@@ -14,7 +14,7 @@ export const metadata = pageMetadata({
 const SECTIONS = [
   { id: "fiduciary", title: "1. Data Fiduciary & Core Promise" },
   { id: "data-table", title: "2. Itemized Personal & Health Data Notice (§5)" },
-  { id: "zero-phi", title: "3. Zero Raw PHI on WhatsApp, Email & SMS" },
+  { id: "zero-phi", title: "3. What We Send on WhatsApp, Email & SMS" },
   { id: "auth", title: "4. Authentication & Optional Google Sign-In" },
   { id: "sharing", title: "5. Need-to-Know Sharing & Processors" },
   { id: "security", title: "6. Technical & Clinical Security Safeguards" },
@@ -117,14 +117,15 @@ export default function PrivacyPage() {
                   <Lock className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
                   <div>
                     <p className="text-small font-semibold text-primary">
-                      Zero Raw PHI on WhatsApp, Email, SMS, or Third-Party Analytics
+                      No Health Details in Message Text, Email, SMS, or Third-Party Analytics
                     </p>
                     <p className="mt-1 text-small leading-relaxed text-ink-2">
                       Nivar Health <strong className="text-ink">never sells your health data</strong> to advertisers,
-                      insurers, or data brokers — and <strong className="text-ink">never sends vitals, ECG strips,
-                      diagnoses, or medicine names</strong> in plain WhatsApp messages, SMS, or emails. Notifications
-                      act solely as secure doorbells pointing to your encrypted Nivar portal or a 30-minute
-                      birth-year-verified report link.
+                      insurers, or data brokers — and <strong className="text-ink">never writes vitals, diagnoses, or
+                      medicine names</strong> into WhatsApp messages, SMS, or emails. The one exception is your own
+                      report: <strong className="text-ink">health camp lab reports and ECGs are sent as a PDF to the
+                      WhatsApp number you registered with</strong>, unless you turn WhatsApp updates off. Emails only
+                      ever carry a secure link to your encrypted Nivar portal.
                     </p>
                   </div>
                 </div>
@@ -177,7 +178,7 @@ export default function PrivacyPage() {
 
               <section id="zero-phi" className="scroll-mt-24 space-y-3">
                 <h2 className="font-display text-xl font-semibold text-ink">
-                  3. Zero Raw PHI on WhatsApp, Email &amp; SMS
+                  3. What We Send on WhatsApp, Email &amp; SMS
                 </h2>
                 <p>
                   Consumer messaging channels such as standard email and SMS are not clinically controlled vaults.
@@ -187,6 +188,12 @@ export default function PrivacyPage() {
                   <li>
                     WhatsApp and email updates carry only operational logistics: booking reference code, scheduled slot,
                     nurse/doctor name and council registration, payment receipt amount, and a secure link.
+                  </li>
+                  <li>
+                    <strong className="text-ink">Health camp reports:</strong> your lab report and 12-lead ECG are sent
+                    as a PDF on WhatsApp, only to the mobile number you gave when registering. Please make sure that
+                    number is yours and correct. You can switch off WhatsApp updates anytime, and emails never carry
+                    the report itself, only a secure link.
                   </li>
                   <li>
                     Signed clinical reports and digital prescriptions open only inside your authenticated patient portal
@@ -241,7 +248,7 @@ export default function PrivacyPage() {
                   <li>
                     <strong className="text-ink">Vetted Infrastructure Processors:</strong> Cloud database &amp; auth
                     hosted in India (<code className="rounded bg-wash px-1.5 py-0.5 text-xs">ap-south-1</code> Mumbai),
-                    TRAI DLT SMS OTP gateway (OTP delivery only), Meta WhatsApp Cloud API (zero-PHI utility templates),
+                    TRAI DLT SMS OTP gateway (OTP delivery only), Meta WhatsApp Cloud API (utility updates, plus your own camp report PDFs to your registered number),
                     and transactional email delivery (zero-PHI alerts), all bound by contractual confidentiality.
                   </li>
                   <li>
